@@ -431,6 +431,11 @@ public sealed partial class Settings
         Text("offlineLlmId", s => s.OfflineLlmId, (s, v) => s.OfflineLlmId = v, "", missing: _ => "")
             .Is(SettingsPage.Privacy, ControlKind.Choice, "Offline-Sprachmodell", ["offline.llm"],
                 s => OfflineCatalog.LlmById(s.OfflineLlmId).Id),
+        // Missing = no GPU failure remembered (try the GPU). An empty object is the same as missing.
+        Items<OfflineLlmGpuFallback?, GpuFallbackDto?>("offlineLlmGpuFallback",
+            s => s.OfflineLlmGpuFallback, (s, v) => s.OfflineLlmGpuFallback = v, null, missing: _ => null,
+            ReadGpuFallback, WriteGpuFallback, v => v) // immutable record: no copy needed
+            .Is(SettingsPage.Internal, ControlKind.None),
         Flag("autoPaste", s => s.AutoPaste, (s, v) => s.AutoPaste = v, true, missing: _ => true)
             .Is(SettingsPage.General, ControlKind.Toggle, "Automatisch einfügen", ["clipboard.auto_paste"]),
         // Off for a fresh install (the Mac has no tones); an older file without the field keeps them.
