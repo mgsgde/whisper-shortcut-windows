@@ -1513,13 +1513,14 @@ internal sealed partial class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// Starts loading the Silero VAD in the background with a cloud speech engine; the smoke run uses it like
-    /// the first cloud dictation would. Never waits.
+    /// Silero VAD for the cloud speech gate: fetched and loaded in the background, only with a cloud speech
+    /// engine (Mac: FullApp, utility priority). Runs once per launch; a dictation never waits for it, until
+    /// it is ready the recording uploads as before.
     /// </summary>
     private void PrepareSpeechGate()
     {
         if (_fakeGemini || _settings.EffectiveSpeechEngine == Core.Engine.Local) return;
-        Core.SpeechActivityGate.Prepare();
+        _offline.PrepareSpeechGate();
     }
 
     /// <summary>

@@ -182,6 +182,12 @@ internal sealed class OfflineEngine : IDisposable
     /// </summary>
     public void ConfigureSpeechGate(Func<bool> offlineMode) => Core.SpeechActivityGate.Configure(_downloader, offlineMode);
 
+    /// <summary>
+    /// Starts fetching and loading the Silero VAD in the background, the way the first cloud dictation does
+    /// (the smoke run calls it before it waits). Nothing with the kill switch or offline mode. Never waits.
+    /// </summary>
+    public void PrepareSpeechGate() => Core.SpeechActivityGate.Prepare();
+
     /// <summary>Starts the language model while the user is still speaking the instruction.</summary>
     public void PrewarmLlm()
     {
