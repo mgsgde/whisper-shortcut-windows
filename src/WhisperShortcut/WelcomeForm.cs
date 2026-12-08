@@ -23,6 +23,11 @@ internal sealed class WelcomeForm : FastShowForm
     private readonly ThemedLabel _index;
     private readonly List<(Label Label, int Inset)> _wraps = new();
     private Core.WelcomeStep _step;
+    private readonly ToolTip _nextTip = new();
+    private bool _nextTipShown;
+
+    /// <summary>Mac footer help on a disabled Continue.</summary>
+    internal const string NextBlockedTip = "Schließ zuerst diesen Schritt ab – der orange Hinweis darüber sagt, was noch fehlt.";
 
     // Einrichtung
     private readonly ChoiceCard _offlineCard, _cloudCard;
@@ -52,7 +57,7 @@ internal sealed class WelcomeForm : FastShowForm
     private readonly ThemedLabel _trySubtitle;
 
     // Fertig
-    private readonly ThemedLabel _doneTitle, _doneHint;
+    private readonly ThemedLabel _doneIcon, _doneTitle, _doneHint;
     private readonly TableLayoutPanel _shortcutList;
     private readonly Card _shortcutCard;
 
@@ -72,7 +77,7 @@ internal sealed class WelcomeForm : FastShowForm
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        Text = $"{Core.AppIdentity.Current.DisplayName} – Einführung";
+        Text = $"Willkommen bei {Core.AppIdentity.Current.DisplayName}"; // Mac window title
         Font = Theme.Body;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(ContentWidth + 2 * PagePadX + 20, 640); // Mac: min 720×640
@@ -92,24 +97,36 @@ internal sealed class WelcomeForm : FastShowForm
         root.Controls.Add(_host, 0, 0);
         root.Controls.Add(new Line(), 0, 1);
 
-        // ---- footer: dots and "n von 5" in the middle, Zurück / Weiter on the right (Mac footerBar) ----
-        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, AutoSize = true, Padding = new Padding(PagePadX, 16, PagePadX, 20), Margin = new Padding(0) };
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        // ---- footer: dots and "n von 5" centred between two spacers, Zurück / Weiter on the right (Mac footerBar) ----
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, AutoSize = true, Padding = new Padding(PagePadX, 16, PagePadX, 20), Margin = new Padding(0) };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var dotsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+        var dotsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.None, Margin = new Padding(0) };
         _dots = new StepDots { Margin = new Padding(0, 10, 0, 0) };
         _index = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(8, 7, 0, 0) };
         dotsRow.Controls.Add(_dots);
         dotsRow.Controls.Add(_index);
-        footer.Controls.Add(dotsRow, 0, 0);
-        _back = new FluentButton("Zurück") { MinimumSize = new Size(110, 32) };
-        _next = new FluentButton("Weiter", accent: true) { MinimumSize = new Size(110, 32) };
+        footer.Controls.Add(dotsRow, 1, 0);
+        _back = new FluentButton("Zurück") { MinimumSize = new Size(110, 32), Margin = new Padding(12, 0, 0, 0) };
+        _next = new FluentButton("Weiter", accent: true) { MinimumSize = new Size(110, 32), Margin = new Padding(12, 0, 0, 0) };
         _back.Click += (_, _) => GoBack();
         _next.Click += (_, _) => Advance();
-        footer.Controls.Add(_back, 2, 0);
-        footer.Controls.Add(_next, 3, 0);
+        footer.Controls.Add(_back, 3, 0);
+        footer.Controls.Add(_next, 4, 0);
+        // A greyed-out Weiter alone does not say why (Mac .help on the disabled button). Windows shows no tooltip on a
+        // disabled control, so the footer shows it while the pointer is over the button.
+        footer.MouseMove += (_, e) =>
+        {
+            bool over = !_next.Enabled && _next.Bounds.Contains(e.Location);
+            if (over == _nextTipShown) return;
+            _nextTipShown = over;
+            if (over) _nextTip.Show(NextBlockedTip, footer, _next.Left, _next.Top - LogicalToDeviceUnits(28));
+            else _nextTip.Hide(footer);
+        };
+        footer.MouseLeave += (_, _) => { if (_nextTipShown) { _nextTipShown = false; _nextTip.Hide(footer); } };
         root.Controls.Add(footer, 0, 2);
         Controls.Add(root);
         AcceptButton = _next;
@@ -174,8 +191,8 @@ internal sealed class WelcomeForm : FastShowForm
         var modeBlock = Block();
         _offlineMode = new ToggleSwitch { Checked = settings.OfflineMode, AccessibleName = "Alle Cloud-Funktionen sperren (Offline-Modus)" };
         modeBlock.Controls.Add(Row(new ThemedLabel { Text = "Alle Cloud-Funktionen sperren (Offline-Modus)", AutoSize = true, Anchor = AnchorStyles.Left }, _offlineMode));
-        modeBlock.Controls.Add(Wrap("Für Patientendaten: Nichts verlässt diesen PC. Dictate Prompt braucht dann zusätzlich das Sprachmodell "
-            + "(Einstellungen → Dictate Prompt). Später unter Einstellungen → Datenschutz & Berechtigungen änderbar.", 2 * 16, small: true));
+        modeBlock.Controls.Add(Wrap("Für Patientendaten oder Fallnotizen: Nichts verlässt diesen PC, auch nicht der Chat. Dictate Prompt braucht dann "
+            + "zusätzlich das Sprachmodell (Einstellungen → Dictate Prompt). Später änderbar unter Einstellungen → Datenschutz & Berechtigungen.", 2 * 16, small: true));
         _offlineMode.CheckedChanged += (_, _) => SetOfflineMode(_offlineMode.Checked);
         offlineCard.AddRow(modeBlock);
         _offlineDetails = offlineCard;
@@ -259,6 +276,9 @@ internal sealed class WelcomeForm : FastShowForm
         // ================= Fertig (Mac WelcomeDoneStep) =================
         var done = NewPage();
         done.Padding = new Padding(0, 16, 0, 0);
+        // Mac WelcomeDoneStep: a large green seal when dictation can run, an orange mark when it cannot yet.
+        _doneIcon = new ThemedLabel { Font = new Font(Theme.Icons.FontFamily, 32f), AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
+        done.Controls.Add(Centered(_doneIcon));
         _doneTitle = new ThemedLabel { Font = Theme.Title, AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
         done.Controls.Add(Centered(_doneTitle));
         _doneHint = Wrap("", 80);
@@ -268,7 +288,7 @@ internal sealed class WelcomeForm : FastShowForm
         var pinButton = new FluentButton("Symbol immer anzeigen …") { MinimumSize = new Size(120, 32), Margin = new Padding(0, 8, 0, 0) };
         pinButton.Click += (_, _) => OpenUri("ms-settings:taskbar");
         done.Controls.Add(Centered(pinButton));
-        done.Controls.Add(Wrap("Deine Tastenkürzel:", 0, small: true, top: 18));
+        done.Controls.Add(Wrap("Deine Tastenkürzel – grün ist bereit.", 0, small: true, top: 18));
         _shortcutCard = new Card { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 6, 0, 4) };
         _shortcutList = Block();
         _shortcutCard.AddRow(_shortcutList);
@@ -302,6 +322,7 @@ internal sealed class WelcomeForm : FastShowForm
             _googleKey.Dispose();
             _openAiKey.Dispose();
             _micTimer.Dispose();
+            _nextTip.Dispose();
         };
     }
 
@@ -416,6 +437,7 @@ internal sealed class WelcomeForm : FastShowForm
 
     private void UpdateSetup()
     {
+        AdoptInstalledOfflineModel();
         _offlineCard.Selected = _choice == Core.DictationChoice.Offline;
         _cloudCard.Selected = _choice == Core.DictationChoice.Cloud;
         LayoutBatch.Run(_host, () =>
@@ -425,14 +447,37 @@ internal sealed class WelcomeForm : FastShowForm
         });
         UpdateSpeechRow();
         bool ready = TranscriptionReady;
-        _setupStatus.Text = ready ? "✓ Bereit zum Weitermachen." : _choice switch
-        {
-            Core.DictationChoice.Offline => "Lade die Spracherkennung, dann geht es weiter.",
-            Core.DictationChoice.Cloud => "Trag einen Schlüssel ein, dann geht es weiter.",
-            _ => "Wähl Offline oder Cloud.",
-        };
-        _setupStatus.Tone = ready ? Tone.Good : Tone.Secondary;
+        _setupStatus.Text = ready ? "✓ Bereit zum Weitermachen." : "⚠ " + SetupPendingHint();
+        _setupStatus.Tone = ready ? Tone.Good : Tone.Caution; // Mac: green when ready, the orange note otherwise
         UpdateNext();
+    }
+
+    /// <summary>
+    /// Offline is chosen and the model is already on this PC (a reinstall, the Dev copy sharing the models, a download
+    /// that finished): dictation moves to it, as the Mac's download card does when it finds the file (syncReady). Without
+    /// this the tour showed Offline ticked and „Geladen“, with Weiter greyed out.
+    /// </summary>
+    private void AdoptInstalledOfflineModel()
+    {
+        if (_choice != Core.DictationChoice.Offline || !OfflineEngine.SpeechInstalled || _settings.Dictate.Engine == Core.Engine.Local) return;
+        Core.WelcomeTour.ChooseOffline(_settings);
+        TrySaveSettings();
+        Saved?.Invoke();
+        Core.Log.Info("Welcome: offline model already installed, dictation set to it");
+    }
+
+    /// <summary>What is still missing on „Einrichtung“ (Mac pendingHint), with the download's progress.</summary>
+    private string SetupPendingHint()
+    {
+        if (_choice == Core.DictationChoice.Cloud) return "Trag einen Schlüssel ein, um weiterzumachen.";
+        if (_choice != Core.DictationChoice.Offline) return "Wähl Offline oder Cloud, um weiterzumachen.";
+        var download = _offline.CurrentDownload;
+        if (download?.Id == "speech")
+            return $"Offline-Modell wird geladen ({(int)Math.Round(download.Fraction * 100)} %). Weiter ist möglich, sobald es fertig ist.";
+        // Better than the Mac: a failed download says what to do next instead of repeating "load it".
+        if (download == null && _offline.LastFinished is { Error: not null, Id: "speech" })
+            return "Das Laden hat nicht geklappt. Klick oben auf „Laden“, um es noch einmal zu versuchen.";
+        return "Lade das Offline-Modell, um weiterzumachen.";
     }
 
     private void OnDownloadChanged()
@@ -595,12 +640,7 @@ internal sealed class WelcomeForm : FastShowForm
 
     private void DescribeTry()
     {
-        var key = _settings.ActiveKey(Core.HotkeyAction.Dictate);
-        string how = key.Length > 0 ? Hotkey.Display(key)
-            : _settings.RightCtrlDictation ? "die rechte Strg-Taste" : "im Menü am Symbol „Diktieren“";
-        string again = key.Length > 0 || _settings.RightCtrlDictation ? "drück sie noch einmal" : "klick noch einmal";
-        _trySubtitle.Text = $"Sprich einen Satz: Drück {how}, sprich, dann {again}. Später macht {how} dasselbe in jedem Programm "
-            + "und setzt den Text dort ein, wo der Cursor steht.";
+        _trySubtitle.Text = TryInstruction(_settings.RightCtrlDictation, _settings.ActiveKey(Core.HotkeyAction.Dictate));
         if (!TranscriptionReady)
         {
             SetStatus(_tryStatus, "Noch kein Diktat eingerichtet. Geh einen Schritt zurück zu „Einrichtung“.", Tone.Caution);
@@ -609,6 +649,19 @@ internal sealed class WelcomeForm : FastShowForm
         {
             ResetTry();
         }
+    }
+
+    /// <summary>
+    /// The instruction on „Jetzt ausprobieren“ (Mac RealKeyTryItCopy.freeInstruction). The single key comes first, as Fn
+    /// does on the Mac: it is the quickest way to dictate.
+    /// </summary>
+    internal static string TryInstruction(bool rightCtrl, string dictateKey)
+    {
+        if (rightCtrl) return "Drück die rechte Strg-Taste, sprich einen Satz und drück sie dann noch einmal. So funktioniert es in jedem Programm.";
+        if (dictateKey.Length > 0)
+            return $"Drück {Hotkey.Display(dictateKey)} gleichzeitig, sprich einen Satz und drück die Tasten dann noch einmal. "
+                + "So funktioniert es in jedem Programm.";
+        return "Sprich einen Satz: Klick im Menü am Symbol auf „Diktieren“, sprich und klick dann noch einmal.";
     }
 
     private void ResetTry()
@@ -639,33 +692,49 @@ internal sealed class WelcomeForm : FastShowForm
     private void FillDone()
     {
         bool ready = TranscriptionReady;
+        _doneIcon.Text = ((char)(ready ? 0xE930 : 0xE7BA)).ToString(); // Segoe Fluent Icons: Completed / Warning
+        _doneIcon.Tone = ready ? Tone.Good : Tone.Caution;
         _doneTitle.Text = ready ? "Alles bereit" : "Fast fertig";
+        // Mac menuBarHint: always say where the app lives, then what is still missing.
+        const string where = "WhisperShortcut sitzt unten rechts im Infobereich (oft hinter dem Pfeil ^).";
         _doneHint.Text = ready
-            ? "WhisperShortcut sitzt unten rechts im Infobereich (oft hinter dem Pfeil ^). Ein Rechtsklick auf das Symbol zeigt das Menü."
-            : "Fürs Diktat fehlt noch ein Schlüssel oder das Offline-Modell. Nach „Fertig“ öffnen sich die Einstellungen auf „Konten“.";
+            ? where + " Ein Rechtsklick auf das Symbol zeigt das Menü."
+            : where + " Fürs Diktat fehlt noch ein Schlüssel oder das Offline-Modell: Nach „Fertig“ öffnen sich die Einstellungen auf „Konten“.";
         _doneHint.Tone = ready ? Tone.Secondary : Tone.Caution;
 
         _shortcutList.SuspendLayout();
         _shortcutList.Controls.Clear();
         _shortcutList.RowStyles.Clear();
-        void Add(string key, string name, string detail)
+        void Add(string key, string name, string detail, bool needsModel = false, bool badge = true)
         {
-            var row = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 4, 0, 4) };
+            var row = new TableLayoutPanel { ColumnCount = 3, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 4, 0, 4) };
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             row.Controls.Add(new KeyCap(key) { Anchor = AnchorStyles.Left | AnchorStyles.Top }, 0, 0);
             var text = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
             text.Controls.Add(new ThemedLabel { Text = name, Font = Theme.Strong, AutoSize = true, Margin = new Padding(0) });
             text.Controls.Add(new ThemedLabel { Text = detail, Font = Theme.Small, Tone = Tone.Secondary, AutoSize = true,
-                MaximumSize = new Size(ContentWidth - 2 * 16 - 160, 0), Margin = new Padding(0, 2, 0, 0) });
+                MaximumSize = new Size(ContentWidth - 2 * 16 - 160 - 120, 0), Margin = new Padding(0, 2, 0, 0) });
             row.Controls.Add(text, 1, 0);
+            // Mac statusBadge: „Bereit“, or „Braucht ein Modell“ on Diktieren while nothing can transcribe. Windows asks for
+            // no permissions, so there is no red badge.
+            if (badge)
+            {
+                bool missing = needsModel && !ready;
+                row.Controls.Add(new ThemedLabel
+                {
+                    Text = missing ? "⚠ Braucht ein Modell" : "✓ Bereit", Tone = missing ? Tone.Caution : Tone.Good, Font = Theme.Small,
+                    AutoSize = true, Anchor = AnchorStyles.Right | AnchorStyles.Top, Margin = new Padding(12, 2, 0, 0),
+                }, 2, 0);
+            }
             _shortcutList.Controls.Add(row);
         }
         static string Show(string key) => Hotkey.Display(key);
         if (_settings.ActiveKey(Core.HotkeyAction.Dictate).Length > 0)
-            Add(Show(_settings.ActiveKey(Core.HotkeyAction.Dictate)), "Diktieren", "drücken und lossprechen, deine Worte werden zu Text");
+            Add(Show(_settings.ActiveKey(Core.HotkeyAction.Dictate)), "Diktieren", "drücken und lossprechen, deine Worte werden zu Text", needsModel: true);
         if (_settings.RightCtrlDictation)
-            Add("Rechte Strg", "Diktieren", "einmal drücken startet, noch einmal beendet das Diktat");
+            Add("Rechte Strg", "Diktieren", "einmal drücken startet, noch einmal beendet das Diktat", needsModel: true);
         if (_settings.ActiveKey(Core.HotkeyAction.Prompt).Length > 0)
             Add(Show(_settings.ActiveKey(Core.HotkeyAction.Prompt)), "Dictate Prompt", "Text markieren, eine Anweisung sprechen, die Auswahl wird an Ort und Stelle umgeschrieben");
         if (_settings.ActiveKey(Core.HotkeyAction.Screenshot).Length > 0)
@@ -676,12 +745,12 @@ internal sealed class WelcomeForm : FastShowForm
         if (_settings.ActiveKey(Core.HotkeyAction.ReadAloud).Length > 0)
             Add(Show(_settings.ActiveKey(Core.HotkeyAction.ReadAloud)), "Vorlesen", "Text irgendwo markieren und vorlesen lassen");
         if (_settings.ActiveKey(Core.HotkeyAction.LiveDictate).Length > 0)
-            Add(Show(_settings.ActiveKey(Core.HotkeyAction.LiveDictate)), "Live diktieren", "der Text erscheint nach jeder Pause am Cursor");
+            Add(Show(_settings.ActiveKey(Core.HotkeyAction.LiveDictate)), "Live diktieren", "der Text erscheint nach jeder Pause am Cursor", needsModel: true);
         if (_settings.ActiveKey(Core.HotkeyAction.Glossary).Length > 0)
             Add(Show(_settings.ActiveKey(Core.HotkeyAction.Glossary)), "Auswahl zum Glossar hinzufügen", "ein Wort markieren, damit es künftig richtig geschrieben wird");
         if (_settings.ActiveKey(Core.HotkeyAction.OpenSettings).Length > 0)
             Add(Show(_settings.ActiveKey(Core.HotkeyAction.OpenSettings)), "Einstellungen", "öffnet und schließt die Einstellungen");
-        Add("Esc", "Abbrechen", "verwirft eine laufende Aufnahme");
+        Add("Esc", "Abbrechen", "verwirft eine laufende Aufnahme", badge: false);
         _shortcutList.ResumeLayout(true);
         Theme.Apply(_shortcutList);
     }
@@ -755,7 +824,8 @@ internal sealed class WelcomeForm : FastShowForm
     {
         var label = new ThemedLabel
         {
-            Text = text, AutoSize = true, Font = small ? Theme.Small : Theme.Body, Tone = small ? Tone.Secondary : Tone.Primary,
+            // UseMnemonic off: „Datenschutz & Berechtigungen“ lost its "&" as an access-key marker.
+            Text = text, AutoSize = true, UseMnemonic = false, Font = small ? Theme.Small : Theme.Body, Tone = small ? Tone.Secondary : Tone.Primary,
             Margin = new Padding(0, top, 0, 0), MaximumSize = new Size(ContentWidth - inset, 0),
         };
         _wraps.Add((label, inset));
