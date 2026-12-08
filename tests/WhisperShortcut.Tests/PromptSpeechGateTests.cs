@@ -32,4 +32,13 @@ public class PromptSpeechGateTests
     [InlineData(false, true, false)]
     public void ShouldPrepare(bool enabled, bool offline, bool expected) =>
         Assert.Equal(expected, SpeechActivityGate.ShouldPrepare(enabled, offline));
+
+    [Theory]
+    [InlineData(Engine.Gemini, false, true)]
+    [InlineData(Engine.OpenAI, false, true)]
+    [InlineData(Engine.Gemini, true, false)]
+    [InlineData(Engine.Local, false, false)]
+    [InlineData(Engine.Local, true, false)]
+    public void DictationPressLoads(Engine speech, bool offline, bool expected) =>
+        Assert.Equal(expected, SpeechActivityGate.DictationPressLoads(speech, offline));
 }

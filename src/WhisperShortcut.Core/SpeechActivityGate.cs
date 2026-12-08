@@ -31,6 +31,13 @@ public static class SpeechActivityGate
     /// <summary>Mac shouldPrepare: the kill switch and offline mode both refuse the download.</summary>
     public static bool ShouldPrepare(bool gateEnabled, bool offlineMode) => gateEnabled && !offlineMode;
 
+    /// <summary>
+    /// A Dictate press starts the load when the recording goes to a cloud speech engine, so the first dictation after
+    /// start is gated too (0.7.13: Gemini answered quiet audio with glossary words). Windows only: the Mac prepares at the
+    /// Dictate Prompt press alone. Local or offline never downloads.
+    /// </summary>
+    public static bool DictationPressLoads(Engine speechEngine, bool offlineMode) => !offlineMode && speechEngine != Engine.Local;
+
     /// <summary>Hands the gate its downloader and the offline switch. Downloads and loads nothing (called at launch).</summary>
     public static void Configure(ModelDownloader downloader, Func<bool> offlineMode)
     {

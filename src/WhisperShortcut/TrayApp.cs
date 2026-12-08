@@ -875,6 +875,10 @@ internal sealed partial class TrayApp : ApplicationContext
         if (kind == Core.RecordingKindName.Prompt && !_fakeGemini
             && Core.PromptSpeechGate.PressLoadsGate(_settings.EffectiveTextEngine, _settings.EffectiveSpeechEngine, _settings.OfflineMode))
             Core.SpeechActivityGate.Prepare();
+        // Same for plain cloud dictation (Windows addition): nothing waits on it, Apply stays non-blocking.
+        if (kind == Core.RecordingKindName.Dictate && !_fakeGemini
+            && Core.SpeechActivityGate.DictationPressLoads(_settings.EffectiveSpeechEngine, _settings.OfflineMode))
+            Core.SpeechActivityGate.Prepare();
         // TLS to Gemini/OpenAI while the user speaks: the first request after Stop skips the handshake.
         PrewarmCloudConnections(profile);
 
@@ -1513,9 +1517,9 @@ internal sealed partial class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// Silero VAD for the cloud speech gate: fetched and loaded in the background, only with a cloud speech
-    /// engine (Mac: FullApp, utility priority). Runs once per launch; a dictation never waits for it, until
-    /// it is ready the recording uploads as before.
+    /// Starts loading the Silero VAD of the cloud speech gate in the background, only with a cloud speech
+    /// engine; the smoke run calls it the way a dictation press does. Not at launch (Mac R240); a dictation
+    /// never waits for it, until it is ready the recording uploads as before.
     /// </summary>
     private void PrepareSpeechGate()
     {
