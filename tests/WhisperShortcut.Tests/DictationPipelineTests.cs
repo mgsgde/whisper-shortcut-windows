@@ -231,6 +231,17 @@ public class DictationPipelineTests
         Assert.Null(r.Stop);
     }
 
+    // Mac #575 stores the prompt inputs so a retry edits the same selection; on Windows FailedRun carries
+    // the Selection into the replay.
+    [Fact]
+    public async Task Prompt_Retry_EditsTheSelectionOfTheFailedRun()
+    {
+        var host = new FakeHost { Transcript = (_, _) => "mach das kürzer", TextEngine = Engine.OpenAI };
+        var r = await Run(host, Input(RecordingKindName.Prompt, selection: "Alter Text", retry: true, late: () => true));
+        Assert.Null(r.Stop);
+        Assert.Equal("Alter Text", host.Text.Selection);
+    }
+
     [Fact]
     public async Task Unsupported_WordsAreReturnedWithTheResult()
     {

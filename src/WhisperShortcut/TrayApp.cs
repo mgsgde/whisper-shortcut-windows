@@ -1153,11 +1153,12 @@ internal sealed partial class TrayApp : ApplicationContext
     /// <summary>
     /// Tray menu or balloon click: run the last failed recording again. Like the Mac since 8.75 it only
     /// copies the result; it never pastes into the window the recording was made for (the window in front
-    /// is whatever the user did since).
+    /// is whatever the user did since). While a recording or run is going it says „Beschäftigt“ and keeps
+    /// the audio, like the Mac (#575).
     /// </summary>
     private void RetryLast()
     {
-        if (!IsIdle || _kept.LastFailed is not { } run) return;
+        if (NotIdleSayBusy() || _kept.LastFailed is not { } run) return;
         Core.Log.Info($"{run.Kind}: retrying the last recording ({run.Seconds:0.0} s)");
         RunAgain(run);
     }
