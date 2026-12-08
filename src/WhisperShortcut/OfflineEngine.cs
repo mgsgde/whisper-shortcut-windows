@@ -177,11 +177,10 @@ internal sealed class OfflineEngine : IDisposable
     }
 
     /// <summary>
-    /// Downloads (once, pinned) and loads the Silero VAD of the cloud speech gate in the background.
-    /// Own folder, own marker, so it is independent of the offline mode's downloads.
+    /// Hands the speech gate this engine's downloader (own folder, own marker). Loads nothing: Silero is
+    /// fetched on first cloud use (Mac R240).
     /// </summary>
-    public void PrepareSpeechGate() =>
-        _ = Task.Run(() => Core.SpeechActivityGate.PrepareAsync(_downloader)); // never throws, logs its own failure
+    public void ConfigureSpeechGate(Func<bool> offlineMode) => Core.SpeechActivityGate.Configure(_downloader, offlineMode);
 
     /// <summary>Starts the language model while the user is still speaking the instruction.</summary>
     public void PrewarmLlm()

@@ -41,6 +41,15 @@ public interface IPipelineHost
     Engine TextEngine { get; }
     IReadOnlyList<string> QuickActions { get; }
 
+    /// <summary>Offline mode is on.</summary>
+    bool OfflineMode { get; }
+
+    /// <summary>
+    /// The Silero VAD found no speech in the spoken instruction. Waits up to 1 s for the model on first use;
+    /// false when the gate is off, not ready or undecided.
+    /// </summary>
+    Task<bool> HearsNoSpeechAsync(byte[] wav, CancellationToken ct);
+
     /// <summary>Longest recording the Dictate Prompt request takes inline, in seconds.</summary>
     double PromptInlineLimitSeconds { get; }
 
@@ -149,9 +158,17 @@ public sealed class DictationPipeline(IPipelineHost host)
             // Only Gemini hears the instruction itself, and only up to the Dictate Prompt limit (inline request); a local or
             // OpenAI text model, or a longer take (a template recording replayed without its template), gets it transcribed.
             // +1 s: a recording stopped by the limit can run a buffer past it and must still go inline.
-            if (DictatePromptText.UsesTranscript(host.TextEngine, seconds, host.PromptInlineLimitSeconds + 1))
-                return await PromptFromTranscriptAsync(systemPrompt, ct);
-            if (!HasSpeech(wav)) return NoInstruction();
+            bool viaTranscript = DictatePromptText.UsesTranscript(host.TextEngine, seconds, host.PromptInlineLimitSeconds + 1);
+            if (!viaTranscript && !HasSpeech(wav)) return NoInstruction();
+            // Silero speech gate, as plain Dictate has it (Mac #611): room noise (typing, a fan) passes the level check, and the
+            // model then rewrites the selection on its own. Templates and quick instructions never get here.
+            if (PromptSpeechGate.Applies(isTemplate: false, isQuickAction: false, host.TextEngine, host.OfflineMode)
+                && wav.Length > 0 && await host.HearsNoSpeechAsync(wav, ct))
+            {
+                Log.Info("SPEECH-GATE: no speech, skipping Dictate Prompt");
+                return NoSpeech();
+            }
+            if (viaTranscript) return await PromptFromTranscriptAsync(systemPrompt, ct);
             progress.Report(UserCopy.EditingText);
             var answer = host.PromptWithAudioAsync(wav, selection, systemPrompt, input.Screenshot, host.HistoryFor(selection), ct);
 

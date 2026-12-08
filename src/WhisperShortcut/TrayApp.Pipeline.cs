@@ -9,6 +9,9 @@ internal sealed partial class TrayApp
         public string PromptModeSystemPrompt => app._settings.PromptModeSystemPrompt;
         public string DictatePromptTemplate => app._settings.DictatePromptTemplate;
         public Core.Engine TextEngine => app._settings.EffectiveTextEngine;
+        public bool OfflineMode => app._settings.OfflineMode;
+        public Task<bool> HearsNoSpeechAsync(byte[] wav, CancellationToken ct) =>
+            Core.SpeechActivityGate.HearsNoSpeechAsync(wav, Core.SpeechActivityGate.PromptWait, ct);
         public IReadOnlyList<string> QuickActions => app._settings.QuickActions;
         public double PromptInlineLimitSeconds => MicAudioSource.PromptLimit.TotalSeconds;
 
