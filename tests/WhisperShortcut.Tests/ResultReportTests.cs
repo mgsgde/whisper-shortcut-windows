@@ -108,11 +108,63 @@ public class ResultReportTests
         var p = new PromptResult(T0, "mach kürzer", "  ", "kurz", "m", "Gemini", true, 2, "Kürzen");
         var lines = ResultReport.PromptBody(p, false).Split('\n');
         Assert.Equal(new[] { "Instruction:", "mach kürzer", "", "Answer:", "kurz", "" }, lines[..6]);
-        Assert.Equal(new[] { "Mode: Prompt", "Quick instruction: Kürzen", "Model: m", "Provider: Gemini", "Screenshot: yes", "Earlier turns sent: 2", "Offline Mode: off" }, lines[7..]);
+        Assert.Equal(new[] { "Mode: Prompt", "Markierter Text an das Modell: keiner", "Quick instruction: Kürzen", "Model: m", "Provider: Gemini", "Screenshot: yes", "Earlier turns sent: 2", "Offline Mode: off" }, lines[7..]);
         Assert.Contains("Selected text (excerpt):\nauswahl\n\nAnswer:", ResultReport.PromptBody(p with { SelectedText = "auswahl" }, true));
         var r = ResultReport.ReadAloudBody(new ReadAloudResult(T0, "text", "tts", "Kore")).Split('\n');
         Assert.Equal(new[] { "Text read aloud:", "text", "" }, r[..3]);
         Assert.Equal(new[] { "Mode: Read Aloud", "Voice model: tts", "Voice: Kore" }, r[4..]);
+    }
+
+    [Fact]
+    public void PromptBody_with_selection_and_front_app()
+    {
+        var p = new PromptResult(T0, "mach kürzer", "auswahl", "kurz", "m", "Gemini", true, 2, "Kürzen", FrontApp: "OUTLOOK");
+        var body = ResultReport.PromptBody(p, false);
+        Assert.Contains("Selected text (excerpt):\nauswahl\n", body);
+        Assert.Contains("Mode: Prompt\nVorderste App:\nOUTLOOK\nQuick instruction: Kürzen", body);
+        Assert.DoesNotContain("Markierter Text an das Modell", body);
+    }
+
+    [Fact]
+    public void PromptBody_without_selection_with_front_app()
+    {
+        var p = new PromptResult(T0, "mach kürzer", null, "kurz", null, null, false, 0, null, FrontApp: "notepad");
+        var body = ResultReport.PromptBody(p, false);
+        Assert.Contains("Mode: Prompt\nMarkierter Text an das Modell: keiner\nVorderste App:\nnotepad\nScreenshot:", body);
+        Assert.DoesNotContain("Selected text (excerpt):", body);
+    }
+
+    [Fact]
+    public void PromptBody_without_selection_or_front_app()
+    {
+        var p = new PromptResult(T0, "mach kürzer", null, "kurz", "m", "Gemini", false, 0, null);
+        var body = ResultReport.PromptBody(p, false);
+        Assert.Contains("Mode: Prompt\nMarkierter Text an das Modell: keiner\n", body);
+        Assert.DoesNotContain("Vorderste App:", body);
+        Assert.DoesNotContain("Vorderste App:", ResultReport.PromptBody(p with { FrontApp = "   " }, false));
+    }
+
+    [Fact]
+    public void PromptBody_front_app_is_trimmed()
+    {
+        var p = new PromptResult(T0, "x", "auswahl", "kurz", null, null, false, 0, null, FrontApp: "  chrome \n");
+        Assert.Contains("Vorderste App:\nchrome\n", ResultReport.PromptBody(p, false));
+    }
+
+    [Fact]
+    public void Dictation_body_unchanged_and_prompt_candidate_carries_front_app()
+    {
+        var body = ResultReport.DictationBody(D("hallo"), NoTerms, false, null);
+        Assert.DoesNotContain("Markierter Text", body);
+        Assert.DoesNotContain("Vorderste App", body);
+
+        var p = new PromptResult(T0.AddMinutes(1), "x", null, "kurz", null, null, false, 0, null, FrontApp: "notepad");
+        var list = ResultReport.Candidates(new[] { D("hallo") }, NoTerms, false, p, null, null, T0.AddMinutes(2));
+        var prompt = list.Single(c => c.Kind == ResultKind.Prompt);
+        var dictation = list.Single(c => c.Kind == ResultKind.Dictation);
+        Assert.Contains("Vorderste App:\nnotepad", prompt.Details);
+        Assert.DoesNotContain("Vorderste App", dictation.Details);
+        Assert.Contains("Vorderste App:\nnotepad", ResultReport.SectionFor(prompt));
     }
 
     [Fact]
