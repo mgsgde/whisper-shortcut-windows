@@ -51,13 +51,33 @@ public class MeetingAudioTests
         Assert.Null(SystemAudioRebuild.RetryDelaySeconds(3));
         Assert.Null(SystemAudioRebuild.RetryDelaySeconds(-1));
         Assert.Equal(1, SystemAudioRebuild.DeviceChangeDebounceSeconds);
+        Assert.Equal(10, SystemAudioRebuild.SlowRetryDelaySeconds(0));
+        Assert.Equal(30, SystemAudioRebuild.SlowRetryDelaySeconds(1));
+        Assert.Equal(60, SystemAudioRebuild.SlowRetryDelaySeconds(2));
+        Assert.Null(SystemAudioRebuild.SlowRetryDelaySeconds(3));
+        Assert.Null(SystemAudioRebuild.SlowRetryDelaySeconds(-1));
+        Assert.Equal(3, SystemAudioRebuild.MaxSlowRetries);
+    }
+
+    // Drives AttemptFinished(false) from an in-flight Idle episode and returns the state after n failures.
+    private static SystemAudioRebuild.State FailTimes(int n, out double? lastWait)
+    {
+        var state = new SystemAudioRebuild.State(0, true, false);
+        lastWait = null;
+        for (var i = 0; i < n; i++)
+        {
+            var step = SystemAudioRebuild.AttemptFinished(state, started: false);
+            state = step.State;
+            lastWait = step.WaitSeconds;
+        }
+        return state;
     }
 
     [Fact]
-    public void A_failed_attempt_retries_three_times_then_stops()
+    public void A_failed_attempt_retries_fast_then_slow_then_stops()
     {
         var state = new SystemAudioRebuild.State(0, true, false);
-        double?[] expected = { 0.5, 1, 2, null };
+        double?[] expected = { 0.5, 1, 2, 10, 30, 60, null };
         for (var i = 0; i < expected.Length; i++)
         {
             var step = SystemAudioRebuild.AttemptFinished(state, started: false);
@@ -65,19 +85,120 @@ public class MeetingAudioTests
             state = step.State;
         }
         Assert.True(state.BudgetSpent);
-        Assert.Equal(SystemAudioRebuild.MaxAttempts, state.Failures);
+        Assert.Equal(7, state.Failures);
+        Assert.Equal(SystemAudioRebuild.MaxSlowRetries, state.SlowRetries);
+        Assert.False(state.InFlight);
         Assert.Null(SystemAudioRebuild.CaptureStopped(state, 0).WaitSeconds);
     }
 
     [Fact]
     public void A_spent_budget_is_not_a_latch()
     {
-        var spent = new SystemAudioRebuild.State(SystemAudioRebuild.MaxAttempts, false, true);
+        var spent = new SystemAudioRebuild.State(7, false, true, SystemAudioRebuild.MaxSlowRetries);
         var again = SystemAudioRebuild.DeviceChanged(spent);
         Assert.False(again.State.BudgetSpent);
         Assert.Equal(0, again.State.Failures);
         Assert.True(again.State.InFlight);
+        Assert.Equal(SystemAudioRebuild.MaxSlowRetries, again.State.SlowRetries);
+        Assert.False(again.State.SlowAttempt);
         Assert.Equal(SystemAudioRebuild.DeviceChangeDebounceSeconds, again.WaitSeconds);
+
+        var state = again.State;
+        double?[] expected = { 0.5, 1, 2, null };
+        foreach (var wait in expected)
+        {
+            var step = SystemAudioRebuild.AttemptFinished(state, started: false);
+            Assert.Equal(wait, step.WaitSeconds);
+            state = step.State;
+        }
+        Assert.True(state.BudgetSpent);
+    }
+
+    [Fact]
+    public void A_device_change_drops_the_slow_phase_but_keeps_the_meeting_count()
+    {
+        var slow = new SystemAudioRebuild.State(4, true, false, 1, true);
+        var changed = SystemAudioRebuild.DeviceChanged(slow);
+        Assert.Equal(0, changed.State.Failures);
+        Assert.Equal(1, changed.State.SlowRetries);
+        Assert.False(changed.State.SlowAttempt);
+        Assert.Equal(1, changed.WaitSeconds);
+    }
+
+    [Fact]
+    public void A_failed_slow_retry_goes_straight_to_the_next_slow_one()
+    {
+        var state = FailTimes(4, out var wait);
+        Assert.Equal(10, wait);
+        var next = SystemAudioRebuild.AttemptFinished(state, started: false);
+        Assert.Equal(30, next.WaitSeconds);
+        Assert.Equal(2, next.State.SlowRetries);
+    }
+
+    [Fact]
+    public void A_successful_slow_retry_keeps_the_count_and_a_young_death_uses_the_next_slow_retry()
+    {
+        var waiting = FailTimes(4, out var wait);
+        Assert.Equal(10, wait);
+        var running = SystemAudioRebuild.AttemptFinished(waiting, started: true);
+        Assert.False(running.State.InFlight);
+        Assert.Equal(1, running.State.SlowRetries);
+        Assert.True(running.State.SlowAttempt);
+        Assert.Null(running.WaitSeconds);
+
+        var young = SystemAudioRebuild.CaptureStopped(running.State, 0.1);
+        Assert.Equal(30, young.WaitSeconds);
+        Assert.Equal(2, young.State.SlowRetries);
+        Assert.True(young.State.SlowAttempt);
+    }
+
+    [Fact]
+    public void A_mature_death_after_a_slow_retry_starts_a_fast_episode_and_keeps_the_count()
+    {
+        var waiting = FailTimes(4, out _);
+        var running = SystemAudioRebuild.AttemptFinished(waiting, started: true).State;
+
+        var matured = SystemAudioRebuild.CaptureStopped(running, 30);
+        Assert.Equal(SystemAudioRebuild.DeviceChangeDebounceSeconds, matured.WaitSeconds);
+        Assert.Equal(0, matured.State.Failures);
+        Assert.Equal(1, matured.State.SlowRetries);
+        Assert.False(matured.State.SlowAttempt);
+
+        var state = matured.State;
+        double?[] expected = { 0.5, 1, 2, 30 };
+        foreach (var w in expected)
+        {
+            var step = SystemAudioRebuild.AttemptFinished(state, started: false);
+            Assert.Equal(w, step.WaitSeconds);
+            state = step.State;
+        }
+        Assert.Equal(2, state.SlowRetries);
+    }
+
+    [Fact]
+    public void A_headset_that_drops_at_once_cannot_spin_forever()
+    {
+        var (state, wait) = SystemAudioRebuild.DeviceChanged(SystemAudioRebuild.Idle);
+        var waits = 0;
+        var iterations = 0;
+        while (true)
+        {
+            Assert.True(++iterations <= 20, "the retry loop must be bounded");
+            state = SystemAudioRebuild.AttemptFinished(state, started: true).State;
+            (state, wait) = SystemAudioRebuild.CaptureStopped(state, 0.1);
+            if (wait == null) break;
+            waits++;
+        }
+        Assert.True(state.BudgetSpent);
+        Assert.Equal(6, waits);
+    }
+
+    [Fact]
+    public void A_late_result_without_a_scheduled_attempt_is_ignored()
+    {
+        var (state, wait) = SystemAudioRebuild.AttemptFinished(SystemAudioRebuild.Idle, started: false);
+        Assert.Equal(SystemAudioRebuild.Idle, state);
+        Assert.Null(wait);
     }
 
     [Fact]
