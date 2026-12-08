@@ -10,7 +10,7 @@ namespace WhisperShortcut;
 /// settings window's look (SettingsUi: cards, buttons, theme). Closing the window is not finishing: the step is stored
 /// and the next start resumes there. „Fertig“ marks the tour completed and raises <see cref="Completed"/>.
 /// </summary>
-internal sealed class WelcomeForm : FastShowForm
+internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
 {
     private const int ContentWidth = 680, PagePadX = 40;
 
@@ -55,6 +55,13 @@ internal sealed class WelcomeForm : FastShowForm
     private readonly ThemedLabel _doneTitle, _doneHint;
     private readonly TableLayoutPanel _shortcutList;
     private readonly Card _shortcutCard;
+
+    /// <summary>A hotkey field on „Fertig“ got or lost the focus (the tray turns the global hotkeys off while one records).</summary>
+    public event Action? HotkeyFieldFocusChanged;
+
+    public bool RecordingHotkey => ActiveControl is HotkeyBox;
+
+    void IHotkeyRecordingHost.HotkeyFieldFocusChanged() => HotkeyFieldFocusChanged?.Invoke();
 
     /// <summary>The user pressed „Fertig“; the settings are already saved with the tour completed.</summary>
     public event Action? Completed;
@@ -273,8 +280,7 @@ internal sealed class WelcomeForm : FastShowForm
         _shortcutList = Block();
         _shortcutCard.AddRow(_shortcutList);
         done.Controls.Add(_shortcutCard);
-        done.Controls.Add(Wrap("Eine andere Kombination nimmst du unter Einstellungen → Allgemein, falls eine mit einem deiner Programme kollidiert.",
-            0, small: true, top: 6));
+        done.Controls.Add(ShortcutRecorders());
         var revisit = Wrap(Core.WelcomeTour.RevisitHint, 80, small: true, top: 14);
         revisit.TextAlign = ContentAlignment.MiddleCenter;
         done.Controls.Add(Centered(revisit));
@@ -684,6 +690,66 @@ internal sealed class WelcomeForm : FastShowForm
         Add("Esc", "Abbrechen", "verwirft eine laufende Aufnahme");
         _shortcutList.ResumeLayout(true);
         Theme.Apply(_shortcutList);
+    }
+
+    // ---------------- Fertig: record other shortcuts (Mac onboardingShortcutRecorder) ----------------
+
+    private ThemedLabel? _keyProblem;
+
+    /// <summary>
+    /// „Kürzel“ with fields for Diktieren, Dictate Prompt and Bildschirmfoto (Mac WelcomeDoneStep). The settings window does
+    /// not open while the tour runs, so a clash with another program used to wait until after „Fertig“.
+    /// </summary>
+    private Control ShortcutRecorders()
+    {
+        var card = new Card { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 14, 0, 4) };
+        var block = Block();
+        block.Controls.Add(new ThemedLabel { Text = "Kürzel", Font = Theme.Strong, AutoSize = true, Margin = new Padding(0, 0, 0, 2) });
+        block.Controls.Add(Wrap("Nimm eine andere Kombination auf, falls eine davon mit einem deiner Programme kollidiert. "
+            + "Klick ins Feld und drück die neue Kombination; Entf schaltet ein Kürzel aus.", 2 * 16, small: true));
+        foreach (var (action, label) in new[]
+        {
+            (Core.HotkeyAction.Dictate, "Diktieren:"),
+            (Core.HotkeyAction.Prompt, "Dictate Prompt:"),
+            (Core.HotkeyAction.Screenshot, "Bildschirmfoto:"),
+        })
+        {
+            var box = new HotkeyBox(_settings.ActiveKey(action), allowEmpty: true) { Width = 200, AccessibleName = "Tastenkürzel " + label.TrimEnd(':') };
+            box.ValueChanged += () => StoreRecordedKey(action, box);
+            var row = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 8, 0, 0) };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.Controls.Add(new ThemedLabel { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+            row.Controls.Add(new FieldFrame(box) { Width = 200, Dock = DockStyle.None, Anchor = AnchorStyles.Left }, 1, 0);
+            block.Controls.Add(row);
+        }
+        _keyProblem = new ThemedLabel { AutoSize = true, Tone = Tone.Bad, Font = Theme.Small, Margin = new Padding(0, 8, 0, 0), Visible = false,
+            MaximumSize = new Size(ContentWidth - 2 * 16, 0) };
+        block.Controls.Add(_keyProblem);
+        card.AddRow(block);
+        return card;
+    }
+
+    /// <summary>Takes a recorded combination over unless it clashes (same check and wording as the settings window).</summary>
+    private void StoreRecordedKey(Core.HotkeyAction action, HotkeyBox box)
+    {
+        var slot = Core.HotkeySlots.Of(action);
+        var conflict = Core.HotkeySlots.Check(_settings, new Core.HotkeyOverrides(s => s.Action == action ? box.Value : null));
+        _keyProblem!.Text = conflict is { } c ? SettingsForm.KeyProblemText(c) : "";
+        _keyProblem.Visible = conflict != null;
+        if (conflict != null) return;
+        var snapshot = _settings.Capture();
+        SettingsForm.StoreKey(_settings, slot, box.Value);
+        if (!_settings.TrySave(out var error))
+        {
+            _settings.Restore(snapshot);
+            MessageBox.Show(this, error ?? Core.UserCopy.TechnicalFallback("Die Einstellungen konnten nicht gespeichert werden.", null),
+                Core.AppIdentity.Current.DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        Core.Log.Info($"Welcome: shortcut for {action} changed");
+        Saved?.Invoke();
+        FillDone(); // the list above shows the new combination
     }
 
     // ---------------- layout helpers ----------------
