@@ -41,6 +41,8 @@ internal sealed class WelcomeForm : FastShowForm
     private readonly Bar _micMeter;
     private readonly ThemedLabel _micStatus;
     private readonly FluentButton _micTest;
+    private readonly FluentCombo _micChoice;
+    private bool _refillingMics;
     private readonly System.Windows.Forms.Timer _micTimer = new() { Interval = 50 };
     private LevelProbe? _probe;
     private long _probeStarted;
@@ -221,10 +223,19 @@ internal sealed class WelcomeForm : FastShowForm
             "Nur das Mikrofon ist nötig. Sprich ein paar Worte: Der Balken zeigt, ob WhisperShortcut dich hört."));
         var micCard = new Card { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 18, 0, 4) };
         var micBlock = Block();
-        string device = settings.Microphone.Length > 0 ? settings.Microphone : "Windows-Standard";
         _micTest = new FluentButton("Testen") { MinimumSize = new Size(100, 32) };
         _micTest.Click += (_, _) => { if (_probe == null) StartMicTest(); else StopMicTest(); };
-        micBlock.Controls.Add(Row(new ThemedLabel { Text = $"Mikrofon: {device}", AutoSize = true, Anchor = AnchorStyles.Left }, _micTest));
+        // Better than the Mac: the microphone is chosen right here. The settings window does not open while the tour
+        // runs, so "choose it in Settings" was a dead end for a headset that is not the Windows default.
+        _micChoice = new FluentCombo { Width = 360, AccessibleName = Core.UserCopy.MicAccessibleName };
+        FillMicrophones();
+        _micChoice.DropDown += (_, _) => FillMicrophones();
+        _micChoice.SelectedIndexChanged += (_, _) => { if (!_refillingMics) ChooseMicrophone(); };
+        var micPick = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        micPick.Controls.Add(new ThemedLabel { Text = "Mikrofon:", AutoSize = true, Margin = new Padding(0, 7, 8, 0) });
+        _micChoice.Margin = new Padding(0, 2, 0, 0);
+        micPick.Controls.Add(_micChoice);
+        micBlock.Controls.Add(Row(micPick, _micTest));
         _micMeter = new Bar(level: true) { Margin = new Padding(0, 10, 0, 4) };
         micBlock.Controls.Add(_micMeter);
         _micStatus = new ThemedLabel { AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
@@ -235,7 +246,8 @@ internal sealed class WelcomeForm : FastShowForm
         privacyButton.Click += (_, _) => OpenUri("ms-settings:privacy-microphone");
         privacyBlock.Controls.Add(Row(Wrap("Hört der Balken nichts? Unter Windows → Datenschutz und Sicherheit → Mikrofon müssen „Mikrofonzugriff“ und "
             + "„Desktop-Apps den Zugriff auf das Mikrofon erlauben“ eingeschaltet sein.", 2 * 16 + 260, small: true), privacyButton));
-        privacyBlock.Controls.Add(Wrap("Ein anderes Mikrofon wählst du unter Einstellungen → Allgemein → Mikrofon.", 2 * 16, small: true, top: 6));
+        privacyBlock.Controls.Add(Wrap("Das falsche Mikrofon? Wähl oben das richtige, etwa dein Headset. Später änderbar unter "
+            + "Einstellungen → Allgemein → Mikrofon.", 2 * 16, small: true, top: 6));
         micCard.AddRow(privacyBlock);
         mic.Controls.Add(micCard);
         _micTimer.Tick += (_, _) => UpdateMicTest();
@@ -565,6 +577,45 @@ internal sealed class WelcomeForm : FastShowForm
         _micTest.Text = "Beenden";
         SetStatus(_micStatus, "Sprich ein paar Worte …", Tone.Secondary);
         _micTimer.Start();
+    }
+
+    private sealed record MicItem(string Value, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    /// <summary>"Windows-Standard" and every input device; a stored one that is unplugged stays listed (as in the settings).</summary>
+    private void FillMicrophones()
+    {
+        var selected = _micChoice.SelectedItem is MicItem current ? current.Value : _settings.Microphone;
+        var names = Microphones.Names();
+        var wanted = new List<MicItem> { new("", "Windows-Standard") };
+        wanted.AddRange(names.Select(n => new MicItem(n, n)));
+        int found = Core.MicMatch.Find(selected, names);
+        if (found >= 0) selected = names[found];
+        else if (!wanted.Any(i => i.Value == selected))
+            wanted.Add(new MicItem(selected, $"{selected} (nicht angeschlossen, solange gilt Windows-Standard)"));
+        if (wanted.SequenceEqual(_micChoice.Items.Cast<MicItem>())) return;
+        _refillingMics = true;
+        try
+        {
+            _micChoice.Items.Clear();
+            foreach (var item in wanted) _micChoice.Items.Add(item);
+            _micChoice.SelectedItem = wanted.First(i => i.Value == selected);
+        }
+        finally { _refillingMics = false; }
+    }
+
+    /// <summary>Stores the picked microphone and restarts the level test on it.</summary>
+    private void ChooseMicrophone()
+    {
+        if (_micChoice.SelectedItem is not MicItem item || item.Value == _settings.Microphone) return;
+        _settings.Microphone = item.Value;
+        TrySaveSettings();
+        Saved?.Invoke();
+        Core.Log.Info("Welcome: microphone changed");
+        StopMicTest();
+        if (_step == Core.WelcomeStep.Permissions) StartMicTest();
     }
 
     private void StopMicTest()
