@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Extensions.Time.Testing;
 using WhisperShortcut.Core;
 
 namespace WhisperShortcut.Tests;
@@ -41,18 +42,29 @@ public class StreamingTests
     }
 
     [Fact]
-    public async Task Watchdog_FiresWhenIdle_RearmPostponesIt_CallerLinkCancels()
+    public void Watchdog_FiresWhenIdle_RearmPostponesIt_CallerLinkCancels()
     {
-        using var idle = new IdleWatchdog(default, TimeSpan.FromMilliseconds(400));
-        idle.Rearm(TimeSpan.FromSeconds(30));
-        await Task.Delay(450);
+        var time = new FakeTimeProvider();
+
+        using var idle = new IdleWatchdog(default, TimeSpan.FromMilliseconds(400), time);
+        time.Advance(TimeSpan.FromMilliseconds(399));
         Assert.False(idle.Token.IsCancellationRequested);
-        idle.Rearm(TimeSpan.FromMilliseconds(20));
-        await Task.Delay(300);
+        time.Advance(TimeSpan.FromMilliseconds(1));
         Assert.True(idle.Token.IsCancellationRequested);
 
+        using var rearmed = new IdleWatchdog(default, TimeSpan.FromMilliseconds(400), time);
+        rearmed.Rearm(TimeSpan.FromSeconds(30));
+        time.Advance(TimeSpan.FromMilliseconds(450));
+        Assert.False(rearmed.Token.IsCancellationRequested);
+        rearmed.Rearm(TimeSpan.FromMilliseconds(20));
+        time.Advance(TimeSpan.FromMilliseconds(19));
+        Assert.False(rearmed.Token.IsCancellationRequested);
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.True(rearmed.Token.IsCancellationRequested);
+
         using var caller = new CancellationTokenSource();
-        using var linked = new IdleWatchdog(caller.Token, TimeSpan.FromSeconds(30));
+        using var linked = new IdleWatchdog(caller.Token, TimeSpan.FromSeconds(30), time);
+        Assert.False(linked.Token.IsCancellationRequested);
         caller.Cancel();
         Assert.True(linked.Token.IsCancellationRequested);
     }
