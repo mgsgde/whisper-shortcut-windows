@@ -140,6 +140,8 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
     /// <inheritdoc/>
     public IReadOnlyList<byte[]> SplitForUpload(byte[] wav) => WavChunker.Split(wav);
 
+    public bool SendsGlossary(bool sendKeywords) => !GeminiModels.IsAudioOnly(_transcriptionModel());
+
     /// <summary>
     /// Transcribes a WAV (temperature 0 for a deterministic transcript). Returns the raw model text,
     /// "" if nothing was recognised. Transient failures are retried, see <see cref="GeminiClient"/>.

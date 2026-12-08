@@ -1423,10 +1423,16 @@ internal sealed partial class TrayApp : ApplicationContext
         var engine = _engines.SpeechEngine(step);
         var policy = Core.TranscriptionPolicy.For(purpose, engine);
         var punctuation = policy.Punctuation(_settings.PunctuationMode, engine);
-        var raw = engine == Core.Engine.Local
-            ? await _engines.Local.TranscribeAsync(wav, punctuation, finishTranscript: purpose == Core.TranscribePurpose.Dictation, ct)
-            : await TranscribeOnlineAsync(_engines.Speech(step), wav, ct, policy);
-        return policy.GlossaryBackstops ? GlossaryBackstops(raw, policy.EchoStrip) : raw;
+        string raw;
+        if (engine == Core.Engine.Local)
+            raw = await _engines.Local.TranscribeAsync(wav, punctuation, finishTranscript: purpose == Core.TranscribePurpose.Dictation, ct);
+        else
+        {
+            var speech = _engines.Speech(step);
+            policy = policy.ForGlossarySent(speech.SendsGlossary(policy.SendKeywords));
+            raw = await Core.OnlineTranscription.TranscribeAsync(speech, wav, _settings.Glossary.ToList(), policy, ct);
+        }
+        return policy.ApplyBackstops(raw, _settings.Glossary.ToList());
     }
 
     private static EngineStep StepFor(Core.TranscribePurpose purpose) =>
@@ -1446,8 +1452,7 @@ internal sealed partial class TrayApp : ApplicationContext
     /// <summary>The glossary backstops the purpose's policy asks for, on text that was not transcribed here (a live piece, the test sentence).</summary>
     private string Backstops(Core.TranscribePurpose purpose, string raw)
     {
-        var policy = Core.TranscriptionPolicy.For(purpose, SpeechEngineFor(purpose));
-        return policy.GlossaryBackstops ? GlossaryBackstops(raw, policy.EchoStrip) : raw;
+        return Core.TranscriptionPolicy.For(purpose, SpeechEngineFor(purpose)).ApplyBackstops(raw, _settings.Glossary.ToList());
     }
 
     /// <summary>
@@ -1471,43 +1476,6 @@ internal sealed partial class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// Gemini or OpenAI. Gemini is cut above 2.5 min, OpenAI above 11 min (25 MB upload limit).
-    /// Pieces are cut in pauses, four at a time: one request would hit Gemini's inline size limit
-    /// and take as long as all of it. A piece that comes back as nothing but glossary words (the
-    /// model filled a quiet stretch with vocabulary) is asked again once without the glossary, like the Mac.
-    /// With <see cref="Core.TranscriptionPolicy.SpeechGate"/> every piece also passes the Silero VAD gate: no speech skips the
-    /// request, a long quiet head or tail is cut off (the energy gate above stays first).
-    /// </summary>
-    private Task<string> TranscribeOnlineAsync(Core.ISpeechProvider speech, byte[] wav, CancellationToken ct, Core.TranscriptionPolicy policy)
-    {
-        var glossary = _settings.Glossary.ToList();
-        var echoTerms = Core.GlossaryPrompt.EchoTerms(glossary);
-        return Core.ChunkedTranscription.TranscribeAsync(
-            speech.SplitForUpload(wav),
-            async (piece, c) =>
-            {
-                // Nothing but room noise: Gemini would answer with the glossary. Also saves the request.
-                if (!Core.DictationPipeline.HasSpeech(piece)) return "";
-                var chunk = piece;
-                if (policy.SpeechGate)
-                {
-                    // Silero decides next: null = no speech, a copy = quiet ends cut off, same array = unchanged
-                    // (also while the model is not loaded yet, or when anything about it fails).
-                    var gated = Core.SpeechActivityGate.Apply(piece);
-                    if (gated == null) return "";
-                    chunk = gated;
-                }
-                // Live-meeting chunks carry loud system audio that gpt-transcribe answers with the keywords themselves.
-                var text = await speech.TranscribeAsync(chunk, glossary, policy.SendKeywords, c);
-                if (text.Trim().Length == 0
-                    || Core.TextCleanup.DiscardGlossaryEcho(text, Core.Wav.DurationSeconds(chunk), echoTerms).Length > 0)
-                    return text;
-                Core.Log.Info("Dictate: glossary echo discarded, asking again without the glossary");
-                return await speech.TranscribeAsync(chunk, Array.Empty<string>(), c);
-            }, maxParallel: 4, ct);
-    }
-
-    /// <summary>
     /// Silero VAD for the cloud speech gate: fetched and loaded in the background, only with a cloud speech
     /// engine (Mac: FullApp, utility priority). Runs once per launch; a dictation never waits for it, until
     /// it is ready the recording uploads as before.
@@ -1516,20 +1484,6 @@ internal sealed partial class TrayApp : ApplicationContext
     {
         if (_fakeGemini || _settings.EffectiveSpeechEngine == Core.Engine.Local) return;
         _offline.PrepareSpeechGate();
-    }
-
-    /// <summary>
-    /// Runs on every transcript, online and offline, as on the Mac: a glossary list tacked onto the end
-    /// is cut off, a spelling the user rejected (<c>Claude CLI (not "Cloud CLI")</c>) is corrected, and a
-    /// name Gemini wrote the common way ("Gödde" for "goedde") is set to the glossary spelling.
-    /// </summary>
-    private string GlossaryBackstops(string raw, bool echoStrip = true)
-    {
-        var glossary = _settings.Glossary.ToList();
-        // Parakeet is given no prompt it could echo, so its text skips the strip (Mac: offline template input only gets the spelling fixes).
-        var stripped = echoStrip ? Core.TextCleanup.StripTrailingGlossaryEcho(raw, Core.GlossaryPrompt.EchoTerms(glossary)) : raw;
-        var corrected = Core.GlossaryPrompt.CorrectRejectedSpellings(stripped, glossary);
-        return Core.GlossaryPrompt.ApplyTermSpellings(corrected, Core.GlossaryPrompt.EchoTerms(glossary));
     }
 
     // ---------------- live meeting ----------------
