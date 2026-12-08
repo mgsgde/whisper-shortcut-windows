@@ -344,9 +344,10 @@ internal sealed class McpService : IMcpHost, IDisposable
             Rewrite(McpClientSetup.ClaudeDesktopConfigPath(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
-                existing => McpClientSetup.RewriteOwnUrl(existing, url, key, claudeCode: false));
+                existing => McpClientSetup.RewriteOwnUrl(existing, url, key, claudeCode: false,
+                    exePath: InstallState.MayRegister ? Environment.ProcessPath : null)); // a debug build or test run never writes its bin path
             Rewrite(McpClientSetup.ClaudeCodeUserConfigPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
-                existing => McpClientSetup.RewriteOwnUrl(existing, url, key, claudeCode: true));
+                existing => McpClientSetup.RewriteOwnUrl(existing, url, key, claudeCode: true, exePath: null));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or McpConfigException)
         {
@@ -363,6 +364,10 @@ internal sealed class McpService : IMcpHost, IDisposable
         Core.Log.Info("MCP: client config URL updated: " + Path.GetFileName(path));
     }
 
+    /// <summary>The exe Claude Desktop starts as the stdio bridge; null while running from a temporary folder (it would vanish).</summary>
+    private static string? BridgeExePath() =>
+        InstallState.Place == Core.InstallPlace.Temporary ? null : Environment.ProcessPath;
+
     /// <summary>Writes our entry into Claude Desktop's config (backup first). Returns the German result for the user.</summary>
     public string ConnectClaudeDesktop()
     {
@@ -370,13 +375,12 @@ internal sealed class McpService : IMcpHost, IDisposable
         var path = McpClientSetup.ClaudeDesktopConfigPath(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        if (BridgeExePath() is not { } exe)
+            return "WhisperShortcut läuft gerade aus einem temporären Ordner (zum Beispiel direkt aus der ZIP-Datei). Erst in den Programmordner verschieben, dann noch einmal „Verbinden“.";
         var (url, key) = (EndpointUrl, KeyForClients);
-        McpClientSetup.WriteWithBackup(path, existing => McpClientSetup.MergeClaudeDesktop(existing, url, key));
+        McpClientSetup.WriteWithBackup(path, existing => McpClientSetup.MergeClaudeDesktop(existing, url, key, exe));
         Core.Log.Info("MCP: Claude Desktop config written");
-        var text = "Eingetragen. Jetzt Claude Desktop ganz beenden (Rechtsklick auf das Claude-Symbol unten rechts → Beenden) und neu öffnen.";
-        if (FindOnPath("npx.cmd", "npx.exe") == null)
-            text += "\n\nClaude Desktop braucht dafür Node.js. Es ist auf diesem PC nicht zu finden: von nodejs.org die LTS-Version installieren, dann Claude neu öffnen.";
-        return text;
+        return "Eingetragen. Jetzt Claude Desktop ganz beenden (Rechtsklick auf das Claude-Symbol unten rechts → Beenden) und neu öffnen.";
     }
 
     /// <summary>
@@ -406,7 +410,7 @@ internal sealed class McpService : IMcpHost, IDisposable
     }
 
     /// <summary>Address, key and both setups as text, for an app without a „Verbinden“ button.</summary>
-    public string ManualSetup() => McpClientSetup.ManualSetupText(EndpointUrl, KeyForClients);
+    public string ManualSetup() => McpClientSetup.ManualSetupText(EndpointUrl, KeyForClients, Environment.ProcessPath ?? InstallState.CanonicalExe);
 
     /// <summary>New keys for both access levels; every connected app has to be connected again.</summary>
     public void RegenerateKeys()

@@ -8,6 +8,13 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // Claude Desktop starts this exe as its stdio MCP server: no log, no mutex, no UI (Mac #373). WinExe has no
+        // console, but the pipes Claude passes are inherited std handles, so Console.OpenStandardInput/Output work.
+        if (args.Contains(Core.Mcp.McpStdioBridge.Argument))
+        {
+            Environment.Exit(Core.Mcp.McpStdioBridge.Run());
+        }
+
         // --log <path>: write the log there instead (the VM test loop points it at the shared Downloads
         // folder, so the Mac reads it without prlctl exec, which flashes a console window in the VM).
         int logArg = Array.IndexOf(args, "--log");

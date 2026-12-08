@@ -144,8 +144,7 @@ internal sealed partial class SettingsForm
     private void RefreshConnectionStates()
     {
         if (_mcp == null || IsDisposed) return;
-        _desktopState.Text = ClientState("claude-ai", "Braucht Node.js (nodejs.org). WhisperShortcut trägt sich in Claudes Einstellungen ein; "
-            + "danach Claude neu starten.");
+        _desktopState.Text = ClientState("claude-ai", "WhisperShortcut trägt sich in Claudes Einstellungen ein; danach Claude neu starten.");
         _codeState.Text = ClientState("claude-code", "Trägt WhisperShortcut für alle Projekte ein (claude mcp add).");
     }
 
