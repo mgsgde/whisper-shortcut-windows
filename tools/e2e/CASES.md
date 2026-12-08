@@ -15,8 +15,8 @@ Order inside each area = value. Restart the app when the next case needs a diffe
 - **Back up settings before any S/O case:** `$V run copy /y %APPDATA%\WhisperShortcut\settings.json %APPDATA%\WhisperShortcut\settings.bak`; restore after. Never print the key.
 - Wait for processing: poll the log for `Dictate: Pasted` / `Prompt: Pasted` (up to 30 s online, 60 s offline) instead of fixed sleeps.
 - **Cloud dictation: test only after `SPEECH-GATE: Silero VAD ready` is in the log.** Silero no longer loads at
-  the start (Mac R240): the first cloud dictation or a Dictate Prompt press that can reach the cloud starts the load.
-  That first dictation goes out unfiltered, so dictate once (or press Dictate Prompt) to start it, wait for the line,
+  the start (Mac R240): the first Dictate or Dictate Prompt press that can reach the cloud starts the load. A dictation
+  stopped before the model is ready (first download) goes out unfiltered, so press once to start it, wait for the line,
   then test; a quick test right after the start never runs the speech gate (0.7.13 shipped a broken gate that way).
   Check the `SPEECH-GATE: trim|keep (… N segments)` line of the dictation, too. Dictate Prompt waits up to 1 s for
   the load (Mac #611); fully local or offline never downloads Silero.
