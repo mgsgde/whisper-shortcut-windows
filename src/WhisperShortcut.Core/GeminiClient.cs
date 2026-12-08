@@ -150,12 +150,14 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
     public async Task<string> TranscribeAsync(byte[] wav, IReadOnlyList<string> glossary, CancellationToken ct = default)
     {
         var model = _transcriptionModel();
+        var audioOnly = GeminiModels.IsAudioOnly(model);
         var prompt = _transcriptionPrompt?.Invoke();
         // Base64+JSON of a dictation is megabytes: keep it off the UI thread that called us.
         var temperature = TranscriptionTuning.NormalizeTemperature(TranscriptionTemperature());
         var thinking = TranscriptionThinking();
         var body = await Task.Run(() => BuildTranscriptionBodyUtf8(model, wav, glossary, prompt, temperature, thinking), ct).ConfigureAwait(false);
-        return await SendAsync(model, body, ct).ConfigureAwait(false);
+        // The dedicated speech model answers in audioTranscription parts, not in plain text.
+        return await SendAsync(model, body, ct, extract: audioOnly ? ExtractAudioTranscription : null).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -279,6 +281,8 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
     internal static byte[] BuildTranscriptionBodyUtf8(string model, byte[] wav, IReadOnlyList<string> glossary, string? customPrompt = null,
         double temperature = TranscriptionTuning.DefaultTemperature, string thinking = TranscriptionTuning.DefaultThinking)
     {
+        if (GeminiModels.IsAudioOnly(model)) return BuildAudioOnlyBodyUtf8(wav);
+
         var instruction = string.IsNullOrWhiteSpace(customPrompt) ? Prompts.DefaultTranscriptionSystemPrompt : customPrompt.Trim();
         // Notes like `Bachata (not "Batchata")` become tie-breakers; the rejected spelling never goes out as vocabulary.
         var hint = GlossaryPrompt.Hint(glossary);
@@ -311,6 +315,30 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
             w.WriteString("thinkingLevel", level);
             w.WriteEndObject();
             w.WriteEndObject();
+            w.WriteEndObject();
+        }
+        return writer.WrittenSpan.ToArray();
+    }
+
+    /// <summary>
+    /// Audio only, like the Mac's 3.5 Transcribe request: no text part, no generationConfig
+    /// (no glossary, prompt, temperature or thinking reach the model).
+    /// </summary>
+    private static byte[] BuildAudioOnlyBodyUtf8(byte[] wav)
+    {
+        var writer = new ArrayBufferWriter<byte>(JsonCapacity(wav.Length, 0));
+        using (var w = new Utf8JsonWriter(writer))
+        {
+            w.WriteStartObject();
+            w.WritePropertyName("contents");
+            w.WriteStartArray();
+            w.WriteStartObject();
+            w.WritePropertyName("parts");
+            w.WriteStartArray();
+            WriteAudioPart(w, wav);
+            w.WriteEndArray();
+            w.WriteEndObject();
+            w.WriteEndArray();
             w.WriteEndObject();
         }
         return writer.WrittenSpan.ToArray();
@@ -479,14 +507,15 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
         return content;
     }
 
-    private async Task<string> SendAsync(string model, byte[] json, CancellationToken ct, bool rejectTruncated = false)
+    private async Task<string> SendAsync(string model, byte[] json, CancellationToken ct, bool rejectTruncated = false,
+        Func<string, string>? extract = null)
     {
         var key = _apiKey()?.Trim();
         if (string.IsNullOrEmpty(key)) throw CloudApi.Gemini.NoKey(KeyHint.Settings);
 
         return await CloudHttp.SendWithRetryAsync(_http, CloudApi.Gemini, $"{CloudApi.Gemini.ApiBase}{model}:generateContent", key,
             () => JsonUtf8Content(json), json.Length, RetryPolicy.OneShot(RetryDelay, RetryInfoBuffer), $"Gemini {model}",
-            text => ExtractText(text, rejectTruncated), ct).ConfigureAwait(false);
+            extract ?? (text => ExtractText(text, rejectTruncated)), ct).ConfigureAwait(false);
     }
 
     /// <summary>The delay from a Google RetryInfo detail ("55s", "1.5s"), or null when absent.</summary>
@@ -529,6 +558,37 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
             }
             if (texts.Count == 0) throw MalformedResponse("Gemini");
             return TextCleanup.StripLeakedPlanning(texts);
+        }
+        catch (JsonException)
+        {
+            throw MalformedResponse("Gemini");
+        }
+    }
+
+    /// <summary>
+    /// Transcript of a 3.5 Transcribe reply: audioTranscription.text of every part of candidates[0], trimmed.
+    /// No such text is silence (""), a missing candidates / content.parts shape is still malformed.
+    /// </summary>
+    internal static string ExtractAudioTranscription(string responseJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(responseJson);
+            if (!doc.RootElement.TryGetProperty("candidates", out var cands)
+                || cands.ValueKind != JsonValueKind.Array || cands.GetArrayLength() == 0)
+                throw MalformedResponse("Gemini");
+            // Like the Mac's candidates.first?.content?.parts ?? []: a candidate without parts is silence.
+            if (!cands[0].TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Object
+                || !content.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
+                return "";
+            var sb = new StringBuilder();
+            foreach (var part in parts.EnumerateArray())
+            {
+                if (part.TryGetProperty("audioTranscription", out var at) && at.ValueKind == JsonValueKind.Object
+                    && at.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
+                    sb.Append(t.GetString());
+            }
+            return sb.ToString().Trim();
         }
         catch (JsonException)
         {

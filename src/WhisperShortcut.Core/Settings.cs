@@ -49,8 +49,8 @@ public sealed class PlainSecretProtector : ISecretProtector
 /// <summary>User settings, stored as JSON. The API key is written only in protected form.</summary>
 public sealed partial class Settings
 {
-    /// <summary>Default transcription model.</summary>
-    public const string DefaultTranscriptionModel = "gemini-3.1-flash-lite";
+    /// <summary>Default transcription model: the Gemini default for new users (Mac #608, 0/9 invented transcripts on silence, faster than 3.1 Flash-Lite).</summary>
+    public const string DefaultTranscriptionModel = "gemini-3.5-transcribe";
 
     /// <summary>Default Dictate Prompt model.</summary>
     public const string DefaultPromptModel = "gemini-3.8-flash";
