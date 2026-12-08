@@ -1517,9 +1517,9 @@ internal sealed partial class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// Starts loading the Silero VAD of the cloud speech gate in the background, only with a cloud speech
-    /// engine; the smoke run calls it the way a dictation press does. Not at launch (Mac R240); a dictation
-    /// never waits for it, until it is ready the recording uploads as before.
+    /// Silero VAD for the cloud speech gate: fetched and loaded in the background, only with a cloud speech
+    /// engine (Mac: FullApp, utility priority). Runs once per launch; a dictation never waits for it, until
+    /// it is ready the recording uploads as before.
     /// </summary>
     private void PrepareSpeechGate()
     {
