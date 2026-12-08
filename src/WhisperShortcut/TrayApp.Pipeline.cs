@@ -30,6 +30,10 @@ internal sealed partial class TrayApp
             IReadOnlyList<Core.PromptTurn>? history, CancellationToken ct) =>
             app._gemini.PromptAsync(wav, selection, systemPrompt, ct, history, image);
 
+        /// <summary>Waits up to 1 s for a model load in flight, like the Mac.</summary>
+        public Task<bool> SpeechGateHearsNothingAsync(byte[] wav, CancellationToken ct) =>
+            Core.SpeechActivityGate.HearsNoSpeechAsync(wav, TimeSpan.FromSeconds(1), ct);
+
         public IReadOnlyList<Core.PromptTurn>? HistoryFor(string? selection) => app.HistoryFor(selection);
 
         public void RememberPrompt(string? selection, string instruction, string response, string? reportInstruction = null) =>

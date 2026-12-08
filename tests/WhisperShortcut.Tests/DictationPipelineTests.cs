@@ -68,6 +68,9 @@ public class DictationPipelineTests
         public ScreenshotImage? AudioImage;
         public string? AudioSystem;
         public List<(string? Selection, string Instruction, string Response)> Remembered = new();
+        public bool GateHearsNothing;
+        public int GateCalls;
+        public int AudioCalls;
 
         public Task<string> TranscribeAsync(TranscribePurpose purpose, byte[] wav, CancellationToken ct)
         {
@@ -80,8 +83,13 @@ public class DictationPipelineTests
         public Task<string> PromptWithAudioAsync(byte[] wav, string? selection, string systemPrompt, ScreenshotImage? image,
             IReadOnlyList<PromptTurn>? history, CancellationToken ct)
         {
-            AudioImage = image; AudioSystem = systemPrompt;
+            AudioCalls++; AudioImage = image; AudioSystem = systemPrompt;
             return Task.FromResult(AudioReply);
+        }
+        public Task<bool> SpeechGateHearsNothingAsync(byte[] wav, CancellationToken ct)
+        {
+            GateCalls++;
+            return Task.FromResult(GateHearsNothing);
         }
         public IReadOnlyList<PromptTurn>? HistoryFor(string? selection) => null;
         public void RememberPrompt(string? selection, string instruction, string response, string? reportInstruction = null) =>
@@ -220,6 +228,63 @@ public class DictationPipelineTests
         await Run(host, Input(RecordingKindName.Prompt, selection: "Text", noNewText: true));
         Assert.DoesNotContain("NEUER-TEXT-VORLAGE", host.AudioSystem);
         Assert.Null(host.AudioImage);
+    }
+
+    [Fact]
+    public async Task Prompt_Gemini_GateHearsNothing_StopsWithNoSpeech_AndCallsNoModel()
+    {
+        var transcribed = 0;
+        var host = new FakeHost { GateHearsNothing = true, Transcript = (_, _) => { transcribed++; return "mach das kürzer"; } };
+        var r = await Run(host, Input(RecordingKindName.Prompt, selection: "Text"));
+        AssertStop(r, UserCopy.NoSpeechTitle, UserCopy.NoSpeechText, false);
+        Assert.Equal(1, host.GateCalls);
+        Assert.Equal(0, host.AudioCalls);
+        Assert.Equal(0, host.Text.Calls);
+        Assert.Equal(0, transcribed);
+    }
+
+    [Fact]
+    public async Task Prompt_TranscriptPath_GateHearsNothing_StopsWithNoSpeech_AndCallsNoModel()
+    {
+        var transcribed = 0;
+        var host = new FakeHost { TextEngine = Engine.OpenAI, GateHearsNothing = true, Transcript = (_, _) => { transcribed++; return "mach das kürzer"; } };
+        var r = await Run(host, Input(RecordingKindName.Prompt, selection: "Text"));
+        AssertStop(r, UserCopy.NoSpeechTitle, UserCopy.NoSpeechText, false);
+        Assert.Equal(0, host.Text.Calls);
+        Assert.Equal(0, transcribed);
+    }
+
+    [Fact]
+    public async Task Prompt_LocalTextEngine_IsNotGated()
+    {
+        var host = new FakeHost { TextEngine = Engine.Local, GateHearsNothing = true, Transcript = (_, _) => "mach das kürzer" };
+        var r = await Run(host, Input(RecordingKindName.Prompt, selection: "Text"));
+        Assert.Equal(0, host.GateCalls);
+        Assert.Null(r.Stop);
+        Assert.Equal(1, host.Text.Calls);
+    }
+
+    [Fact]
+    public async Task QuickActionAndTemplate_AreNotGated()
+    {
+        var host = new FakeHost { GateHearsNothing = true, Transcript = (_, _) => "Kopfschmerzen seit drei Tagen" };
+        var quick = await Run(host, Input(RecordingKindName.Prompt, Array.Empty<byte>(), 0, selection: "Text", quick: "Zusammenfassen"));
+        Assert.Null(quick.Stop);
+        var t = new DictationTemplate { Name = "Befund", Instructions = "Formatiere den Befund." };
+        var template = await Run(host, Input(RecordingKindName.Template, selection: "Text", template: t));
+        Assert.Null(template.Stop);
+        Assert.Equal(0, host.GateCalls);
+    }
+
+    [Fact]
+    public async Task Prompt_GateHearsSpeech_AnswersNormally()
+    {
+        var host = new FakeHost { GateHearsNothing = false, Transcript = (_, _) => "mach das kürzer" };
+        var r = await Run(host, Input(RecordingKindName.Prompt, selection: "Text"));
+        Assert.Null(r.Stop);
+        Assert.Equal("Gemini-Antwort.", r.Text);
+        Assert.Equal(1, host.GateCalls);
+        Assert.Equal(1, host.AudioCalls);
     }
 
     [Fact]

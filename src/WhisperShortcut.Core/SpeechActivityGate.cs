@@ -67,32 +67,60 @@ public static class SpeechActivityGate
         return vad == null ? wav : Apply(wav, vad.Detect);
     }
 
-    /// <summary>The gate with an injectable detector (tests run it without the model).</summary>
-    internal static byte[]? Apply(byte[] wav, Func<float[], IReadOnlyList<SpeechSpan>> detect)
+    /// <summary>
+    /// True only when the model is loaded and hears no speech in <paramref name="wav"/> (Dictate Prompt to a cloud model, Mac #611).
+    /// Waits up to <paramref name="waitForLoad"/> for a load in flight; never starts one. Never throws; every doubt is false.
+    /// </summary>
+    public static async Task<bool> HearsNoSpeechAsync(byte[] wav, TimeSpan waitForLoad, CancellationToken ct = default)
+    {
+        if (!Enabled) return false;
+        var watch = Stopwatch.StartNew();
+        while (true)
+        {
+            LoadState state;
+            lock (Sync) state = _state;
+            if (state != LoadState.Loading) break;
+            if (watch.Elapsed >= waitForLoad) return false;
+            await Task.Delay(50, ct).ConfigureAwait(false);
+        }
+        SileroVad? vad;
+        lock (Sync) vad = _state == LoadState.Ready ? _vad : null;
+        return vad != null && await Task.Run(() => HearsNoSpeech(wav, vad.Detect), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The no-speech check with an injectable detector (tests run it without the model).</summary>
+    internal static bool HearsNoSpeech(byte[] wav, Func<float[], IReadOnlyList<SpeechSpan>> detect) =>
+        Classify(wav, detect)?.Decision.Verdict == SpeechVerdict.NoSpeech;
+
+    /// <summary>Decides and logs one recording; null when it is not 16 kHz mono PCM16 or the classification failed.</summary>
+    private static (SpeechDecision Decision, double Duration)? Classify(byte[] wav, Func<float[], IReadOnlyList<SpeechSpan>> detect)
     {
         var watch = Stopwatch.StartNew();
-        SpeechDecision decision;
-        double duration;
-        IReadOnlyList<SpeechSpan> segments;
         try
         {
             if (!Wav.TryGetPcm16(wav, out var pcm) || pcm.SampleRate != SileroVad.SampleRate || pcm.Channels != 1)
-                return wav; // the microphone and the chunker produce 16 kHz mono; anything else keeps the old behaviour
+                return null; // the microphone and the chunker produce 16 kHz mono; anything else keeps the old behaviour
             var samples = Wav.ReadMonoFloat(wav, out _);
-            duration = (double)samples.Length / SileroVad.SampleRate;
-            segments = detect(samples);
-            decision = SpeechActivity.Decide(segments, duration);
+            var duration = (double)samples.Length / SileroVad.SampleRate;
+            var segments = detect(samples);
+            var decision = SpeechActivity.Decide(segments, duration);
+            var speech = segments.Sum(s => s.Length);
+            Log.Info(FormattableString.Invariant(
+                $"SPEECH-GATE: {decision.Label} (audio {duration:0.0}s, speech {speech:0.0}s, {segments.Count} segments, {watch.ElapsedMilliseconds}ms)"));
+            return (decision, duration);
         }
         catch (Exception ex)
         {
             Log.Warn($"SPEECH-GATE: could not classify audio: {ex.GetType().Name}: {ex.Message}");
-            return wav;
+            return null;
         }
+    }
 
-        var speech = segments.Sum(s => s.Length);
-        Log.Info(FormattableString.Invariant(
-            $"SPEECH-GATE: {decision.Label} (audio {duration:0.0}s, speech {speech:0.0}s, {segments.Count} segments, {watch.ElapsedMilliseconds}ms)"));
-
+    /// <summary>The gate with an injectable detector (tests run it without the model).</summary>
+    internal static byte[]? Apply(byte[] wav, Func<float[], IReadOnlyList<SpeechSpan>> detect)
+    {
+        if (Classify(wav, detect) is not { } classified) return wav;
+        var decision = classified.Decision;
         switch (decision.Verdict)
         {
             case SpeechVerdict.NoSpeech:

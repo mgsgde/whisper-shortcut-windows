@@ -1508,13 +1508,14 @@ internal sealed partial class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// Silero VAD for the cloud speech gate: fetched and loaded in the background, only with a cloud speech
-    /// engine (Mac: FullApp, utility priority). Runs once per launch; a dictation never waits for it, until
+    /// Silero VAD for the cloud speech gate: fetched and loaded in the background, with a cloud speech engine
+    /// or a cloud text model (Dictate Prompt uses it too, Mac #611; Mac: FullApp, utility priority). Runs once per launch; a dictation never waits for it, until
     /// it is ready the recording uploads as before.
     /// </summary>
     private void PrepareSpeechGate()
     {
-        if (_fakeGemini || _settings.EffectiveSpeechEngine == Core.Engine.Local) return;
+        if (_fakeGemini
+            || (_settings.EffectiveSpeechEngine == Core.Engine.Local && _settings.EffectiveTextEngine == Core.Engine.Local)) return;
         _offline.PrepareSpeechGate();
     }
 

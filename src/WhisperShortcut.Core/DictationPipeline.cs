@@ -57,6 +57,9 @@ public interface IPipelineHost
 
     IReadOnlyList<PromptTurn>? HistoryFor(string? selection);
     void RememberPrompt(string? selection, string instruction, string response, string? reportInstruction = null);
+
+    /// <summary>Silero VAD in front of a Dictate Prompt to a cloud model (Mac #611): true only when the model is loaded and hears no speech.</summary>
+    Task<bool> SpeechGateHearsNothingAsync(byte[] wav, CancellationToken ct);
 }
 
 /// <summary>An <see cref="IProgress{T}"/> that runs the callback on the calling thread, in order (Progress&lt;T&gt; posts).</summary>
@@ -144,6 +147,14 @@ public sealed class DictationPipeline(IPipelineHost host)
                 return Done(selection == null
                     ? "Angebot (Testmodus ohne Gemini)"
                     : $"Bearbeitet (Testmodus ohne Gemini): {selection.Length} Zeichen markiert");
+            }
+
+            // Silero speech gate, as Dictate has it (Mac #611): room noise (typing, a fan) passes the peak gate, and the model then
+            // rewrites the selection on its own. Not for a local text engine (also Offline Mode); templates and quick instructions never come here.
+            if (host.TextEngine != Engine.Local && await host.SpeechGateHearsNothingAsync(wav, ct))
+            {
+                Log.Info("SPEECH-GATE: no speech, skipping Dictate Prompt");
+                return NoSpeech();
             }
 
             // Only Gemini hears the instruction itself, and only up to the Dictate Prompt limit (inline request); a local or

@@ -161,6 +161,37 @@ public class SpeechActivityTests
     }
 
     [Fact]
+    public void HearsNoSpeech_TrueOnlyWhenTheDetectorFindsNothing()
+    {
+        var wav = Ramp(16000 * 5);
+        Assert.True(SpeechActivityGate.HearsNoSpeech(wav, _ => Array.Empty<SpeechSpan>()));
+        Assert.False(SpeechActivityGate.HearsNoSpeech(wav, _ => new[] { S(0.3, 4.7) }));
+    }
+
+    [Fact]
+    public void HearsNoSpeech_DetectorFailure_IsFalse()
+    {
+        var wav = Ramp(16000 * 3);
+        Assert.False(SpeechActivityGate.HearsNoSpeech(wav, _ => throw new InvalidOperationException("model broke")));
+    }
+
+    [Fact]
+    public void HearsNoSpeech_NotMono16k_SkipsTheDetector()
+    {
+        var called = false;
+        IReadOnlyList<SpeechSpan> Detect(float[] _) { called = true; return Array.Empty<SpeechSpan>(); }
+        Assert.False(SpeechActivityGate.HearsNoSpeech(Ramp(16000, channels: 2), Detect));
+        Assert.False(SpeechActivityGate.HearsNoSpeech(Ramp(44100, rate: 44100), Detect));
+        Assert.False(called);
+    }
+
+    [Fact]
+    public async Task HearsNoSpeechAsync_WithoutALoadedModel_IsFalse()
+    {
+        Assert.False(await SpeechActivityGate.HearsNoSpeechAsync(Ramp(16000), TimeSpan.Zero));
+    }
+
+    [Fact]
     public void Gate_NotMono16k_SkipsTheDetector()
     {
         var called = false;
