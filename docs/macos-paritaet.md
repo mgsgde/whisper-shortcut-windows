@@ -15,6 +15,15 @@ Glossar-Echo-Regeln, GPT Transcribe ohne Glossar, Abrechnungs-Meldung. Offen ble
 die echtes Windows brauchen, und der Umfang (Chat, Vorlesen, eigener Server).
 
 
+## Abgleich 08.12.2026: Mac #573–#638 (v9.08 → v9.17)
+
+Tabelle mit Status je PR und Reihenfolge der Arbeitspakete: [`macos-abgleich-2026-12-08.md`](macos-abgleich-2026-12-08.md).
+14 Zeilen fehlen, in 10 Paketen: Glossar-Echo-Prüfung bei Gemini 3.5 Transcribe (R287, kommt mit PR #103), Silero vor
+„Text bearbeiten“ (#611, R240), Planungstext bei allen Anbietern (R243), PC-Ton im Meeting nach Gerätewechsel (R282),
+„Diktat bereinigen“ (#609), Problembericht (#590), stille Updates (#587), Beschriftungen in der Descriptor-Tabelle
+(#614), Pill und Karte ziehen (#589), Pill beim Tastendruck (#594). Entscheidung Magnus: späte Kopie nur loggen
+(#596b), App-Index im Chat (#616/#615).
+
 ## Abgleich 23.11.2026: Mac #348–#572 (v8.80 → v9.08)
 
 Alle 194 Mac-PRs seit dem letzten Abgleich, einzeln gegen `origin/main` (0.7.14) geprüft: Tabelle mit Status je PR in
