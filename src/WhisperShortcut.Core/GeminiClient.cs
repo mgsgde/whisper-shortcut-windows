@@ -493,8 +493,10 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
     public static TimeSpan? ParseRetryInfo(string body) => CloudApi.ParseRetryInfo(body);
 
     /// <summary>
-    /// Visible text of candidates[0]: thought parts skipped, then a leaked English planning block
-    /// dropped (<see cref="TextCleanup.StripLeakedPlanning"/>, Mac #457).
+    /// Visible text of candidates[0]: thought parts skipped, then separate planning parts dropped
+    /// (<see cref="TextCleanup.DropLeakedPlanningParts"/>, Mac #457). A plan glued to the answer or
+    /// ahead of a blank line is cut later by <see cref="TextCleanup.NormalizeReply"/>, once for every
+    /// provider, so Gemini is not stripped twice.
     /// With <paramref name="rejectTruncated"/> a MAX_TOKENS finish throws, so a cut-off rewrite is
     /// never pasted over the selection. A leaked <c>start_thought</c> marker inside a visible part
     /// is removed later by <see cref="TextCleanup.NormalizeReply"/>.
@@ -528,7 +530,7 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
                     texts.Add(text);
             }
             if (texts.Count == 0) throw MalformedResponse("Gemini");
-            return TextCleanup.StripLeakedPlanning(texts);
+            return TextCleanup.DropLeakedPlanningParts(texts);
         }
         catch (JsonException)
         {

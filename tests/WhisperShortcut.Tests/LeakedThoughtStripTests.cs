@@ -203,4 +203,47 @@ public class LeakedThoughtStripTests
         var leaked = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"start_thought Check spelling... end_thought\\nHallo Mark\"}]}}]}";
         Assert.Equal("Hallo Mark", TextCleanup.NormalizeReply(GeminiClient.ExtractText(leaked)));
     }
+
+    // ---- One string, every provider (Mac #576 R243) ----
+
+    [Fact]
+    public void AgentReplyDropsPlanningBlock()
+    {
+        var raw = "Plan: write a short greeting.\nThe user asked for a hello.\n\nHallo Mark";
+        Assert.Equal("Hallo Mark", TextCleanup.NormalizeReply(raw));
+        Assert.Equal("Hallo Mark", TextCleanup.NormalizeReply("The user wants a greeting.\n\nHallo Mark"));
+        Assert.Equal("Hallo Mark", TextCleanup.StripLeakedPlanning(["The user wants a greeting.\n\nHallo Mark"]));
+    }
+
+    [Fact]
+    public void BlankLineBranchKeepsSeveralAnswerParagraphs() =>
+        Assert.Equal("Hallo Mark,\n\nbis morgen.",
+            TextCleanup.StripLeakedPlanning("Plan: greet.\n\nTask: short.\n\nHallo Mark,\n\nbis morgen."));
+
+    [Fact]
+    public void BlankLineBranchNeverCutsWithoutAnAnswerParagraph()
+    {
+        Assert.Equal("Plan: a\n\nTask: b", TextCleanup.StripLeakedPlanning("Plan: a\n\nTask: b"));
+        Assert.Equal("Hallo Mark,\n\nPlan: morgen", TextCleanup.StripLeakedPlanning("Hallo Mark,\n\nPlan: morgen"));
+    }
+
+    [Fact]
+    public void ExampleBSeparatedByBlankLineKeepsTheEmail() =>
+        Assert.Equal(ExampleBAnswer.Replace("\r\n", "\n"),
+            TextCleanup.NormalizeReply(ExampleBPlanning + "\n\n" + ExampleBAnswer));
+
+    [Fact]
+    public void GeminiSinglePartWithBlankLineIsCutByNormalizeReply()
+    {
+        var json = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Plan: greet.\\n\\nHallo Mark\"}]}}]}";
+        Assert.Equal("Plan: greet.\n\nHallo Mark", GeminiClient.ExtractText(json));
+        Assert.Equal("Hallo Mark", TextCleanup.NormalizeReply(GeminiClient.ExtractText(json)));
+    }
+
+    [Fact]
+    public void DropLeakedPlanningPartsOnlyHandlesSeparateParts()
+    {
+        Assert.Equal(ExampleAAnswer, TextCleanup.DropLeakedPlanningParts([ExampleAPlanning, ExampleAAnswer]));
+        Assert.Equal("Task: note.Hello", TextCleanup.DropLeakedPlanningParts(["Task: note.Hello"]));
+    }
 }
