@@ -170,6 +170,7 @@ internal sealed partial class SettingsForm
                 gate: () => _keysOk);
         }
         BindToggle(_rightCtrl, "rightCtrlDictation");
+        BindToggle(_capsLock, "capsLockDictation"); // Windows-only addition, no Mac counterpart
         BindChoice<Core.UpdateChannel>(_updateChannel, "updateChannel");
         BindToggle(_autoUpdate, "autoUpdateCheck");
         BindToggle(_autoPaste, "autoPaste");

@@ -597,8 +597,9 @@ internal sealed class WelcomeForm : FastShowForm
     {
         var key = _settings.ActiveKey(Core.HotkeyAction.Dictate);
         string how = key.Length > 0 ? Hotkey.Display(key)
-            : _settings.RightCtrlDictation ? "die rechte Strg-Taste" : "im Menü am Symbol „Diktieren“";
-        string again = key.Length > 0 || _settings.RightCtrlDictation ? "drück sie noch einmal" : "klick noch einmal";
+            : _settings.RightCtrlDictation ? "die rechte Strg-Taste"
+            : _settings.CapsLockDictation ? "die Feststelltaste" : "im Menü am Symbol „Diktieren“";
+        string again = key.Length > 0 || _settings.RightCtrlDictation || _settings.CapsLockDictation ? "drück sie noch einmal" : "klick noch einmal";
         _trySubtitle.Text = $"Sprich einen Satz: Drück {how}, sprich, dann {again}. Später macht {how} dasselbe in jedem Programm "
             + "und setzt den Text dort ein, wo der Cursor steht.";
         if (!TranscriptionReady)
@@ -666,6 +667,8 @@ internal sealed class WelcomeForm : FastShowForm
             Add(Show(_settings.ActiveKey(Core.HotkeyAction.Dictate)), "Diktieren", "drücken und lossprechen, deine Worte werden zu Text");
         if (_settings.RightCtrlDictation)
             Add("Rechte Strg", "Diktieren", "einmal drücken startet, noch einmal beendet das Diktat");
+        if (_settings.CapsLockDictation)
+            Add("Feststelltaste", "Diktieren", "einmal drücken startet, noch einmal beendet das Diktat");
         if (_settings.ActiveKey(Core.HotkeyAction.Prompt).Length > 0)
             Add(Show(_settings.ActiveKey(Core.HotkeyAction.Prompt)), "Dictate Prompt", "Text markieren, eine Anweisung sprechen, die Auswahl wird an Ort und Stelle umgeschrieben");
         if (_settings.ActiveKey(Core.HotkeyAction.Screenshot).Length > 0)

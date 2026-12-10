@@ -218,6 +218,13 @@ public sealed partial class Settings
     /// </summary>
     public bool RightCtrlDictation { get; set; }
 
+    /// <summary>
+    /// Caps Lock alone toggles dictation, like <see cref="RightCtrlDictation"/>. A Windows-only addition (no Mac counterpart):
+    /// a left-hand alternative to right Ctrl. Off by default. While on, Caps Lock no longer toggles capitals;
+    /// Shift+Caps Lock still does.
+    /// </summary>
+    public bool CapsLockDictation { get; set; }
+
     /// <summary>Dictation templates ("Vorlagen"), in the order the user arranged them.</summary>
     public List<DictationTemplate> Templates { get; set; }
 
@@ -589,6 +596,7 @@ public sealed partial class Settings
         [JsonPropertyName("readAloudSpeed")] public double? ReadAloudSpeed { get; set; }
         [JsonPropertyName("readAloudSmartRewrite")] public bool? ReadAloudSmartRewrite { get; set; }
         [JsonPropertyName("rightCtrlDictation")] public bool? RightCtrlDictation { get; set; }
+        [JsonPropertyName("capsLockDictation")] public bool? CapsLockDictation { get; set; }
         // One-time pin (Mac: shortcut_defaults_ctrl_option_v1). Missing in a file = written before the Alt+digit defaults.
         [JsonPropertyName("shortcutDefaultsAltV1")] public bool? ShortcutDefaultsAltV1 { get; set; }
         [JsonPropertyName("templates")] public List<TemplateDto?>? Templates { get; set; }

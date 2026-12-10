@@ -37,6 +37,7 @@
   "readAloudSpeed": 0.75,
   "readAloudSmartRewrite": false,
   "rightCtrlDictation": false,
+  "capsLockDictation": true,
   "shortcutDefaultsAltV1": true,
   "templates": [
     {

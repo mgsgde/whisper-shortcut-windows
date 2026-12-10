@@ -366,6 +366,8 @@ public sealed partial class Settings
         ..HotkeyRows(),
         Flag("rightCtrlDictation", s => s.RightCtrlDictation, (s, v) => s.RightCtrlDictation = v, true, missing: _ => true)
             .Is(SettingsPage.General, ControlKind.Toggle, "Rechte Strg-Taste (Diktieren)"),
+        Flag("capsLockDictation", s => s.CapsLockDictation, (s, v) => s.CapsLockDictation = v, false, missing: _ => false)
+            .Is(SettingsPage.General, ControlKind.Toggle, "Feststelltaste (Diktieren)"),
 
         // ---- Read Aloud ----
         Text("readAloudModel", s => s.ReadAloudModel, (s, v) => s.ReadAloudModel = v, ReadAloud.DefaultModel,

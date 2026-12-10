@@ -324,7 +324,7 @@ Die vollständigen Modelllisten stehen im Code (`TranscriptionModels.swift`,
 Nicht „angleichen“, ohne Magnus zu fragen:
 
 - **Oberfläche** ist deutsch, nicht englisch mit Übersetzung.
-- **Kürzel:** Strg/Alt/Umschalt statt ⌃⌥⌘, Fn gibt es nicht. Die Windows-Belegung steht in
+- **Kürzel:** Strg/Alt/Umschalt statt ⌃⌥⌘, Fn erreicht Windows nicht; Ersatz ist die rechte Strg-Taste (Standard an) und wahlweise die Feststelltaste (Standard aus, Umschalt+Feststelltaste schaltet weiter die Großschreibung). Die Windows-Belegung steht in
   `src/WhisperShortcut/HotkeyService.cs`.
 - **Tray-Symbol** statt Menüleiste, Rechtsklick-Menü statt Klick. Reihenfolge und Wortlaut der Einträge
   folgen trotzdem Abschnitt 2, soweit es die Funktion auf Windows gibt.
