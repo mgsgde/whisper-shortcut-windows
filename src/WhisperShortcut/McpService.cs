@@ -35,6 +35,13 @@ internal sealed class McpService : IMcpHost, IDisposable
     /// <summary>Changes waiting for the user's „Übernehmen“.</summary>
     public McpProposalStore Proposals { get; }
 
+    /// <summary>
+    /// The chat's tools over the same settings, change log and undo as AI apps; <paramref name="approve"/> shows the chat's
+    /// approval card instead of the approval window.
+    /// </summary>
+    public Core.ChatToolbox CreateChatToolbox(Func<Core.ChatApprovalRequest, CancellationToken, Task<bool>> approve) =>
+        new(_settings, this, Config, ChangeLog, Proposals.Applier!, approve);
+
     /// <summary>Anything the settings page shows changed (status, clients, changes, proposals). Raised on the UI thread.</summary>
     public event Action? Changed;
 

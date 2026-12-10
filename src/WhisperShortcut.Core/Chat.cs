@@ -14,6 +14,8 @@ public enum ChatRole
     User,
     /// <summary>The model (Mac: "assistant").</summary>
     Model,
+    /// <summary>The results of the tool calls of the model turn before it.</summary>
+    Tool,
 }
 
 /// <summary>A web page a model answer was grounded on (Gemini Google Search).</summary>
@@ -22,10 +24,15 @@ public sealed record ChatSource(string Title, string Url);
 /// <summary>
 /// One turn of a chat. <see cref="Model"/> is the display name of the model that answered (model messages only).
 /// <see cref="Attachments"/> are the files and images sent with a user message.
+/// A model message with <see cref="ToolCalls"/> is one round of the tool loop (<see cref="Text"/> is its narration, "" allowed);
+/// the <see cref="ChatRole.Tool"/> message after it holds <see cref="ToolResults"/> (one per call, same order) and an empty text.
+/// <see cref="GeminiParts"/> is the Gemini model turn as received (JSON array text of parts, thought parts dropped),
+/// echoed verbatim on later Gemini requests; null for OpenAI turns.
 /// </summary>
 public sealed record ChatMessage(
     ChatRole Role, string Text, DateTimeOffset At, IReadOnlyList<ChatSource>? Sources = null, string? Model = null,
-    IReadOnlyList<ChatAttachment>? Attachments = null);
+    IReadOnlyList<ChatAttachment>? Attachments = null, IReadOnlyList<ChatToolCall>? ToolCalls = null,
+    IReadOnlyList<ChatToolResult>? ToolResults = null, string? GeminiParts = null);
 
 /// <summary>One saved chat: its messages plus the title shown in the history.</summary>
 public sealed class ChatSession
@@ -111,6 +118,7 @@ public static class ChatText
         };
         foreach (var m in session.Messages)
         {
+            if (m.Role == ChatRole.Tool || (m.Role == ChatRole.Model && string.IsNullOrWhiteSpace(m.Text))) continue;
             lines.Add(m.Role == ChatRole.User ? "## User" : "## Assistant");
             lines.Add(m.Text);
             if (m.Attachments is { Count: > 0 })
@@ -133,6 +141,7 @@ public static class ChatText
         var sb = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(systemPrompt)) sb.Append(systemPrompt.Trim()).Append("\n\n");
         var history = messages.Take(last < 0 ? messages.Count : last)
+            .Where(m => m.Role != ChatRole.Tool)
             .Select(m => (m.Role, Text: WithTextFiles(m)))
             .Where(m => m.Text.Length > 0).ToList();
         if (history.Count > 0)
@@ -160,9 +169,15 @@ public static class ChatText
         return text.Trim();
     }
 
-    /// <summary>The size a message counts for in <see cref="Window"/>: its text plus the Base64 length of every attachment.</summary>
+    /// <summary>
+    /// The size a message counts for in <see cref="Window"/>: its text, the Base64 length of every attachment, tool results,
+    /// tool call arguments and the echoed Gemini parts.
+    /// </summary>
     public static long SizeOf(ChatMessage m) =>
-        m.Text.Length + (m.Attachments?.Sum(a => (long)a.DataBase64.Length) ?? 0);
+        m.Text.Length + (m.Attachments?.Sum(a => (long)a.DataBase64.Length) ?? 0)
+        + (m.ToolResults?.Sum(r => (long)r.Content.Length) ?? 0)
+        + (m.ToolCalls?.Sum(c => (long)c.Arguments.Length) ?? 0)
+        + (m.GeminiParts?.Length ?? 0);
 
     /// <summary>
     /// Character budget of the history for the local model: llama-server runs with -c 16384; about 24 000 German
