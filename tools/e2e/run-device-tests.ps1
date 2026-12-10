@@ -96,7 +96,9 @@ $manifest = @{}
 $manifestPath = Join-Path $VoiceDir 'manifest.json'
 if (Test-Path -LiteralPath $manifestPath) {
   try {
-    foreach ($m in @(Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json)) {
+    # PS 5.1 emits a JSON array as one object: assign first, then enumerate (@(...) would wrap it).
+    $parsed = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($m in $parsed) {
       if ($m -and $m.id) { $manifest[[string]$m.id] = $m }
     }
   } catch { Write-Host "Manifest nicht lesbar: $($_.Exception.Message)" }
