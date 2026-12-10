@@ -9,6 +9,7 @@ ActiveScreenshotHotkey = ""
 ApiKey = ""
 AutoPaste = True
 AutoUpdateCheck = True
+CapsLockDictation = False
 Chat = ModelSelection { Engine = OpenAI, Gemini = gemini-3.8-flash, OpenAi = gpt-6-sol }
 ChatCloseOnFocusLoss = True
 ChatHotkey = "Alt+6"

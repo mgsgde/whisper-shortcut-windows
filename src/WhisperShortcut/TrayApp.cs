@@ -324,6 +324,9 @@ internal sealed partial class TrayApp : ApplicationContext
         // Right Ctrl alone = the Mac's Fn key (on by default, Mac fnKeyDictation).
         if (_settings.RightCtrlDictation && !_hotkeys.RegisterRightCtrl(_rightCtrl))
             failed.Add(Core.HotkeyText.RightCtrlDisplay);
+        // Caps Lock alone: optional second key for the same toggle (Windows only, off by default).
+        if (_settings.CapsLockDictation && !_hotkeys.RegisterCapsLock(_rightCtrl))
+            failed.Add(Core.HotkeyText.CapsLockDisplay);
 
         // Template keys come after the app's own, which win on a clash (see TemplateHotkeys).
         var appHotkeys = assignments
@@ -521,7 +524,7 @@ internal sealed partial class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// What the right Ctrl toggle drives (Mac: MenuBarController as FnDictationToggleDelegate). It starts what Diktieren →
+    /// What the right Ctrl and Caps Lock toggle (one toggle, two keys) drives (Mac: MenuBarController as FnDictationToggleDelegate). It starts what Diktieren →
     /// Modus says and ends only the recording it started itself (Diktat or Live).
     /// </summary>
     private sealed class RightCtrlBridge(TrayApp app) : Core.IRightCtrlDictationDelegate

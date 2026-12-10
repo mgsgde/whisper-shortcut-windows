@@ -640,7 +640,7 @@ internal sealed class WelcomeForm : FastShowForm
 
     private void DescribeTry()
     {
-        _trySubtitle.Text = TryInstruction(_settings.RightCtrlDictation, _settings.ActiveKey(Core.HotkeyAction.Dictate));
+        _trySubtitle.Text = TryInstruction(_settings.RightCtrlDictation, _settings.CapsLockDictation, _settings.ActiveKey(Core.HotkeyAction.Dictate));
         if (!TranscriptionReady)
         {
             SetStatus(_tryStatus, "Noch kein Diktat eingerichtet. Geh einen Schritt zurück zu „Einrichtung“.", Tone.Caution);
@@ -655,9 +655,10 @@ internal sealed class WelcomeForm : FastShowForm
     /// The instruction on „Jetzt ausprobieren“ (Mac RealKeyTryItCopy.freeInstruction). The single key comes first, as Fn
     /// does on the Mac: it is the quickest way to dictate.
     /// </summary>
-    internal static string TryInstruction(bool rightCtrl, string dictateKey)
+    internal static string TryInstruction(bool rightCtrl, bool capsLock, string dictateKey)
     {
         if (rightCtrl) return "Drück die rechte Strg-Taste, sprich einen Satz und drück sie dann noch einmal. So funktioniert es in jedem Programm.";
+        if (capsLock) return "Drück die Feststelltaste, sprich einen Satz und drück sie dann noch einmal. So funktioniert es in jedem Programm.";
         if (dictateKey.Length > 0)
             return $"Drück {Hotkey.Display(dictateKey)} gleichzeitig, sprich einen Satz und drück die Tasten dann noch einmal. "
                 + "So funktioniert es in jedem Programm.";
@@ -735,6 +736,8 @@ internal sealed class WelcomeForm : FastShowForm
             Add(Show(_settings.ActiveKey(Core.HotkeyAction.Dictate)), "Diktieren", "drücken und lossprechen, deine Worte werden zu Text", needsModel: true);
         if (_settings.RightCtrlDictation)
             Add("Rechte Strg", "Diktieren", "einmal drücken startet, noch einmal beendet das Diktat", needsModel: true);
+        if (_settings.CapsLockDictation)
+            Add("Feststelltaste", "Diktieren", "einmal drücken startet, noch einmal beendet das Diktat", needsModel: true);
         if (_settings.ActiveKey(Core.HotkeyAction.Prompt).Length > 0)
             Add(Show(_settings.ActiveKey(Core.HotkeyAction.Prompt)), "Dictate Prompt", "Text markieren, eine Anweisung sprechen, die Auswahl wird an Ort und Stelle umgeschrieben");
         if (_settings.ActiveKey(Core.HotkeyAction.Screenshot).Length > 0)

@@ -61,9 +61,10 @@ public sealed class WelcomeWindowTests : IDisposable
     [Fact]
     public void TryInstruction_NamesTheKeyTheUserWillPress()
     {
-        Assert.StartsWith("Drück die rechte Strg-Taste, sprich einen Satz", WelcomeForm.TryInstruction(rightCtrl: true, "Alt+D1"));
-        Assert.Contains("gleichzeitig, sprich einen Satz und drück die Tasten dann noch einmal", WelcomeForm.TryInstruction(rightCtrl: false, "Alt+D1"));
-        Assert.Contains("„Diktieren“", WelcomeForm.TryInstruction(rightCtrl: false, ""));
+        Assert.StartsWith("Drück die rechte Strg-Taste, sprich einen Satz", WelcomeForm.TryInstruction(rightCtrl: true, capsLock: true, "Alt+D1"));
+        Assert.Contains("gleichzeitig, sprich einen Satz und drück die Tasten dann noch einmal", WelcomeForm.TryInstruction(rightCtrl: false, capsLock: false, "Alt+D1"));
+        Assert.Contains("„Diktieren“", WelcomeForm.TryInstruction(rightCtrl: false, capsLock: false, ""));
+        Assert.StartsWith("Drück die Feststelltaste, sprich einen Satz", WelcomeForm.TryInstruction(rightCtrl: false, capsLock: true, "Alt+D1"));
     }
 
     private WelcomeForm OpenTour()

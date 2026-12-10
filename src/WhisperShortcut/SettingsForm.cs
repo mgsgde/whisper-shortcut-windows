@@ -45,6 +45,7 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly HotkeyBox _glossaryKey;
     private readonly HotkeyBox _settingsKey;
     private readonly ToggleSwitch _rightCtrl;
+    private readonly ToggleSwitch _capsLock;
     private readonly PromptEditor _dictatePrompt;
     private readonly PromptEditor _promptPrompt;
     private readonly ToggleSwitch _autoStart;
@@ -188,10 +189,14 @@ internal sealed partial class SettingsForm : FastShowForm
         // Mac: „Also dictate with 🌐 Fn“. Windows has no Fn key; the right Ctrl takes its place (same toggle rules).
         // Mac #511: it sits right under Diktieren, the shortcut it is an alternative to.
         _rightCtrl = new ToggleSwitch { Checked = settings.RightCtrlDictation, AccessibleName = "Auch mit der rechten Strg-Taste diktieren" };
+        // Windows-only addition (no Mac counterpart): the Fn key never reaches Windows, so Caps Lock is a second stand-in.
+        _capsLock = new ToggleSwitch { Checked = settings.CapsLockDictation, AccessibleName = "Auch mit der Feststelltaste diktieren" };
         var keysCard = new Card();
         keysCard.AddRow(KeyRow("Diktieren", null, _dictateKey));
         keysCard.AddRow(SettingRow("Auch mit der rechten Strg-Taste diktieren", "Rechte Strg einmal drücken zum Starten, noch einmal zum "
             + "Stoppen. Zusammen mit einer anderen Taste bleibt sie die normale Strg-Taste.", _rightCtrl, ToggleWidth, out _));
+        keysCard.AddRow(SettingRow("Auch mit der Feststelltaste diktieren", "Feststelltaste (Caps Lock) einmal drücken zum Starten, noch einmal zum Stoppen. "
+            + "Großschreibung schaltest du dann mit Umschalt+Feststelltaste um.", _capsLock, ToggleWidth, out _));
         keysCard.AddRow(KeyRow("Dictate Prompt", "Markierten Text per Sprache bearbeiten. Ein Druck während der Verarbeitung bricht ab.", _promptKey));
         keysCard.AddRow(KeyRow("Bildschirmfoto", "Bereich aufziehen; das Bild landet in der Zwischenablage.", _screenshotKey));
         keysCard.AddRow(ReadAloudKeyRow()); // SettingsForm.ReadAloud.cs
