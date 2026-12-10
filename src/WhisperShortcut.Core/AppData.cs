@@ -1,6 +1,7 @@
 namespace WhisperShortcut.Core;
 
-/// <summary>Where the app keeps data on disk, and the "Zurücksetzen" that removes all of it.</summary>
+/// <summary>Where the app keeps data on disk, the uninstaller's <see cref="Reset"/> that removes all of it, and the
+/// settings window's „Zurücksetzen“ that keeps the API keys and the offline models (Mac).</summary>
 public static class AppData
 {
     /// <summary>%APPDATA%\WhisperShortcut: settings.json (API key, glossary, prompts).</summary>
@@ -48,5 +49,48 @@ public static class AppData
         }
         if (failed.Count > 0)
             throw new IOException("Nicht gelöscht werden konnte: " + string.Join("; ", failed));
+    }
+
+    /// <summary>
+    /// Einstellungen → „Zurücksetzen“, as on the Mac (SettingsViewModel.resetAllDataAndRestart: „API keys are preserved“,
+    /// downloaded models are not in its list): deletes everything in <see cref="Folders"/> except the offline models
+    /// folder, then writes a settings file that holds only the API keys. The next start is a fresh install with keys
+    /// and models already there. Throws <see cref="IOException"/> listing what could not be deleted.
+    /// </summary>
+    public static void ResetKeepingKeysAndModels(Settings settings)
+    {
+        ResetDone = true; // before deleting: stop writers first
+        ResetKeepingKeysAndModels(Folders, OfflineCatalog.Root, settings);
+    }
+
+    /// <summary>The work of <see cref="ResetKeepingKeysAndModels(Settings)"/> on given folders (tests).</summary>
+    internal static void ResetKeepingKeysAndModels(IEnumerable<string> folders, string keep, Settings settings)
+    {
+        var failed = new List<string>();
+        keep = Path.GetFullPath(keep).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        foreach (var folder in folders) DeleteExcept(folder, keep, failed);
+        try { settings.SaveKeysOnly(); }
+        catch (Exception) { failed.Add("API-Schlüssel"); }
+        if (failed.Count > 0)
+            throw new IOException("Nicht gelöscht werden konnte: " + string.Join("; ", failed));
+    }
+
+    /// <summary>Deletes <paramref name="folder"/> recursively, but leaves <paramref name="keep"/> and the folders above it.</summary>
+    private static void DeleteExcept(string folder, string keep, List<string> failed)
+    {
+        var full = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!Directory.Exists(full) || string.Equals(full, keep, StringComparison.OrdinalIgnoreCase)) return;
+        if (!keep.StartsWith(full + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            try { Directory.Delete(full, recursive: true); }
+            catch (Exception) { failed.Add(full); }
+            return;
+        }
+        foreach (var file in Directory.GetFiles(full))
+        {
+            try { File.Delete(file); }
+            catch (Exception) { failed.Add(file); }
+        }
+        foreach (var dir in Directory.GetDirectories(full)) DeleteExcept(dir, keep, failed);
     }
 }
