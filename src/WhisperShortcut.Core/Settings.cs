@@ -225,6 +225,12 @@ public sealed partial class Settings
     /// </summary>
     public bool CapsLockDictation { get; set; }
 
+    /// <summary>"Nur Diktat" (Mac dictationOnlyMode): only dictation is shown; hides, never deletes. See <see cref="DictationOnly"/>.</summary>
+    public bool DictationOnlyMode { get; set; }
+
+    /// <summary>What the tour's "Nur Diktat" card changed, to put back when the mode goes off (<see cref="DictationOnlyDefaults"/>). Null = not applied.</summary>
+    public DictationOnlySnapshot? DictationOnlySnapshot { get; set; }
+
     /// <summary>Dictation templates ("Vorlagen"), in the order the user arranged them.</summary>
     public List<DictationTemplate> Templates { get; set; }
 
@@ -549,6 +555,16 @@ public sealed partial class Settings
         [JsonPropertyName("hotkey")] public string? Hotkey { get; set; }
     }
 
+    private sealed class DictationOnlySnapshotDto
+    {
+        [JsonPropertyName("offlineMode")] public bool OfflineMode { get; set; }
+        [JsonPropertyName("dictateMode")] public string DictateMode { get; set; } = "";
+        [JsonPropertyName("punctuationMode")] public string PunctuationMode { get; set; } = "";
+        [JsonPropertyName("appliedOfflineMode")] public bool AppliedOfflineMode { get; set; }
+        [JsonPropertyName("appliedDictateMode")] public string AppliedDictateMode { get; set; } = "";
+        [JsonPropertyName("appliedPunctuationMode")] public string AppliedPunctuationMode { get; set; } = "";
+    }
+
     private sealed partial class Dto
     {
         [JsonPropertyName("apiKeyProtected")] public string? ApiKeyProtected { get; set; }
@@ -621,5 +637,8 @@ public sealed partial class Settings
         [JsonPropertyName("welcomeCompleted")] public bool? WelcomeCompleted { get; set; }
         [JsonPropertyName("welcomeStep")] public int? WelcomeStep { get; set; }
         [JsonPropertyName("moveOfferDismissed")] public List<string>? MoveOfferDismissed { get; set; }
+        [JsonPropertyName("dictationOnlyMode")] public bool? DictationOnlyMode { get; set; }
+        [JsonPropertyName("dictationOnlyDefaultsSnapshot")] [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public DictationOnlySnapshotDto? DictationOnlyDefaultsSnapshot { get; set; }
     }
 }
