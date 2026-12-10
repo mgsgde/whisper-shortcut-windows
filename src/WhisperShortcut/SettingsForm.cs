@@ -37,6 +37,10 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly FluentCombo _language, _temperature, _thinking;
     /// <summary>Diktieren → Satzzeichen: only offline speech recognition writes spoken marks out as words.</summary>
     private readonly Control[] _punctuationOnly;
+    // Diktieren → Sprache: only the OpenAI API takes a language (Mac: hidden for Gemini).
+    private readonly Control[] _languageOnly;
+    // Diktieren → Erweitert (Genauigkeit): temperature and thinking exist only for Gemini (Mac tuningSection).
+    private readonly (LinkLabel Toggle, Control[] Items) _dictateAdvanced;
     private readonly FluentCombo _mic;
     private readonly FluentButton _micTest;
     private readonly Bar _micMeter;
@@ -223,27 +227,6 @@ internal sealed partial class SettingsForm : FastShowForm
         // --- updates (Mac #346: General → Updates, right after Startup; Über holds information only) ---
         AddUpdatesSection(general);
 
-        // --- microphone (Windows only: choice and level test) ---
-        general.Controls.Add(Section("Mikrofon", subtitle: "Welches Mikrofon aufnimmt. Gibt es nur unter Windows."));
-        _mic = new FluentCombo { Dock = DockStyle.Fill, AccessibleName = Core.UserCopy.MicAccessibleName };
-        FillMicrophones(settings.Microphone);
-        _micTest = new FluentButton("Testen") { MinimumSize = new Size(100, 32), AccessibleName = Core.UserCopy.MicTestAccessibleName };
-        var micBlock = Block();
-        micBlock.Controls.Add(Row(_mic, _micTest));
-        _micMeter = new Bar(level: true) { Margin = new Padding(0, 8, 0, 4), Visible = false };
-        micBlock.Controls.Add(_micMeter);
-        micBlock.Controls.Add(Wrap("„Windows-Standard“ folgt dem Gerät, das in Windows unter System → Sound als Eingabe gewählt ist. "
-            + "Ein Headset ist in der Praxis deutlich besser als das eingebaute Mikrofon. " + Core.UserCopy.MicTestHint,
-            2 * RowPadding, small: true));
-        var micCard = new Card();
-        micCard.AddRow(micBlock);
-        general.Controls.Add(micCard);
-        _micTest.Click += (_, _) => ToggleMicTest();
-        _mic.SelectedIndexChanged += (_, _) => { if (!_refillingMics && _probe != null) { StopMicTest(); ToggleMicTest(); } };
-        // A headset plugged in while the window is open shows up when the list is opened.
-        _mic.DropDown += (_, _) => RefreshMicrophones();
-        _meterTimer.Tick += (_, _) => _micMeter.Value = _probe?.Level ?? 0;
-
         // --- clipboard (Mac: Auto-paste, After auto-paste) ---
         general.Controls.Add(Section("Zwischenablage", subtitle: "Was passiert, wenn Diktieren oder Dictate Prompt fertig ist. Der Text liegt immer auch in der Zwischenablage."));
         _autoPaste = new ToggleSwitch { Checked = settings.AutoPaste, AccessibleName = "Automatisch einfügen" };
@@ -318,6 +301,27 @@ internal sealed partial class SettingsForm : FastShowForm
         _dictateMode.SelectedIndexChanged += (_, _) => UpdateDictateMode();
         dictate.Controls.Add(dictateModeCard);
 
+        // --- microphone (Mac MicrophoneSection: on Dictate, after Modus; the level test is Windows only) ---
+        dictate.Controls.Add(Section("Mikrofon", subtitle: "Mit welchem Mikrofon Diktieren, Dictate Prompt und Meetings aufnehmen."));
+        _mic = new FluentCombo { Dock = DockStyle.Fill, AccessibleName = Core.UserCopy.MicAccessibleName };
+        FillMicrophones(settings.Microphone);
+        _micTest = new FluentButton("Testen") { MinimumSize = new Size(100, 32), AccessibleName = Core.UserCopy.MicTestAccessibleName };
+        var micBlock = Block();
+        micBlock.Controls.Add(Row(_mic, _micTest));
+        _micMeter = new Bar(level: true) { Margin = new Padding(0, 8, 0, 4), Visible = false };
+        micBlock.Controls.Add(_micMeter);
+        micBlock.Controls.Add(Wrap("„Windows-Standard“ folgt dem Gerät, das in Windows unter System → Sound als Eingabe gewählt ist. "
+            + "Ein Headset ist in der Praxis deutlich besser als das eingebaute Mikrofon. " + Core.UserCopy.MicTestHint,
+            2 * RowPadding, small: true));
+        var micCard = new Card();
+        micCard.AddRow(micBlock);
+        dictate.Controls.Add(micCard);
+        _micTest.Click += (_, _) => ToggleMicTest();
+        _mic.SelectedIndexChanged += (_, _) => { if (!_refillingMics && _probe != null) { StopMicTest(); ToggleMicTest(); } };
+        // A headset plugged in while the window is open shows up when the list is opened.
+        _mic.DropDown += (_, _) => RefreshMicrophones();
+        _meterTimer.Tick += (_, _) => _micMeter.Value = _probe?.Level ?? 0;
+
         // --- transcription model: provider per step (Mac: one model picker that includes the offline models) ---
         dictate.Controls.Add(Section("Transkriptionsmodell", subtitle: "Welches Modell deine Aufnahme in Text verwandelt."));
         _dictateStep = new ModelStepControls(Core.ModelStep.Transcription, settings.Dictate, "Spracherkennung", "Auf diesem PC (Parakeet)");
@@ -346,6 +350,18 @@ internal sealed partial class SettingsForm : FastShowForm
         speechCard.AddRow(_speechRow);
         dictate.Controls.Add(speechCard);
 
+        // Mac Diktieren → Sprache (languageSection, WhisperLanguage). Only the OpenAI API takes a language.
+        var languageSection = Section("Sprache", subtitle: "In welcher Sprache du diktierst.");
+        dictate.Controls.Add(languageSection);
+        _language = new FluentCombo { Width = ComboWidth, AccessibleName = "Sprache" };
+        foreach (var (code, name) in Core.TranscriptionLanguages.All) _language.Items.Add(new ChoiceItem<string>(code, name));
+        _language.SelectedItem = _language.Items.Cast<ChoiceItem<string>>().First(i => i.Value == Core.TranscriptionLanguages.Normalize(settings.TranscriptionLanguage));
+        var languageCard = new Card();
+        languageCard.AddRow(SettingRow("Sprache", "Gilt nur für OpenAI: Bei „Automatisch erkennen“ bestimmt das Modell die Sprache selbst. "
+            + "Gemini und Parakeet auf diesem PC erkennen die Sprache immer selbst und ignorieren diese Wahl.", _language, ComboWidth, out _));
+        dictate.Controls.Add(languageCard);
+        _languageOnly = new Control[] { languageSection, languageCard };
+
         // Offline only (port of the Mac's Dictate → Punctuation): Gemini and OpenAI punctuate by themselves.
         var punctuationSection = Section("Satzzeichen", subtitle: "Wie Satzzeichen ins Diktat kommen.");
         dictate.Controls.Add(punctuationSection);
@@ -365,16 +381,6 @@ internal sealed partial class SettingsForm : FastShowForm
         punctuationCard.AddRow(punctuationNote);
         dictate.Controls.Add(punctuationCard);
         _punctuationOnly = new Control[] { punctuationSection, punctuationCard };
-
-        // Mac Diktieren → Sprache (languageSection, WhisperLanguage). Only the OpenAI API takes a language.
-        dictate.Controls.Add(Section("Sprache", subtitle: "In welcher Sprache du diktierst."));
-        _language = new FluentCombo { Width = ComboWidth, AccessibleName = "Sprache" };
-        foreach (var (code, name) in Core.TranscriptionLanguages.All) _language.Items.Add(new ChoiceItem<string>(code, name));
-        _language.SelectedItem = _language.Items.Cast<ChoiceItem<string>>().First(i => i.Value == Core.TranscriptionLanguages.Normalize(settings.TranscriptionLanguage));
-        var languageCard = new Card();
-        languageCard.AddRow(SettingRow("Sprache", "Gilt nur für OpenAI: Bei „Automatisch erkennen“ bestimmt das Modell die Sprache selbst. "
-            + "Gemini und Parakeet auf diesem PC erkennen die Sprache immer selbst und ignorieren diese Wahl.", _language, ComboWidth, out _));
-        dictate.Controls.Add(languageCard);
 
         // --- glossary (Mac: in the Dictate tab) ---
         dictate.Controls.Add(Section("Glossar"));
@@ -418,7 +424,7 @@ internal sealed partial class SettingsForm : FastShowForm
         tuningCard.AddRow(SettingRow("Denkaufwand", "Mehr Denkaufwand hilft bei schwierigem Ton, Akzenten und ungewöhnlichem Vokabular, "
             + "kostet aber Zeit: bei Flash-Lite fast nichts, bei Pro etwa das Doppelte. Nur Flash-Lite kann „Minimal“; die anderen "
             + "Gemini-Modelle werden auf „Niedrig“ angehoben.", _thinking, ComboWidth, out _));
-        AddAdvanced(dictate,
+        _dictateAdvanced = AddAdvanced(dictate,
             Section("Genauigkeit", subtitle: "Wie frei das Modell vom Gehörten abweichen darf und wie lange es vorher nachdenken darf. "
                 + "Gilt nur für Gemini; OpenAI und Parakeet nehmen diese Werte nicht.", first: true), tuningCard);
 
@@ -850,7 +856,7 @@ internal sealed partial class SettingsForm : FastShowForm
         // Suspended: a page becoming visible otherwise lays itself out once per container (see SetVisibleCore).
         LayoutBatch.Run(page, () => { foreach (var p in _pages.Values) p.Visible = p == page; });
         foreach (var n in _nav) n.Selected = n.Text == name;
-        if (name != General) StopMicTest();
+        if (name != DictatePage) StopMicTest();
         FitHints();
     }
 
@@ -1323,7 +1329,7 @@ internal sealed partial class SettingsForm : FastShowForm
     /// <summary>
     /// Mac AdvancedSettingsGroup: rarely needed settings at the end of a page, folded in until „Erweitert“ is clicked.
     /// </summary>
-    private void AddAdvanced(TableLayoutPanel page, params Control[] items)
+    private (LinkLabel Toggle, Control[] Items) AddAdvanced(TableLayoutPanel page, params Control[] items)
     {
         var toggle = new LinkLabel { Text = "▸ Erweitert", AutoSize = true, Margin = new Padding(0, 26, 0, 4), AccessibleName = "Erweiterte Einstellungen zeigen" };
         page.Controls.Add(toggle);
@@ -1340,6 +1346,7 @@ internal sealed partial class SettingsForm : FastShowForm
             toggle.AccessibleName = open ? "Erweiterte Einstellungen verbergen" : "Erweiterte Einstellungen zeigen";
             FitHints();
         };
+        return (toggle, items);
     }
 
     /// <summary>Wrapping secondary text; <paramref name="inset"/> = how much narrower than the page (96 dpi).</summary>
@@ -1761,6 +1768,11 @@ internal sealed partial class SettingsForm : FastShowForm
         foreach (var c in _engineOnly) c.Visible = online;
         bool offlineSpeech = !online || _dictateStep.SelectedEngine == Core.Engine.Local;
         foreach (var c in _punctuationOnly) c.Visible = offlineSpeech;
+        foreach (var c in _languageOnly) c.Visible = online && _dictateStep.SelectedEngine == Core.Engine.OpenAI;
+        bool geminiSpeech = online && _dictateStep.SelectedEngine == Core.Engine.Gemini;
+        _dictateAdvanced.Toggle.Visible = geminiSpeech;
+        bool advancedOpen = _dictateAdvanced.Toggle.Text.StartsWith("▾", StringComparison.Ordinal);
+        foreach (var c in _dictateAdvanced.Items) c.Visible = geminiSpeech && advancedOpen;
         UpdateDictateMode();
         bool openAiSpeech = online && _dictateStep.SelectedEngine == Core.Engine.OpenAI;
         bool openAiText = online && _promptStep.SelectedEngine == Core.Engine.OpenAI;
