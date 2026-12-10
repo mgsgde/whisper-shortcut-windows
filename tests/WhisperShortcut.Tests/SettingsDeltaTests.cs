@@ -39,6 +39,7 @@ public class SettingsDeltaTests
     [InlineData("template-picker")]
     [InlineData("right-ctrl")]
     [InlineData("caps-lock")]
+    [InlineData("dictation-only")]
     [InlineData("template-key")]
     public void Hotkeys_FlipOnlyHotkeys(string which)
     {
@@ -52,6 +53,7 @@ public class SettingsDeltaTests
                 case "template-picker": s.SetKey(HotkeyAction.TemplatePicker, "Ctrl+Alt+7"); break;
                 case "right-ctrl": s.RightCtrlDictation = !s.RightCtrlDictation; break;
                 case "caps-lock": s.CapsLockDictation = !s.CapsLockDictation; break;
+                case "dictation-only": s.DictationOnlyMode = !s.DictationOnlyMode; break;
                 case "template-key": s.Templates = new() { new DictationTemplate { Id = "a", Hotkey = "Ctrl+1" } }; break;
             }
         });

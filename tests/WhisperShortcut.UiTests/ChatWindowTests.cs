@@ -66,11 +66,18 @@ public sealed class ChatWindowTests : IDisposable
         form.Location = new System.Drawing.Point(-3000, -3000);
     }
 
+    /// <summary>A toolbox with nothing in it: these tests do not run tools.</summary>
+    private sealed class NoTools : Core.IChatToolbox
+    {
+        public IReadOnlyList<Core.ChatToolDeclaration> Declarations => Array.Empty<Core.ChatToolDeclaration>();
+        public Task<Core.ChatToolResult> RunAsync(Core.ChatToolCall call, CancellationToken ct) => throw new NotSupportedException();
+    }
+
     private ChatWindow NewChat()
     {
         var settings = Core.Settings.Load(Path.Combine(_dir, "settings.json"), new Core.PlainSecretProtector());
         return new ChatWindow(settings, new Core.ChatClient(() => "", () => ""), new OfflineEngine(settings),
-            new Core.MeetingStore(Path.Combine(_dir, "meetings")), () => { }, () => false, () => { }, () => { })
+            new Core.MeetingStore(Path.Combine(_dir, "meetings")), () => { }, () => false, () => { }, () => { }, _ => new NoTools())
         {
             ShowInTaskbar = false,
         };

@@ -40,13 +40,25 @@ public sealed class McpToolContext
     /// <summary>Where problem reports are saved.</summary>
     public string ReportDirectory { get; }
 
+    /// <summary>
+    /// The in-app chat: the user is asking themselves, so the AI-app access level does not apply, and every write becomes a
+    /// proposal the chat shows as a card (no approval window).
+    /// </summary>
+    public bool ForChat { get; init; }
+
+    /// <summary>True when a write must become a proposal: always in the chat, otherwise at access level "propose".</summary>
+    public bool MustPropose => ForChat || Config.AccessLevel == McpAccessLevel.Propose;
+
     /// <summary>Null = the call may write. Otherwise the error result to return.</summary>
     public McpToolResult? CheckWrite(string tool, McpAccess access)
     {
-        if (access != McpAccess.Write)
-            return Reject(tool, "read token", "This connection can only read. Connect again from WhisperShortcut Settings → Claude & KI-Apps to get the key that may change settings.");
-        if (Config.AccessLevel == McpAccessLevel.Read)
-            return Reject(tool, "access level read", "Changing settings from AI apps is off in WhisperShortcut Settings → Claude & KI-Apps.");
+        if (!ForChat)
+        {
+            if (access != McpAccess.Write)
+                return Reject(tool, "read token", "This connection can only read. Connect again from WhisperShortcut Settings → Claude & KI-Apps to get the key that may change settings.");
+            if (Config.AccessLevel == McpAccessLevel.Read)
+                return Reject(tool, "access level read", "Changing settings from AI apps is off in WhisperShortcut Settings → Claude & KI-Apps.");
+        }
         var blocked = Host.WriteBlockedReason();
         return blocked == null ? null : Reject(tool, "blocked", blocked);
     }
@@ -75,8 +87,11 @@ public sealed class McpToolContext
     /// <summary>The result of a call that became a proposal; shows the approval dialog through the host.</summary>
     public McpToolResult Pending(McpProposal p)
     {
-        try { Host.ProposalCreated(p); }
-        catch (Exception ex) { AppLog.Error("MCP: showing the proposal failed", ex); }
+        if (!ForChat)
+        {
+            try { Host.ProposalCreated(p); }
+            catch (Exception ex) { AppLog.Error("MCP: showing the proposal failed", ex); }
+        }
         return new McpToolResult(Json(new JsonObject
         {
             ["status"] = "pending_review",
