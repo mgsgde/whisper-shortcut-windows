@@ -337,11 +337,12 @@ internal sealed partial class SettingsForm : FastShowForm
         _geminiKey = new KeyField(settings.ApiKey ?? "", (k, ct) => _gemini.CheckKeyAsync(k, ct), GeminiKeyMessage, k => SaveCheckedKey(k, Core.CloudProviders.Gemini));
         AddKeyCard(accounts, _geminiKey, "Google-API-Schlüssel", "Für Gemini: Diktieren und Dictate Prompt. Bitte einen Schlüssel aus einem "
             + "Google-Projekt mit Abrechnung verwenden: Im kostenlosen Kontingent darf Google die Aufnahmen zum Training nutzen.",
-            "Schlüssel in Google AI Studio erstellen", Core.CloudProviders.Gemini.KeyUrl);
+            "AIza…", ("Schlüssel in Google AI Studio erstellen", Core.CloudProviders.Gemini.KeyUrl),
+            ("Limits einstellen unter console.cloud.google.com/…/quotas", "https://console.cloud.google.com/apis/api/generativelanguage.googleapis.com/quotas"));
         _openAiKey = new KeyField(settings.OpenAiKey ?? "", (k, ct) => _openAi.CheckKeyAsync(k, ct), OpenAiKeyMessage, k => SaveCheckedKey(k, Core.CloudProviders.OpenAi));
         AddKeyCard(accounts, _openAiKey, "OpenAI-API-Schlüssel", "Für die Transkriptions- und Textmodelle von OpenAI. Ein API-Schlüssel mit "
             + "Guthaben auf platform.openai.com; ein ChatGPT-Abo zählt dafür nicht.",
-            "Schlüssel bei OpenAI erstellen", Core.CloudProviders.OpenAi.KeyUrl);
+            "sk-…", ("Schlüssel bei OpenAI erstellen", Core.CloudProviders.OpenAi.KeyUrl));
 
         // ================= page: Diktieren =================
         // --- Modus (Mac SpeechToTextSettingsTab.dictateModeSection): above the model, because Live depends on it ---
@@ -1576,6 +1577,8 @@ internal sealed partial class SettingsForm : FastShowForm
     {
         public TextBox Box { get; }
         public ThemedLabel Status { get; } = new() { AutoSize = true, Margin = new Padding(0, 4, 0, 0), Text = "" };
+        /// <summary>Mac APIKeyStatusChip: the short state next to the section heading; <see cref="Status"/> says why.</summary>
+        public Pill Badge { get; } = new("Nicht festgelegt", Tone.Secondary);
         public Control Section { get; set; } = null!;
         public Card Card { get; set; } = null!;
         public string Value => Box.Text.Trim();
@@ -1594,10 +1597,12 @@ internal sealed partial class SettingsForm : FastShowForm
             _message = message;
             _commit = commit;
             Box = new TextBox { UseSystemPasswordChar = true, Text = value };
+            ShowUnchecked();
             // Pasting a key is the moment to know whether it works.
             Box.TextChanged += (_, _) =>
             {
                 SetStatus("", Tone.Secondary);
+                ShowUnchecked();
                 _debounce.Stop();
                 if (Value.Length >= 20) _debounce.Start();
             };
@@ -1612,9 +1617,11 @@ internal sealed partial class SettingsForm : FastShowForm
             if (key.Length == 0)
             {
                 SetStatus("", Tone.Secondary);
+                ShowUnchecked();
                 return;
             }
             SetStatus("Wird geprüft …", Tone.Secondary);
+            Badge.Set("Wird geprüft …", Tone.Secondary);
             Core.KeyCheck result;
             try { result = await _check(key, cts.Token); }
             catch (OperationCanceledException) { return; }
@@ -1628,6 +1635,23 @@ internal sealed partial class SettingsForm : FastShowForm
             // Value may have changed while Google answered: only the key that was checked is saved.
             if (result == Core.KeyCheck.Ok && key == Value && _commit(key)) text = "✓ Schlüssel funktioniert und ist gespeichert";
             SetStatus(text, tone);
+            var (badge, badgeTone, glyph) = BadgeFor(result);
+            Badge.Set(badge, badgeTone, glyph);
+        }
+
+        /// <summary>Mac APIKeyStatus: connected, invalid, or present but not verified (no connection, odd answer).</summary>
+        internal static (string Text, Tone Tone, string Glyph) BadgeFor(Core.KeyCheck result) => result switch
+        {
+            Core.KeyCheck.Ok => ("Verbunden", Tone.Good, "\uE73E"),
+            Core.KeyCheck.Invalid or Core.KeyCheck.Forbidden => ("Ungültiger Schlüssel", Tone.Bad, "\uE711"),
+            _ => ("Nicht geprüft", Tone.Caution, "\uE9CE"),
+        };
+
+        /// <summary>Before a check: „Nicht festgelegt“ for an empty field, otherwise „Nicht geprüft“.</summary>
+        private void ShowUnchecked()
+        {
+            if (Value.Length == 0) Badge.Set("Nicht festgelegt", Tone.Secondary);
+            else Badge.Set("Nicht geprüft", Tone.Secondary);
         }
 
         private void SetStatus(string text, Tone tone)
@@ -1641,19 +1665,40 @@ internal sealed partial class SettingsForm : FastShowForm
         {
             _debounce.Dispose();
             _cts?.Cancel();
+            Badge.Dispose(); // the tour shows no badge, so nothing else disposes it there
         }
     }
 
-    private void AddKeyCard(Control page, KeyField key, string title, string note, string linkText, string url)
+    /// <summary>
+    /// Mac APIKeyEntrySection: heading with the status capsule at its right, the field with the provider's key prefix as
+    /// placeholder and an eye to show the key, then the help links. Windows adds „Prüfen“ and a line that says why.
+    /// </summary>
+    private void AddKeyCard(Control page, KeyField key, string title, string note, string placeholder, params (string Text, string Url)[] links)
     {
-        key.Section = Section(title);
-        page.Controls.Add(key.Section);
+        var head = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0), Padding = new Padding(0) };
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var section = Section(title);
+        head.Controls.Add(section, 0, 0);
+        key.Badge.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+        key.Badge.Margin = new Padding(12, 0, 0, section.Margin.Bottom + 2);
+        head.Controls.Add(key.Badge, 1, 0);
+        key.Section = head;
+        page.Controls.Add(head);
         key.Box.AccessibleName = title;
-        var show = new FluentButton("Anzeigen") { MinimumSize = new Size(100, 32), AccessibleName = title + " anzeigen oder verbergen" };
+        key.Box.PlaceholderText = placeholder;
+        const string ShowGlyph = "\uE7B3", HideGlyph = "\uED1A";
+        var show = new FluentButton(ShowGlyph) { Font = Theme.Icons, AutoSize = false, MinimumSize = new Size(40, 32), Size = new Size(40, 32), AccessibleName = "API-Schlüssel anzeigen" };
+        var tip = new ToolTip();
+        tip.SetToolTip(show, "API-Schlüssel anzeigen");
+        show.Disposed += (_, _) => tip.Dispose();
         show.Click += (_, _) =>
         {
             key.Box.UseSystemPasswordChar = !key.Box.UseSystemPasswordChar;
-            show.Text = key.Box.UseSystemPasswordChar ? "Anzeigen" : "Verbergen";
+            bool hidden = key.Box.UseSystemPasswordChar;
+            show.Text = hidden ? ShowGlyph : HideGlyph;
+            show.AccessibleName = hidden ? "API-Schlüssel anzeigen" : "API-Schlüssel ausblenden";
+            tip.SetToolTip(show, show.AccessibleName);
         };
         var check = new FluentButton("Prüfen") { MinimumSize = new Size(100, 32), AccessibleName = title + " prüfen" };
         check.Click += (_, _) => _ = key.CheckAsync();
@@ -1662,9 +1707,12 @@ internal sealed partial class SettingsForm : FastShowForm
         Fit(key.Status, 2 * RowPadding);
         block.Controls.Add(key.Status);
         block.Controls.Add(Wrap(note, 2 * RowPadding, small: true));
-        var link = new LinkLabel { Text = linkText, AutoSize = true, Margin = new Padding(0, 2, 0, 0) };
-        link.LinkClicked += (_, _) => OpenWeb(url);
-        block.Controls.Add(link);
+        foreach (var (text, url) in links)
+        {
+            var link = new LinkLabel { Text = text, AutoSize = true, Margin = new Padding(0, 2, 0, 0) };
+            link.LinkClicked += (_, _) => OpenWeb(url);
+            block.Controls.Add(link);
+        }
         key.Card = new Card();
         key.Card.AddRow(block);
         page.Controls.Add(key.Card);
