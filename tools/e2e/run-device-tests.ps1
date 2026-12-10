@@ -129,6 +129,7 @@ function Resolve-Voice([string]$id) {
 
 # Selected cases (file order), each with .Voice (or $null) and .Profile.
 $selected = @()
+if ($Cases) { $Cases = @($Cases | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 foreach ($c in @($spec.cases)) {
   $ok = $true
   if ($Cases -and $Cases.Count -gt 0) {
@@ -524,8 +525,8 @@ function Invoke-Case($s, $hotkeys, [string]$shotDir, $profileState) {
         }
         else {
           if ($c.changed -and $selection) {
-            if ($text.Trim().ToLowerInvariant() -eq $selection.Trim().ToLowerInvariant()) { $fail = 'Text unveraendert' }
-            elseif ($text.ToLowerInvariant().Contains($selection.Trim().ToLowerInvariant())) { $fail = 'Urspruenglicher Text noch enthalten' }
+            if ($text.Trim() -ceq $selection.Trim()) { $fail = 'Text unveraendert' }
+            elseif ($text.Contains($selection.Trim())) { $fail = 'Urspruenglicher Text noch enthalten' }
           }
           if (-not $fail -and $text -match '[*#]') { $fail = 'Markdown-Zeichen (* oder #) im Ergebnis' }
           if (-not $fail) { $res.Reason = 'Text vorhanden' }
