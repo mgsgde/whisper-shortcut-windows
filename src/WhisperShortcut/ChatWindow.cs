@@ -60,8 +60,10 @@ internal sealed partial class ChatWindow : FastShowForm
 
     /// <param name="toggleMeeting">/meeting: starts or stops the Live-Meeting.</param>
     /// <param name="save">Writes the settings after /model, /gemini, /gpt.</param>
+    /// <param name="toolboxFactory">Makes the chat's tools; they ask for the user's permission through the callback it is given.</param>
     public ChatWindow(Core.Settings settings, Core.ChatClient client, OfflineEngine offline, Core.MeetingStore meetings,
-        Action toggleMeeting, Func<bool> meetingActive, Action openSettings, Action save)
+        Action toggleMeeting, Func<bool> meetingActive, Action openSettings, Action save,
+        Func<Func<Core.ChatApprovalRequest, CancellationToken, Task<bool>>, Core.IChatToolbox> toolboxFactory)
     {
         _settings = settings;
         _client = client;
@@ -71,6 +73,7 @@ internal sealed partial class ChatWindow : FastShowForm
         _meetingActive = meetingActive;
         _openSettings = openSettings;
         _save = save;
+        _tools = new UiToolbox(this, toolboxFactory(ShowApprovalAsync));
 
         Text = "Chat";
         Icon = TrayIcons.App;
@@ -133,9 +136,10 @@ internal sealed partial class ChatWindow : FastShowForm
         _commands.DrawItem += DrawCommand;
         _commands.MouseClick += (_, _) => AcceptCommand();
 
-        var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(12, 12, 16, 12) };
+        var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(12, 12, 16, 12) };
         main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -146,8 +150,9 @@ internal sealed partial class ChatWindow : FastShowForm
         main.Controls.Add(transcriptFrame, 0, 1);
         main.Controls.Add(commandsHolder, 0, 2);
         main.Controls.Add(BuildComposerExtras(), 0, 3); // ChatWindow.Attachments.cs / .Meeting.cs: attachment chips, meeting buttons
-        main.Controls.Add(inputRow, 0, 4);
-        main.Controls.Add(_status, 0, 5);
+        main.Controls.Add(BuildApprovalCard(), 0, 4); // ChatWindow.Tools.cs: the permission card, right above the input
+        main.Controls.Add(inputRow, 0, 5);
+        main.Controls.Add(_status, 0, 6);
         Controls.Add(main);
         Controls.Add(sidebar);
 
@@ -157,7 +162,7 @@ internal sealed partial class ChatWindow : FastShowForm
         Deactivate += (_, _) =>
         {
             // Mac chatCloseOnFocusLoss: another app in front closes the chat; /pin keeps it, our own dialogs do not count.
-            if (_settings.ChatCloseOnFocusLoss && !_pinned && !_holdOpen && Visible) BeginInvoke(() => { if (!ContainsFocus) Hide(); });
+            if (_settings.ChatCloseOnFocusLoss && !_pinned && !_holdOpen && _approval == null && Visible) BeginInvoke(() => { if (!ContainsFocus) Hide(); });
         };
 
         _transcript.BackColor = _sessions.BackColor = _commands.BackColor = Theme.Card;
@@ -166,6 +171,7 @@ internal sealed partial class ChatWindow : FastShowForm
         sidebar.BackColor = listHolder.BackColor = Theme.Window;
         _sessions.BackColor = Theme.Window;
         Theme.Apply(this);
+        ColorApprovalCard();
         ReloadSessions();
         UpdateHeader();
         Render();
@@ -225,7 +231,8 @@ internal sealed partial class ChatWindow : FastShowForm
     {
         if (keyData == Keys.Escape)
         {
-            if (_cts != null) _cts.Cancel();
+            if (_approval != null) _approval.TrySetResult(false); // Esc on the card refuses (Mac), it does not stop the turn
+            else if (_cts != null) _cts.Cancel();
             else if (_commands.Visible) HideCommands();
             else Hide();
             return true;
@@ -467,6 +474,8 @@ internal sealed partial class ChatWindow : FastShowForm
         var modelName = ModelName;
         var system = Core.ChatPrompts.Effective(_settings.ChatSystemPrompt, offline: engine == Core.Engine.Local);
         system = WithMeetingContext(system, session); // ChatWindow.Meeting.cs
+        bool useTools = Core.ChatToolbox.Supports(engine);
+        if (useTools) system += "\n\n" + Core.ChatToolbox.SystemPromptBlock;
         // Clock last, after the meeting text: the date line at the top of Effective stays cacheable for the day (Mac #353).
         system = Core.ChatPrompts.AppendCurrentTime(system);
         var window = Core.ChatText.Window(session.Messages, engine == Core.Engine.Local ? Core.ChatText.LocalWindowChars : 200_000);
@@ -496,7 +505,18 @@ internal sealed partial class ChatWindow : FastShowForm
                     partial.Append(piece);
                     AppendRun(piece, Theme.Body, Theme.Text);
                     if (partial.Length == piece.Length) SetStatus("Schreibt … (Esc bricht ab)", Tone.Secondary);
-                }), _settings.ChatWebSearch, cts.Token, session.ThinkingLevel);
+                }), _settings.ChatWebSearch, cts.Token, session.ThinkingLevel, useTools ? _tools : null, (modelTurn, toolTurn) => PostToUi(() =>
+                {
+                    // A tool round is over: it becomes part of the chat, and the next round streams under a fresh header.
+                    if (_cts != cts || _session != session) return;
+                    bool follow = ShouldFollow();
+                    session.Add(modelTurn with { Model = modelName });
+                    session.Add(toolTurn);
+                    Persist(session);
+                    partial.Clear();
+                    Render(follow);
+                    AppendRun(modelName + "\n", Theme.Strong, Theme.Secondary);
+                }));
             }
             if (IsDisposed) return;
             session.Add(new Core.ChatMessage(Core.ChatRole.Model, reply.Text.Trim(), DateTimeOffset.Now, reply.Sources, modelName));
@@ -537,7 +557,11 @@ internal sealed partial class ChatWindow : FastShowForm
     protected override void Dispose(bool disposing)
     {
         // Quitting while an answer streams: stop the request.
-        if (disposing) _cts?.Cancel();
+        if (disposing)
+        {
+            _cts?.Cancel();
+            _approval?.TrySetCanceled();
+        }
         base.Dispose(disposing);
     }
 
@@ -726,6 +750,23 @@ internal sealed partial class ChatWindow : FastShowForm
         }
         foreach (var m in _session.Messages)
         {
+            if (m.Role == Core.ChatRole.Tool)
+            {
+                foreach (var r in m.ToolResults ?? Array.Empty<Core.ChatToolResult>())
+                {
+                    var label = r.Label ?? r.Name;
+                    var line = r.Outcome switch
+                    {
+                        Core.ChatToolOutcome.Failed => "✗ Fehlgeschlagen: " + label,
+                        Core.ChatToolOutcome.Denied => "⊘ Abgelehnt: " + label,
+                        _ => "✓ " + label,
+                    };
+                    AppendRun(line + "\n", Theme.Small, Theme.Secondary);
+                }
+                AppendRun("\n", Theme.Small, Theme.Secondary);
+                continue;
+            }
+            if (m.Role == Core.ChatRole.Model && string.IsNullOrWhiteSpace(m.Text)) continue; // a pure tool round: only its results show
             if (m.Role == Core.ChatRole.User)
             {
                 AppendRun("Du\n", Theme.Strong, Theme.Accent);
@@ -853,7 +894,7 @@ internal sealed partial class ChatWindow : FastShowForm
 
     private void CopyLastAnswer(bool blockOnly)
     {
-        var last = _session.Messages.LastOrDefault(m => m.Role == Core.ChatRole.Model)?.Text;
+        var last = _session.Messages.LastOrDefault(m => m.Role == Core.ChatRole.Model && !string.IsNullOrWhiteSpace(m.Text))?.Text;
         var text = blockOnly ? Core.ChatMarkdown.LastCodeBlock(last) : last;
         if (string.IsNullOrWhiteSpace(text))
         {

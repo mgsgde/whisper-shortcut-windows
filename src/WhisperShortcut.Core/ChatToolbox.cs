@@ -88,6 +88,9 @@ public sealed class ChatToolbox : IChatToolbox
                     if (req[i] is JsonValue v && v.TryGetValue<string>(out var s) && s == "rationale") req.RemoveAt(i);
                 if (req.Count == 0) schema.Remove("required");
             }
+            // WHY only here: Gemini rejects an OBJECT parameter without properties, so the chat gets the Mac's id/value list
+            // instead of the MCP "id → value" object (MCP clients keep theirs; RunAsync converts back).
+            if (name == "update_settings" && schema["properties"] is JsonObject sp) sp["changes"] = ChangesListSchema();
             return new ChatToolDeclaration(name, def["description"]!.GetValue<string>(), schema);
         }
 
@@ -100,6 +103,48 @@ public sealed class ChatToolbox : IChatToolbox
             TermDeclaration(),
             HistoryDeclaration(),
         };
+    }
+
+    /// <summary>The chat's shape of update_settings.changes (Mac app_settings): a list of {id, value} pairs.</summary>
+    private static JsonObject ChangesListSchema() => new()
+    {
+        ["type"] = "array",
+        ["description"] = "Settings to change, at most 20. Ids come from get_settings.",
+        ["items"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["id"] = new JsonObject { ["type"] = "string", ["description"] = "Setting id, as in get_settings." },
+                ["value"] = new JsonObject { ["type"] = "string", ["description"] = "The new value: true/false for a switch, the option value for a choice, a shortcut like Ctrl+Shift+D." },
+            },
+            ["required"] = new JsonArray("id", "value"),
+        },
+    };
+
+    /// <summary>
+    /// The chat's {id, value} list as the MCP "id → value" object: "true"/"false" become booleans, everything else stays a
+    /// string. Null when it is not a list with at least one well-formed item.
+    /// </summary>
+    private static JsonObject? ChangesObject(JsonNode? node)
+    {
+        if (node is not JsonArray list || list.Count == 0) return null;
+        var o = new JsonObject();
+        foreach (var item in list)
+        {
+            if (item is not JsonObject it || Str(it, "id") is not { Length: > 0 } id) return null;
+            if (it["value"] is not JsonValue v) return null;
+            string? text = v.TryGetValue<string>(out var s) ? s : null;
+            if (text == null)
+            {
+                if (v.TryGetValue<bool>(out var b)) o[id] = b;
+                else return null;
+            }
+            else if (text.Equals("true", StringComparison.OrdinalIgnoreCase)) o[id] = true;
+            else if (text.Equals("false", StringComparison.OrdinalIgnoreCase)) o[id] = false;
+            else o[id] = text;
+        }
+        return o;
     }
 
     private static ChatToolDeclaration InstructionsDeclaration() => new(UpdateInstructions,
@@ -191,7 +236,9 @@ public sealed class ChatToolbox : IChatToolbox
             var result = call.Name switch
             {
                 "get_settings" => await RunMcpAsync(call, args, _settingsTools, "Einstellungen gelesen", null, ct),
-                "update_settings" => await RunMcpAsync(call, args, _settingsTools, "Einstellungen geändert", null, ct),
+                "update_settings" => ChangesObject(args["changes"]) is { } changes
+                    ? await RunMcpAsync(call, new JsonObject { ["changes"] = changes }, _settingsTools, "Einstellungen geändert", null, ct)
+                    : Failed(call, Error("changes must list at least one {id, value}."), "Einstellungen geändert"),
                 "update_quick_instructions" => await RunMcpAsync(call, args, _configTools, "Schnellanweisungen geändert", null, ct),
                 UpdateInstructions => await RunInstructionsAsync(call, args, ct),
                 RememberTerm => await RunTermAsync(call, args, ct),

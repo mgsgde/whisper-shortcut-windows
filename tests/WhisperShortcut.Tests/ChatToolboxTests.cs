@@ -173,7 +173,7 @@ public class ChatToolboxTests
     {
         using var rig = new Rig();
         var now = rig.Stack.Settings.Sounds;
-        var r = await rig.Run("update_settings", $"{{\"changes\":{{\"general.sounds\":{(!now).ToString().ToLowerInvariant()}}}}}");
+        var r = await rig.Run("update_settings", $"{{\"changes\":[{{\"id\":\"general.sounds\",\"value\":\"{(!now).ToString().ToLowerInvariant()}\"}}]}}");
         Assert.Equal("Einstellungen geändert", r.Label);
         Assert.Equal("applied", Parse(r)["status"]!.GetValue<string>());
         var card = Assert.Single(rig.Cards);
@@ -181,6 +181,55 @@ public class ChatToolboxTests
         Assert.Null(card.Preview);
         Assert.Equal("Diese Aktion erlauben?", card.Headline);
         Assert.Equal(!now, rig.Stack.Settings.Sounds);
+    }
+
+    [Theory]
+    [InlineData("""{"changes":{"general.sounds":true}}""")]
+    [InlineData("""{"changes":[]}""")]
+    [InlineData("""{"changes":[{"id":"general.sounds"}]}""")]
+    [InlineData("""{}""")]
+    public async Task UpdateSettings_BadChanges_FailsWithoutCard(string json)
+    {
+        using var rig = new Rig();
+        var r = await rig.Run("update_settings", json);
+        Assert.Equal(ChatToolOutcome.Failed, r.Outcome);
+        Assert.Equal("changes must list at least one {id, value}.", Parse(r)["error"]!.GetValue<string>());
+        Assert.Empty(rig.Cards);
+    }
+
+    [Fact]
+    public void UpdateSettings_ChatSchemaIsAnArrayOfIdValue_McpSchemaStaysAnObject()
+    {
+        using var rig = new Rig();
+        var changes = rig.Box.Declarations.Single(d => d.Name == "update_settings").Parameters["properties"]!["changes"]!.AsObject();
+        Assert.Equal("array", changes["type"]!.GetValue<string>());
+        var item = changes["items"]!.AsObject();
+        Assert.Equal(new[] { "id", "value" }, item["required"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray());
+        Assert.NotNull(item["properties"]!["id"]);
+        Assert.NotNull(item["properties"]!["value"]);
+        var mcp = rig.Stack.Settings; // MCP side untouched: its own definition still says object
+        var def = new McpSettingsTools(new McpToolContext(mcp, rig.Stack.Host, rig.Stack.Config, new McpProposalStore(), rig.Stack.Changes, rig.Stack.Applier))
+            .ToolDefinitions(McpAccess.Write).Single(d => d["name"]!.GetValue<string>() == "update_settings");
+        Assert.Equal("object", def["inputSchema"]!["properties"]!["changes"]!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Declarations_NoObjectPropertyWithoutProperties()
+    {
+        using var rig = new Rig();
+        // Gemini rejects an OBJECT parameter with empty properties, below the top level.
+        void Walk(JsonNode? node, string path)
+        {
+            if (node is JsonObject o)
+            {
+                if (path.Contains('/') && o["type"] is JsonValue t && t.TryGetValue<string>(out var ty) && ty == "object")
+                    Assert.True(o["properties"] is JsonObject { Count: > 0 }, $"object without properties at {path}");
+                foreach (var (k, v) in o) Walk(v, path + "/" + k);
+            }
+            else if (node is JsonArray a)
+                for (var i = 0; i < a.Count; i++) Walk(a[i], path + "/" + i);
+        }
+        foreach (var d in rig.Box.Declarations) Walk(d.Parameters, d.Name);
     }
 
     [Fact]
