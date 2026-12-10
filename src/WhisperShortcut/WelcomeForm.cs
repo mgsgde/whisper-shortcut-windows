@@ -209,8 +209,12 @@ internal sealed class WelcomeForm : FastShowForm
         _cloudDetails = cloudCard;
         setup.Controls.Add(cloudCard);
 
-        setup.Controls.Add(Wrap("Deine Aufnahmen gehen nur dorthin, wo du es hier festlegst, nie an uns. Schlüssel bleiben verschlüsselt auf diesem PC.",
-            0, small: true, top: 12));
+        // Mac WelcomeDictationSetupStep.privacyLine: the sentence and „Details zum Datenschutz“ (the promise, as in Settings).
+        var privacyDetails = new LinkLabel { Text = Core.PrivacyCopy.TourLink, AutoSize = true, Font = Theme.Small, AccessibleName = Core.PrivacyCopy.TourLink };
+        privacyDetails.LinkClicked += (_, _) => PrivacyPromise.ShowDetails(this, OpenUri);
+        var privacyLine = Row(Wrap(Core.PrivacyCopy.TourLine, 180, small: true), privacyDetails);
+        privacyLine.Margin = new Padding(0, 12, 0, 0);
+        setup.Controls.Add(privacyLine);
         _setupStatus = new ThemedLabel { AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
         setup.Controls.Add(_setupStatus);
         _offline.DownloadChanged += OnDownloadChanged;

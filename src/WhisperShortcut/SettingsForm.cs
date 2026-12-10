@@ -169,7 +169,7 @@ internal sealed partial class SettingsForm : FastShowForm
             + "Anamnese, Befund und Therapie: Kürzel drücken, wie gewohnt sprechen, noch einmal drücken. Ist beim Drücken Text markiert, "
             + "bringt die Vorlage die Markierung in das Format.");
         var screenshotPage = NewPage(ScreenshotPage, null);
-        var privacy = NewPage(PrivacyPage, "Ob etwas diesen PC verlassen darf und worauf WhisperShortcut hier zugreifen kann.");
+        var privacy = NewPage(PrivacyPage, "Worauf WhisperShortcut hier zugreifen kann, ob etwas diesen PC verlassen darf und was mit deinen Daten passiert.");
 
         // ================= page: Allgemein =================
         // --- shortcuts: all in one list, like the Mac's General → Keyboard Shortcuts ---
@@ -616,7 +616,16 @@ internal sealed partial class SettingsForm : FastShowForm
         screenshotPage.Controls.Add(shotHowCard);
 
         // ================= page: Datenschutz & Berechtigungen =================
-        privacy.Controls.Add(Section("Offline-Modus", first: true));
+        // Mac order (PrivacyPermissionsTab): permissions, offline mode, the privacy promise last.
+        privacy.Controls.Add(Section("Berechtigungen", first: true, subtitle: "Worauf WhisperShortcut auf diesem PC zugreift."));
+        var micPrivacy = new FluentButton("Windows-Einstellungen öffnen") { MinimumSize = new Size(ButtonWidth + 100, 32), AccessibleName = "Mikrofon-Datenschutz in Windows öffnen" };
+        micPrivacy.Click += (_, _) => OpenLocal("ms-settings:privacy-microphone");
+        var permissionsCard = new Card();
+        permissionsCard.AddRow(SettingRow("Mikrofon (erforderlich)", "Nimmt auf, was du für Diktieren und Dictate Prompt sagst. Ist der Zugriff "
+            + "gesperrt, unter Datenschutz → Mikrofon „Desktop-Apps den Zugriff erlauben“ einschalten.", micPrivacy, ButtonWidth + 100, out _));
+        privacy.Controls.Add(permissionsCard);
+
+        privacy.Controls.Add(Section("Offline-Modus"));
         _onlineMode = new OptionButton("Online") { Checked = !settings.OfflineMode, AccessibleName = "Arbeitsweise Online" };
         _offlineMode = new OptionButton("Offline auf diesem PC") { Checked = settings.OfflineMode, AccessibleName = "Arbeitsweise Offline auf diesem PC" };
         // Each option sits in its own card row, so the automatic radio grouping (same parent) does not apply.
@@ -648,13 +657,9 @@ internal sealed partial class SettingsForm : FastShowForm
         _geminiKey.Box.TextChanged += (_, _) => RefreshPickers();
         _openAiKey.Box.TextChanged += (_, _) => RefreshPickers();
 
-        privacy.Controls.Add(Section("Berechtigungen", subtitle: "Worauf WhisperShortcut auf diesem PC zugreift."));
-        var micPrivacy = new FluentButton("Windows-Einstellungen öffnen") { MinimumSize = new Size(ButtonWidth + 100, 32), AccessibleName = "Mikrofon-Datenschutz in Windows öffnen" };
-        micPrivacy.Click += (_, _) => OpenLocal("ms-settings:privacy-microphone");
-        var permissionsCard = new Card();
-        permissionsCard.AddRow(SettingRow("Mikrofon (erforderlich)", "Nimmt auf, was du für Diktieren und Dictate Prompt sagst. Ist der Zugriff "
-            + "gesperrt, unter Datenschutz → Mikrofon „Desktop-Apps den Zugriff erlauben“ einschalten.", micPrivacy, ButtonWidth + 100, out _));
-        privacy.Controls.Add(permissionsCard);
+        // Mac PrivacyPermissionsTab „Privacy“ (PrivacyCopy): what the app does and does not do with your data.
+        privacy.Controls.Add(Section(Core.PrivacyCopy.SectionTitle, subtitle: Core.PrivacyCopy.SectionSubtitle));
+        privacy.Controls.Add(PrivacyPromise.Build(Fit, OpenWeb));
 
         // ================= page: Vorlesen (SettingsForm.ReadAloud.cs) =================
         BuildReadAloudPage();
@@ -1285,7 +1290,7 @@ internal sealed partial class SettingsForm : FastShowForm
         ["Offline-Modell"] = "\uE896", ["Offline-Sprachmodell"] = "\uE896", ["Satzzeichen"] = "\uE8D2", ["Glossar"] = "\uE82D",
         ["System-Prompt"] = "\uE8BD", ["Modell"] = "\uE950", ["Bildschirminhalt"] = "\uE7F4", ["Schnellanweisungen"] = "\uE945",
         ["Vorlage für neue Texte"] = "\uE8A5", ["Vorlagen"] = "\uE8A5", ["So geht's"] = "\uE897", ["Offline-Modus"] = "\uE839",
-        ["Berechtigungen"] = "\uEA18", ["Einführung"] = "\uE734", ["Daten & Zurücksetzen"] = "\uE7B8",
+        ["Berechtigungen"] = "\uEA18", ["Datenschutz"] = "\uE72E", ["Einführung"] = "\uE734", ["Daten & Zurücksetzen"] = "\uE7B8",
         ["Hilfe und Entwickler"] = "\uE897", ["Lizenz"] = "\uE8A5", ["Verbindung"] = "\uE71B", ["Was KI-Apps dürfen"] = "\uE72E",
         ["Mit Claude verbinden"] = "\uE8F2", ["Änderungen durch KI-Apps"] = "\uE81C",
         ["Google-API-Schlüssel"] = "\uE8D7", ["OpenAI-API-Schlüssel"] = "\uE8D7",
