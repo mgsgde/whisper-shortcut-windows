@@ -1837,7 +1837,7 @@ internal sealed partial class TrayApp : ApplicationContext
 
     /// <summary>
     /// The welcome tour (Mac WelcomeWindowController): at start until it is finished, from the tray menu
-    /// („Einführung …“; Mac #346 took it off Über) and <c>--welcome</c>. One window; a second call brings it to the front.
+    /// („Einführung …“), Einstellungen → Allgemein → „Einführung öffnen …“ (Mac WelcomeTourSection) and <c>--welcome</c>. One window; a second call brings it to the front.
     /// </summary>
     public void OpenWelcome() => _ui.Post(_ => ShowWelcome(), null);
 
@@ -2057,6 +2057,8 @@ internal sealed partial class TrayApp : ApplicationContext
         // Posted: while Deactivate runs the new foreground window is not set yet.
         _settingsForm.Deactivate += (_, _) => { if (_settingsForm == form) _ui.Post(_ => SyncGlobalHotkeys(), null); };
         form.HotkeyFieldFocusChanged += () => { if (_settingsForm == form) _ui.Post(_ => SyncGlobalHotkeys(), null); };
+        // Allgemein → „Einführung öffnen …“: posted, so the click finishes before ShowWelcome closes this window.
+        form.WelcomeRequested += () => OpenWelcome();
         // Edits apply by themselves (shortly after each one): apply right away, check the hotkeys once the window leaves the front.
         _settingsForm.Saved += () => ApplySettingsChange(TakeSettingsDelta(), fromSettingsWindow: true);
         _settingsForm.FormClosed += (_, _) =>

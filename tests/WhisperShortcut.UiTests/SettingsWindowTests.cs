@@ -435,6 +435,22 @@ public sealed class SettingsWindowTests : IDisposable
         });
     }
 
+    /// <summary>Mac WelcomeTourSection: Allgemein starts with „Einführung öffnen …“, which asks the tray to open the tour.</summary>
+    [Fact]
+    public void General_TourButton_RequestsTheWelcomeTour()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings();
+            static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(x => All(x).Prepend(x));
+            var button = Assert.Single(All(form).OfType<FluentButton>(), b => b.Text == "Einführung öffnen …");
+            int requested = 0;
+            form.WelcomeRequested += () => requested++;
+            button.PerformClick();
+            Assert.Equal(1, requested);
+        });
+    }
+
     private SettingsForm OpenSettings() => OpenSettings(out _);
 
     private SettingsForm OpenSettings(out Core.Settings settings)
