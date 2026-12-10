@@ -25,6 +25,14 @@ internal sealed partial class SettingsForm
     {
         if (!_loaded || IsDisposed) return;
         foreach (var b in _bindings) b.Pull(settings);
+        // "Nur Diktat" is not a binding: follow the switch when something else (the tour, an AI app) changed it.
+        if (_dictationOnly.Checked != settings.DictationOnlyMode)
+        {
+            _syncingDictationOnly = true;
+            _dictationOnly.Checked = settings.DictationOnlyMode;
+            _syncingDictationOnly = false;
+            ApplyDictationOnly();
+        }
     }
 
     private bool PollBindings(out bool moved)
@@ -170,6 +178,7 @@ internal sealed partial class SettingsForm
                 gate: () => _keysOk);
         }
         BindToggle(_rightCtrl, "rightCtrlDictation");
+        BindToggle(_capsLock, "capsLockDictation"); // Windows-only addition, no Mac counterpart
         BindChoice<Core.UpdateChannel>(_updateChannel, "updateChannel");
         BindToggle(_autoUpdate, "autoUpdateCheck");
         BindToggle(_autoPaste, "autoPaste");

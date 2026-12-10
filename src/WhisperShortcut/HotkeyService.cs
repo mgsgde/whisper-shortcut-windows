@@ -58,6 +58,8 @@ internal readonly record struct Hotkey(uint Modifiers, Keys Key)
 /// on 2026-10-17 the mask was sent from WM_HOTKEY, i.e. after the system had already processed the press.</item>
 /// <item>Right Ctrl alone (the Mac's Fn key) feeds <see cref="Core.RightCtrlDictationToggle"/>; it is never swallowed,
 /// so Ctrl+C with the right Ctrl keeps working.</item>
+/// <item>Caps Lock alone (optional, off by default) feeds the same toggle. It is swallowed while the setting is on, so it
+/// does not toggle capitals; Shift+Caps Lock passes through and still does.</item>
 /// </list>
 /// The hook callback only decides and posts; the actions run from the message loop, because Windows silently drops
 /// a low-level hook that takes longer than LowLevelHooksTimeout.
@@ -76,6 +78,8 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
     private IntPtr _hook;
     private Core.RightCtrlDictationToggle? _rightCtrl;
     private bool _rightCtrlDown;
+    private Core.RightCtrlDictationToggle? _capsLock;
+    private bool _capsLockDown;
     private Keys _heldAltDigit = Keys.None;
     private int _nextId = 1;
 
@@ -126,6 +130,15 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
         return true;
     }
 
+    /// <summary>Caps Lock alone drives <paramref name="toggle"/> until the next <see cref="UnregisterAll"/>.</summary>
+    public bool RegisterCapsLock(Core.RightCtrlDictationToggle toggle)
+    {
+        if (_hook == IntPtr.Zero && !InstallHook()) return false;
+        _capsLock = toggle;
+        Core.Log.Info("Hotkey registered: CapsLock (keyboard hook)");
+        return true;
+    }
+
     /// <summary>Removes one hotkey (Esc after a recording); no-op when it is not registered.</summary>
     public void Unregister(Hotkey hotkey)
     {
@@ -143,13 +156,14 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
 
     public void UnregisterAll()
     {
-        var count = _handlers.Count + _altDigits.Count + (_rightCtrl != null ? 1 : 0);
+        var count = _handlers.Count + _altDigits.Count + (_rightCtrl != null ? 1 : 0) + (_capsLock != null ? 1 : 0);
         foreach (var id in _handlers.Keys) UnregisterHotKey(Handle, id);
         if (count > 0) Core.Log.Info($"Hotkeys unregistered ({count})");
         _handlers.Clear();
         _ids.Clear();
         _altDigits.Clear();
         _rightCtrl = null;
+        _capsLock = null;
     }
 
     private static bool IsAltDigit(Hotkey hotkey) => hotkey.Modifiers == MOD_ALT && hotkey.Key is >= Keys.D0 and <= Keys.D9;
@@ -164,6 +178,7 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
             return false;
         }
         _rightCtrlDown = false;
+        _capsLockDown = false;
         _heldAltDigit = Keys.None;
         return true;
     }
@@ -191,6 +206,22 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
     private bool Swallow(KBDLLHOOKSTRUCT k, bool down)
     {
         bool injected = (k.flags & LLKHF_INJECTED) != 0;
+        if (k.vkCode == VK_CAPITAL)
+        {
+            if (_capsLock == null || injected) return false; // normal Caps Lock
+            if (down)
+            {
+                if (_capsLockDown) return true; // key repeat
+                if (IsDown(VK_SHIFT)) return false; // Shift+Caps Lock keeps toggling capitals
+                _capsLockDown = true;
+                Post(() => _capsLock?.KeyDown());
+                return true;
+            }
+            if (!_capsLockDown) return false; // the up of a Shift+Caps Lock we passed through
+            _capsLockDown = false;
+            Post(() => _capsLock?.KeyUp());
+            return true;
+        }
         if (k.vkCode == VK_RCONTROL)
         {
             // Our own Ctrl+V/Ctrl+C use VK_CONTROL (left), so an injected right Ctrl is someone else's; ignore it.
