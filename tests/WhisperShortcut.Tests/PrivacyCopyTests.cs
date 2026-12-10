@@ -34,6 +34,19 @@ public sealed class PrivacyCopyTests
         Assert.Contains("du", all);
     }
 
+    /// <summary>Mac OfflineModeSection lists four ✓ lines; the Windows ones name no Mac engine (MLX, Whisper, Ollama).</summary>
+    [Fact]
+    public void OfflineBullets_AreFourAndNameOnlyWindowsParts()
+    {
+        Assert.Equal(4, PrivacyCopy.OfflineBullets.Count);
+        var all = string.Join(" ", PrivacyCopy.OfflineBullets);
+        foreach (var macOnly in new[] { "Mac", "MLX", "Whisper", "Ollama", "LM Studio", "Trello", "Google-Integration" })
+            Assert.DoesNotContain(macOnly, all);
+        Assert.Contains("Parakeet", all);
+        Assert.Contains("Windows-Stimmen", all);
+        Assert.DoesNotMatch(new Regex(@"\b(Ihr|Ihre|Ihren|Ihrem|Ihrer|Ihres|Ihnen)\b"), all);
+    }
+
     [Fact]
     public void Repository_IsTheWindowsRepo() =>
         Assert.Equal("https://github.com/mgsgde/whisper-shortcut-windows", PrivacyCopy.RepositoryUrl);

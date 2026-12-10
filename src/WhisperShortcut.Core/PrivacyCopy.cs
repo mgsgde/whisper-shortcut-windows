@@ -28,6 +28,23 @@ public static class PrivacyCopy
             + "was mitgeht.",
     };
 
+    /// <summary>
+    /// Datenschutz → Offline-Modus, shown while the mode is on (Mac OfflineModeSection's ✓ lines): what still works and
+    /// what still goes out. Restated for Windows: Parakeet and llama.cpp, Windows voices, the paused KI-Apps connection.
+    /// </summary>
+    public static readonly IReadOnlyList<string> OfflineBullets = new[]
+    {
+        // OfflineMode: Engine.Local for speech (Parakeet) and text (llama.cpp).
+        "Diktieren und Dictate Prompt bleiben auf diesem PC: Parakeet erkennt die Sprache, das Sprachmodell bearbeitet die Texte.",
+        // Settings.EffectiveChat / EffectiveMeeting*: local; ReadAloud.Effective: the system voice; McpService pauses.
+        "Chat und Meetings laufen mit denselben Modellen auf diesem PC, Vorlesen mit den Windows-Stimmen. "
+            + "Die Verbindung zu Claude & KI-Apps pausiert.",
+        // OfflineCatalog: Hugging Face and GitHub downloads carry no content.
+        "Modelle laden geht weiter (Hugging Face, GitHub). Dabei geht nichts von deinen Inhalten mit.",
+        // UpdateService: a GET for the release list, independent of OfflineMode.
+        "Die Update-Prüfung fragt weiter github.com nach neuen Versionen, ohne deine Inhalte. Ausschalten unter Allgemein → Updates.",
+    };
+
     public const string OpenSourceHeadline = "Open Source";
     public const string OpenSourceDetail = "Jede Zeile ist öffentlich auf GitHub – prüf den Code oder bau die App selbst.";
     public const string OpenSourceAccessibleName = "Den Quellcode von WhisperShortcut auf GitHub öffnen";

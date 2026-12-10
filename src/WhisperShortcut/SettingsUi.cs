@@ -268,9 +268,24 @@ internal sealed class Card : TableLayoutPanel
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using var path = Theme.Rounded(r, LogicalToDeviceUnits(6));
         using var fill = new SolidBrush(Theme.Card);
-        using var pen = new Pen(Theme.CardBorder);
+        using var pen = new Pen(_highlighted ? Theme.Accent : Theme.CardBorder);
         g.FillPath(fill, path);
         g.DrawPath(pen, path);
+    }
+
+    private bool _highlighted;
+
+    /// <summary>Accent rim instead of the hairline, for a card whose switch is on (Mac Offline-Modus card).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Highlighted
+    {
+        get => _highlighted;
+        set
+        {
+            if (_highlighted == value) return;
+            _highlighted = value;
+            Invalidate();
+        }
     }
 
     private sealed class Divider : Control
