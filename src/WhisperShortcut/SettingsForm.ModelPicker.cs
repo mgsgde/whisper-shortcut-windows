@@ -40,7 +40,15 @@ internal sealed partial class SettingsForm
         var recommendedOpenAi = speech ? Core.OpenAiModels.DefaultTranscriptionModel : Core.OpenAiModels.DefaultPromptModel;
         recommendedGemini ??= Core.ModelSelection.Default(step.Step).Gemini;
         Func<bool> localReady = speech ? () => OfflineEngine.SpeechInstalled : () => _llmChoice != null && OfflineEngine.LlmInstalled(SelectedLlmChoice);
+        return ModelPicker(name, step.Engine, step.Gemini, step.OpenAi, models,
+            list => Core.ModelPickers.Recommended(list, recommendedGemini, recommendedOpenAi), localReady);
+    }
 
+    /// <summary>The picker card over any provider combo and Gemini / OpenAI model combos (Vorlesen has no model step).</summary>
+    private Card ModelPicker(string name, FluentCombo engine, FluentCombo gemini, FluentCombo openAi,
+        Func<IReadOnlyList<Core.PickerModel>> models, Func<IReadOnlyList<Core.PickerModel>, IReadOnlyList<Core.PickerModel>> recommended,
+        Func<bool> localReady)
+    {
         // WHY no wrapping: a table cell measures a wrapping flow panel as if every tile broke onto its own row, and keeps
         // that height. The top row has at most four tiles (narrower then), the rest is a list like the Mac's.
         var tiles = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), AccessibleName = name, AccessibleRole = AccessibleRole.Grouping };
@@ -58,8 +66,7 @@ internal sealed partial class SettingsForm
         var picker = new Picker
         {
             Tiles = tiles, More = more, MoreToggle = toggle, Description = description, Models = models,
-            Recommended = list => Core.ModelPickers.Recommended(list, recommendedGemini, recommendedOpenAi),
-            Engine = step.Engine, Gemini = step.Gemini, OpenAi = step.OpenAi, LocalReady = localReady,
+            Recommended = recommended, Engine = engine, Gemini = gemini, OpenAi = openAi, LocalReady = localReady,
         };
         toggle.LinkClicked += (_, _) => { picker.MoreOpen = !picker.MoreOpen; RefreshPicker(picker); };
         _pickers.Add(picker);
@@ -131,7 +138,8 @@ internal sealed partial class SettingsForm
         // Built before the Datenschutz page: no offline switch yet means the stored mode.
         bool offline = _offlineMode?.Checked ?? _settings.OfflineMode;
         SuspendLayout();
-        Fill(p.Tiles, curation.Featured.Select(f => (f.Model, f.Badges)), curation.Featured.Count > 3 ? 162 : TileWidth, TileHeight);
+        // WHY 190 for three: 3 × 214 plus the gaps is wider than the card (about 596 px inside).
+        Fill(p.Tiles, curation.Featured.Select(f => (f.Model, f.Badges)), curation.Featured.Count switch { > 3 => 162, 3 => 190, _ => TileWidth }, TileHeight);
         // „Weitere Modelle“: one list in the picker's order (provider by provider), the provider under each name.
         Fill(p.More, curation.More.Select(m => (m, (IReadOnlyList<Core.PickerBadge>)Array.Empty<Core.PickerBadge>())), 3 * TileWidth + 16, TileHeight - 6);
         p.MoreToggle.Visible = curation.More.Count > 0;
