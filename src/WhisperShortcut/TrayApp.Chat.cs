@@ -23,11 +23,16 @@ internal sealed partial class TrayApp
     /// <summary>The chat shortcut: opens the chat in front, or closes it when it is in front (Mac toggleChat).</summary>
     private void ToggleChat()
     {
+        if (Core.DictationOnly.Blocks(_settings, "Chat (shortcut)")) return;
         Core.Log.Info("Hotkey Chat");
         ChatWindow().Toggle();
     }
 
-    private void ShowChat() => ChatWindow().ShowInFront();
+    private void ShowChat()
+    {
+        if (Core.DictationOnly.Blocks(_settings, "Chat")) return;
+        ChatWindow().ShowInFront();
+    }
 
     private void DisposeChat()
     {
