@@ -91,6 +91,7 @@ internal sealed partial class ChatWindow
     /// <summary>Mac handleImproveCommand.</summary>
     private void HandleImprove()
     {
+        if (Core.DictationOnly.Blocks(_settings, "Improve")) return; // Mac DictationOnlyMode.blocks("Improve"); the chat itself is blocked too
         if (_cts != null)
         {
             SetStatus("Warte, bis die Antwort fertig ist.", Tone.Secondary);
