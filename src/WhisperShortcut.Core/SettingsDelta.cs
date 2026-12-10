@@ -16,6 +16,7 @@ public readonly record struct SettingsDelta(bool GlossaryChanged, bool OfflineMo
             // Everything RegisterHotkeys reads; Active* is "" for a switched-off key.
             string.Join("\u0001", HotkeySlots.All.Select(x => s.ActiveKey(x.Action))
                 .Append(s.RightCtrlDictation ? "1" : "0")
+                .Append(s.CapsLockDictation ? "1" : "0")
                 .Concat(s.Templates.Select(t => t.Id + "=" + t.Hotkey))));
     }
 
