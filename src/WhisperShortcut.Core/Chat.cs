@@ -34,6 +34,9 @@ public sealed record ChatMessage(
     IReadOnlyList<ChatAttachment>? Attachments = null, IReadOnlyList<ChatToolCall>? ToolCalls = null,
     IReadOnlyList<ChatToolResult>? ToolResults = null, string? GeminiParts = null);
 
+/// <summary>A chat model: engine and id.</summary>
+public sealed record ChatModelRef(Engine Engine, string Model);
+
 /// <summary>One saved chat: its messages plus the title shown in the history.</summary>
 public sealed class ChatSession
 {
@@ -57,6 +60,11 @@ public sealed class ChatSession
 
     /// <summary>Id of the meeting this chat is attached to (see <see cref="MeetingChatContext"/>); null for normal chats.</summary>
     public string? MeetingId { get; set; }
+
+    /// <summary>
+    /// The model /improve switched this chat to (Mac modelOverride); null = the chat model from Settings. Old files load as null.
+    /// </summary>
+    public ChatModelRef? ModelOverride { get; set; }
 
     /// <summary>A new, empty chat.</summary>
     public static ChatSession New(DateTimeOffset now) =>
@@ -325,6 +333,8 @@ public enum ChatCommandKind
     Feedback,
     /// <summary>Switch straight to one model, e.g. /gpt6luna; the argument is the model id.</summary>
     ModelAlias,
+    /// <summary>Review the setup and suggest improvements (/improve).</summary>
+    Improve,
 }
 
 /// <summary>Slash commands of the chat input (Mac ChatView command menu).</summary>
@@ -349,6 +359,7 @@ public static class ChatCommands
         foreach (var m in OpenAiModels.Prompt.Where(m => m.Id != OpenAiModels.DefaultPromptModel))
             list.Add((AliasOf(m.Id), $"Zu {m.Name} wechseln", ChatCommandKind.ModelAlias, m.Id));
         list.Add(("/think", "Denktiefe für diesen Chat festlegen: " + ChatThinking.LevelList, ChatCommandKind.Think, null));
+        list.Add(("/improve", "Einstellungen und letzte Diktate prüfen und die besten Verbesserungen vorschlagen", ChatCommandKind.Improve, null));
         list.Add(("/settings", "Einstellungen öffnen", ChatCommandKind.Settings, null));
         list.Add(("/pin", "Festlegen, ob das Fenster offen bleibt, wenn es in den Hintergrund rückt", ChatCommandKind.Pin, null));
         list.Add(("/unpin", "Fenster schließen, wenn es in den Hintergrund rückt", ChatCommandKind.Unpin, null));
