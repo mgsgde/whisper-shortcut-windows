@@ -343,6 +343,8 @@ Nicht „angleichen“, ohne Magnus zu fragen:
   Live-Meetings bleiben bei festen -40 dB wie auf dem Mac.
 - **Dictate Prompt → „Vorlage für neue Texte“** gibt es nur auf Windows: Format für einen Text, der ohne Markierung
   entsteht (Leer = ohne Vorlage). Bleibt neben „Vorlagen“ (Magnus, 10.12.2026, PR #124).
+- **Nur Diktat:** kein 🌐- und kein Sprachschritt in der Einführung (rechte Strg ist Standard, Parakeet erkennt die Sprache
+  selbst); Satzzeichen-Standard nach der Windows-Anzeigesprache; Live immer (keine Hardware-Grenze).
 - **Anrede:** Windows duzt durchgehend, der Mac siezt. Wortlaut sonst aus `Localizable.xcstrings`.
 - **Bewusst noch nicht da:** Was Windows absichtlich nicht hat (Smart Improvement, Schreibstil,
   weitere Anbieter, im Chat Ordner, Gedächtnis und verbundene Dienste), steht in Abschnitt C der Paritätsliste.

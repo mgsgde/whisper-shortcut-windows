@@ -73,6 +73,15 @@
   "moveOfferDismissed": [
     "C:\\x\\WhisperShortcut.exe"
   ],
+  "dictationOnlyMode": true,
+  "dictationOnlyDefaultsSnapshot": {
+    "offlineMode": false,
+    "dictateMode": "dictate",
+    "punctuationMode": "automatic",
+    "appliedOfflineMode": true,
+    "appliedDictateMode": "live",
+    "appliedPunctuationMode": "spokenOnly"
+  },
   "readAloudVoiceSystem": "Microsoft Katja Desktop",
   "readAloudRewritePrompt": "Eigene Umschreib-Anweisung",
   "meetingSpeechEngine": "openai",
