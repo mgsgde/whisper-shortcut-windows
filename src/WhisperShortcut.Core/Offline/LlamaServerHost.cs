@@ -5,17 +5,52 @@ using System.Net.Sockets;
 namespace WhisperShortcut.Core;
 
 /// <summary>
+/// How llama-server places the model. <see cref="Auto"/> lets llama.cpp offload whatever fits;
+/// <see cref="Cpu"/> forces the CPU backends.
+/// </summary>
+public enum LlamaStartMode
+{
+    /// <summary>No <c>-ngl</c>: llama.cpp's own fitter offloads the layers that fit in GPU memory.</summary>
+    Auto,
+
+    /// <summary><c>-ngl 0 --device none</c>: do not use the GPU.</summary>
+    Cpu,
+}
+
+/// <summary>Why the server is starting in <see cref="LlamaStartMode"/>; written to the log.</summary>
+public enum LlamaStartReason
+{
+    /// <summary>No remembered GPU failure for this version and model.</summary>
+    Default,
+
+    /// <summary>Settings already record that this version and model did not fit on the GPU.</summary>
+    Persisted,
+
+    /// <summary>The GPU attempt just failed; this start is the one CPU retry.</summary>
+    Retry,
+}
+
+/// <summary>
 /// Runs llama.cpp's <c>llama-server</c> on 127.0.0.1 with a free port, started on demand and
 /// stopped when idle. Loading a model takes seconds, so callers keep the host alive between requests.
+/// A GPU start that exits before it is healthy is tried once more on CPU.
 /// </summary>
 public sealed class LlamaServerHost : IDisposable
 {
     private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(180);
     private const int RingSize = 40;
+    private const string CouldNotStart = "Das lokale Sprachmodell ließ sich nicht starten. Details im Protokoll.";
+
+    /// <summary>STATUS_ILLEGAL_INSTRUCTION: the CPU lacks an instruction the llama.cpp build uses.</summary>
+    private const int IllegalInstruction = unchecked((int)0xC000001D);
+
+    /// <summary>STATUS_DLL_NOT_FOUND: the loader failed (e.g. the VC++ runtime) before any model load.</summary>
+    private const int DllNotFound = unchecked((int)0xC0000135);
 
     private readonly string _serverExe;
     private readonly string _modelPath;
     private readonly Action<Process>? _onStarted;
+    private readonly Action? _onFellBackToCpu;
     private readonly object _gate = new();
     private readonly Queue<string> _ring = new();
     private readonly HttpClient _health = NetworkPolicy.CreateApiClient(TimeSpan.FromSeconds(2));
@@ -26,17 +61,27 @@ public sealed class LlamaServerHost : IDisposable
     private Uri? _baseUrl;
     private Task<StartResult>? _startTask;
     private bool _ready;
+    private int _epoch;
+    private LlamaStartMode _mode;
+    private LlamaStartReason _reason;
+    private bool _rememberFallback;
     private long _lastUseTicks = Environment.TickCount64;
 
     /// <summary>
     /// Creates the host. <paramref name="onStarted"/> runs right after the process starts (the app
     /// attaches a Windows job object there so the server dies with the app).
+    /// <paramref name="onFellBackToCpu"/> runs once the CPU retry is healthy, so the caller can remember it.
     /// </summary>
-    public LlamaServerHost(string serverExe, string modelPath, Action<Process>? onStarted = null)
+    public LlamaServerHost(string serverExe, string modelPath, Action<Process>? onStarted = null,
+        LlamaStartMode mode = LlamaStartMode.Auto, LlamaStartReason reason = LlamaStartReason.Default,
+        Action? onFellBackToCpu = null)
     {
         _serverExe = serverExe;
         _modelPath = modelPath;
         _onStarted = onStarted;
+        _mode = mode;
+        _reason = reason;
+        _onFellBackToCpu = onFellBackToCpu;
     }
 
     /// <summary>http://127.0.0.1:port/ while the server runs, otherwise null.</summary>
@@ -53,9 +98,6 @@ public sealed class LlamaServerHost : IDisposable
 
     private bool IsRunningLocked => _ready && _process is { HasExited: false };
 
-    /// <summary>STATUS_ILLEGAL_INSTRUCTION: the CPU lacks an instruction the llama.cpp build uses.</summary>
-    private const int IllegalInstruction = unchecked((int)0xC000001D);
-
     /// <summary>User text for <see cref="CrashedOnUnsupportedCpu"/>.</summary>
     public const string UnsupportedCpuMessage = UserCopy.UnsupportedCpu;
 
@@ -66,6 +108,51 @@ public sealed class LlamaServerHost : IDisposable
     public bool CrashedOnUnsupportedCpu
     {
         get { lock (_gate) return _process is { } p && Exited(p) && ExitCode(p) == IllegalInstruction; }
+    }
+
+    /// <summary>
+    /// Arguments of one llama-server start. <see cref="LlamaStartMode.Auto"/> leaves layer offload to llama.cpp
+    /// (passing <c>-ngl 99</c> makes it abort instead of fitting). <see cref="LlamaStartMode.Cpu"/> allows no GPU.
+    /// </summary>
+    internal static IReadOnlyList<string> BuildArgs(string modelPath, int port, LlamaStartMode mode)
+    {
+        var args = new List<string>
+        {
+            "-m", modelPath, "--host", "127.0.0.1", "--port", port.ToString(),
+            "-c", LocalLlm.ContextTokens.ToString(System.Globalization.CultureInfo.InvariantCulture), "--jinja", "--no-webui",
+        };
+        if (mode == LlamaStartMode.Cpu)
+        {
+            args.Add("-ngl");
+            args.Add("0");
+            args.Add("--device");
+            args.Add("none");
+        }
+        return args;
+    }
+
+    /// <summary>
+    /// True when a completion failed because the GPU server went away, so one CPU restart should serve that request.
+    /// An unsupported CPU, a missing DLL, a still-running server and a plain timeout or HTTP error do not qualify.
+    /// </summary>
+    internal static bool ShouldRetryOnCpu(LlamaStartMode mode, int? exitCode, bool connectionError)
+    {
+        if (mode != LlamaStartMode.Auto) return false;
+        if (exitCode == IllegalInstruction || exitCode == DllNotFound) return false;
+        return exitCode != null || connectionError;
+    }
+
+    /// <summary>See <see cref="ShouldRetryOnCpu(LlamaStartMode, int?, bool)"/> for the request that just failed.</summary>
+    public bool ShouldRetryOnCpu(Exception error)
+    {
+        int? exit = null;
+        LlamaStartMode mode;
+        lock (_gate)
+        {
+            mode = _mode;
+            if (_process is { } p && Exited(p)) exit = ExitCode(p);
+        }
+        return ShouldRetryOnCpu(mode, exit, error is LocalLlmException { InnerException: HttpRequestException });
     }
 
     /// <summary>Starts the server if needed and waits until it is healthy. Concurrent callers share one start.</summary>
@@ -80,7 +167,8 @@ public sealed class LlamaServerHost : IDisposable
             lock (_gate)
             {
                 if (IsRunningLocked) return;
-                if (_startTask == null || _startTask.IsCompleted || (_process is { } running && Exited(running)))
+                // HasExited alone must not start a second process: the running start owns the retry onto CPU.
+                if (_startTask == null || _startTask.IsCompleted)
                 {
                     stale = DetachLocked();
                     _startTask = StartAsync();
@@ -94,6 +182,32 @@ public sealed class LlamaServerHost : IDisposable
             if (result == StartResult.Stopped) throw new ObjectDisposedException(nameof(LlamaServerHost));
             // Replaced: the process this wait followed is gone and another start owns the host.
         }
+    }
+
+    /// <summary>
+    /// Drops a GPU server that died during a request and starts once on CPU. The following completion
+    /// repeats the request; a healthy CPU start remembers the fallback.
+    /// </summary>
+    public async Task RestartOnCpuAsync(CancellationToken ct)
+    {
+        MarkUsed();
+        Task<StartResult> start;
+        Process? stale;
+        lock (_gate)
+        {
+            _mode = LlamaStartMode.Cpu;
+            _reason = LlamaStartReason.Retry;
+            _rememberFallback = true;
+            stale = DetachLocked();
+            _startTask = StartAsync();
+            start = _startTask;
+        }
+        Kill(stale, wait: false);
+        var result = await start.WaitAsync(ct).ConfigureAwait(false);
+        if (result == StartResult.Ready) return;
+        if (result == StartResult.Stopped) throw new ObjectDisposedException(nameof(LlamaServerHost));
+        // Replaced: another start owns the host now.
+        await EnsureStartedAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>Records a use, which postpones <see cref="StopIfIdle"/>.</summary>
@@ -127,8 +241,10 @@ public sealed class LlamaServerHost : IDisposable
     }
 
     // Forgets the process and returns it, so the caller kills it outside the lock.
+    // Bumps the epoch so a start that is still in its health loop does not retry or kill the next process.
     private Process? DetachLocked()
     {
+        _epoch++;
         var p = _process;
         _process = null;
         _baseUrl = null;
@@ -136,6 +252,9 @@ public sealed class LlamaServerHost : IDisposable
         _startTask = null;
         return p;
     }
+
+    // Why a start lost ownership: another start published a process (Replaced) or the host was stopped (Stopped).
+    private StartResult LostLocked() => _process != null ? StartResult.Replaced : StartResult.Stopped;
 
     private static void Kill(Process? p, bool wait)
     {
@@ -151,11 +270,43 @@ public sealed class LlamaServerHost : IDisposable
 
     private async Task<StartResult> StartAsync()
     {
-        int port;
+        int epoch;
+        LlamaStartMode mode;
+        LlamaStartReason reason;
+        lock (_gate)
+        {
+            epoch = _epoch;
+            mode = _mode;
+            reason = _reason;
+        }
+        try
+        {
+            return await StartOnceAsync(mode, reason, epoch).ConfigureAwait(false);
+        }
+        catch (LlamaStartupExitException) when (mode == LlamaStartMode.Auto)
+        {
+            lock (_gate)
+            {
+                // Stop() or a newer start won meanwhile: this is not a GPU failure to retry.
+                if (_epoch != epoch) return LostLocked();
+                _mode = LlamaStartMode.Cpu;
+                _reason = LlamaStartReason.Retry;
+                _rememberFallback = true;
+            }
+            Log.Info("GPU start failed, retrying on CPU");
+            return await StartOnceAsync(LlamaStartMode.Cpu, LlamaStartReason.Retry, epoch).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<StartResult> StartOnceAsync(LlamaStartMode mode, LlamaStartReason reason, int epoch)
+    {
+        Log.Info($"llama-server start mode={mode} (reason={reason.ToString().ToLowerInvariant()})");
+
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
+        var baseUrl = new Uri($"http://127.0.0.1:{port}/");
 
         var psi = new ProcessStartInfo(_serverExe)
         {
@@ -164,9 +315,7 @@ public sealed class LlamaServerHost : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var a in new[] { "-m", _modelPath, "--host", "127.0.0.1", "--port", port.ToString(),
-                     "-c", LocalLlm.ContextTokens.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                     "--jinja", "--no-webui", "-ngl", "99" })
+        foreach (var a in BuildArgs(_modelPath, port, mode))
             psi.ArgumentList.Add(a);
 
         Process p;
@@ -181,15 +330,31 @@ public sealed class LlamaServerHost : IDisposable
         catch (Exception ex)
         {
             Log.Error("llama-server could not be started", ex);
-            throw new LocalLlmException("Das lokale Sprachmodell ließ sich nicht starten. Details im Protokoll.", ex);
+            throw new LocalLlmException(CouldNotStart, ex);
         }
         p.BeginOutputReadLine();
         p.BeginErrorReadLine();
-        var url = new Uri($"http://127.0.0.1:{port}/");
+        Process? orphan = null;
+        StartResult lost = StartResult.Stopped;
         lock (_gate)
         {
-            _process = p;
-            _baseUrl = url;
+            // Stop() won while we were creating the process: do not adopt it, and do not treat it as a GPU failure.
+            // Kill outside the lock; the output handlers take it.
+            if (_epoch != epoch)
+            {
+                orphan = p;
+                lost = LostLocked();
+            }
+            else
+            {
+                _process = p;
+                _baseUrl = baseUrl;
+            }
+        }
+        if (orphan != null)
+        {
+            Kill(orphan, wait: false);
+            return lost;
         }
         try { _onStarted?.Invoke(p); }
         catch (Exception ex) { Log.Error("llama-server onStarted failed", ex); }
@@ -197,30 +362,23 @@ public sealed class LlamaServerHost : IDisposable
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed < StartTimeout)
         {
-            if (Superseded(p) is { } gone) return gone;
-            // 0xC0000135 = a DLL is missing (e.g. the VC++ runtime): the loader fails before any output.
-            if (Exited(p)) return Fail(p, $"llama-server exited (code 0x{ExitCode(p):X8})", ExitCode(p) == IllegalInstruction);
+            if (Superseded(p, epoch) is { } gone) return gone;
+            if (Exited(p))
+            {
+                var code = ExitCode(p);
+                return Fail(p, epoch, $"llama-server exited (code 0x{code:X8})", Classify(code));
+            }
             try
             {
-                using var resp = await _health.GetAsync(new Uri(url, "health")).ConfigureAwait(false);
+                using var resp = await _health.GetAsync(new Uri(baseUrl, "health")).ConfigureAwait(false);
                 if (resp.StatusCode == HttpStatusCode.OK)
-                {
-                    lock (_gate)
-                    {
-                        if (!ReferenceEquals(_process, p))
-                            return _process != null ? StartResult.Replaced : StartResult.Stopped;
-                        _ready = true;
-                    }
-                    MarkUsed();
-                    Log.Info($"llama-server ready on port {port} after {sw.Elapsed.TotalSeconds:F1} s");
-                    return StartResult.Ready;
-                }
+                    return AcceptReady(p, epoch, port, sw.Elapsed);
             }
             catch (ObjectDisposedException)
             {
                 // Stop/Dispose closed the health client or the process while this start was polling.
                 Log.Info("llama-server start stopped");
-                return Superseded(p) ?? StartResult.Stopped;
+                return Superseded(p, epoch) ?? StartResult.Stopped;
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
@@ -231,18 +389,54 @@ public sealed class LlamaServerHost : IDisposable
             var delay = sw.Elapsed < TimeSpan.FromSeconds(10) ? 50 : 250;
             await Task.Delay(delay).ConfigureAwait(false);
         }
-        return Fail(p, "llama-server did not become healthy in time");
+        return Fail(p, epoch, "llama-server did not become healthy in time", StartupFailure.Timeout);
     }
 
-    /// <summary>Null while <paramref name="p"/> is still the process this host is starting.</summary>
-    private StartResult? Superseded(Process p)
+    /// <summary>Null while <paramref name="p"/> is still the process this start owns.</summary>
+    private StartResult? Superseded(Process p, int epoch)
     {
         lock (_gate)
         {
-            if (ReferenceEquals(_process, p)) return null;
-            return _process != null ? StartResult.Replaced : StartResult.Stopped;
+            if (_epoch == epoch && ReferenceEquals(_process, p)) return null;
+            return LostLocked();
         }
     }
+
+    // The health check succeeded. Only the start that still owns the process may publish it.
+    private StartResult AcceptReady(Process p, int epoch, int port, TimeSpan elapsed)
+    {
+        Action? remember = null;
+        string? offloaded = null;
+        lock (_gate)
+        {
+            if (_epoch != epoch || !ReferenceEquals(_process, p))
+                return LostLocked();
+            _ready = true;
+            foreach (var line in _ring)
+                if (line.Contains("offloaded", StringComparison.Ordinal)) offloaded = line;
+            if (_rememberFallback)
+            {
+                _rememberFallback = false;
+                remember = _onFellBackToCpu;
+            }
+        }
+        MarkUsed();
+        Log.Info($"llama-server ready on port {port} after {elapsed.TotalSeconds:F1} s");
+        if (offloaded != null) Log.Info(offloaded);
+        if (remember == null) return StartResult.Ready;
+        try { remember(); }
+        catch (Exception ex) { Log.Error("Could not store the CPU fallback", ex); }
+        return StartResult.Ready;
+    }
+
+    private enum StartupFailure { Exited, UnsupportedCpu, MissingDll, Timeout }
+
+    private static StartupFailure Classify(int code) => code switch
+    {
+        IllegalInstruction => StartupFailure.UnsupportedCpu,
+        DllNotFound => StartupFailure.MissingDll,
+        _ => StartupFailure.Exited,
+    };
 
     // Stop() from another thread disposes the process; that counts as exited.
     private static bool Exited(Process p)
@@ -257,25 +451,35 @@ public sealed class LlamaServerHost : IDisposable
         catch (InvalidOperationException) { return 0; }
     }
 
-    /// <summary>Kills only <paramref name="p"/>. A newer process on this host is left running and reported as replaced.</summary>
-    private StartResult Fail(Process p, string why, bool unsupportedCpu = false)
+    // Kills only the process this start still owns. A Stop() that already detached it must not become a CPU retry,
+    // and must not kill whatever process a newer start has published. The epoch stays: the CPU retry in
+    // StartAsync checks it.
+    private StartResult Fail(Process p, int epoch, string why, StartupFailure kind)
     {
         string[] lines;
-        lock (_gate) lines = _ring.ToArray();
-        Log.Error($"{why}; last output: {string.Join(" | ", lines)}");
         bool ours;
-        bool replaced;
+        StartResult lost = StartResult.Stopped;
         lock (_gate)
         {
-            ours = ReferenceEquals(_process, p);
-            replaced = !ours && _process != null;
-            if (ours) DetachLocked();
+            lines = _ring.ToArray();
+            ours = _epoch == epoch && ReferenceEquals(_process, p);
+            if (ours)
+            {
+                _process = null;
+                _baseUrl = null;
+                _ready = false;
+            }
+            else lost = LostLocked();
         }
+        Log.Error($"{why}; last output: {string.Join(" | ", lines)}");
         Kill(p, wait: true);
-        if (replaced) return StartResult.Replaced;
-        if (!ours) return StartResult.Stopped;
-        if (unsupportedCpu) throw new UnsupportedCpuException(UnsupportedCpuMessage);
-        throw new LocalLlmException("Das lokale Sprachmodell ließ sich nicht starten. Details im Protokoll.");
+        if (!ours) return lost;
+        throw kind switch
+        {
+            StartupFailure.UnsupportedCpu => new UnsupportedCpuException(UnsupportedCpuMessage),
+            StartupFailure.Exited => new LlamaStartupExitException(CouldNotStart),
+            _ => new LocalLlmException(CouldNotStart),
+        };
     }
 
     private void Ring(string? line)

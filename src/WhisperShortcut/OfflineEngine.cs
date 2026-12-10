@@ -232,26 +232,45 @@ internal sealed class OfflineEngine : IDisposable
         var server = await EnsureServerAsync(ct).ConfigureAwait(false);
         server.MarkUsed();
         // A model switch or Delete can stop the server between the start and here: start it again once.
-        var baseUrl = server.BaseUrl;
-        if (baseUrl == null)
+        if (server.BaseUrl == null)
         {
             server = await EnsureServerAsync(ct).ConfigureAwait(false);
-            baseUrl = server.BaseUrl ?? throw new Core.LocalLlmException("Das Sprachmodell wurde beendet. Bitte noch einmal versuchen.");
+            server.MarkUsed();
+            if (server.BaseUrl == null)
+                throw new Core.LocalLlmException("Das Sprachmodell wurde beendet. Bitte noch einmal versuchen.");
         }
         try
         {
-            var answer = await _llm.CompleteAsync(baseUrl, systemPrompt, userText, ct, maxTokens, deadline).ConfigureAwait(false);
-            server.MarkUsed();
-            return answer;
+            return await CompleteOnceAsync(server, systemPrompt, userText, maxTokens, ct, deadline).ConfigureAwait(false);
         }
         catch (Core.LocalLlmException e)
         {
             // Give the process a moment to report its exit code; it dies while answering.
             await Task.Delay(500, CancellationToken.None).ConfigureAwait(false);
-            if (!server.CrashedOnUnsupportedCpu) throw;
-            RememberUnsupportedCpu();
-            throw new Core.LocalLlmException(Core.LlamaServerHost.UnsupportedCpuMessage, e);
+            if (server.CrashedOnUnsupportedCpu)
+            {
+                RememberUnsupportedCpu();
+                throw new Core.LocalLlmException(Core.LlamaServerHost.UnsupportedCpuMessage, e);
+            }
+            // The GPU process died under this one request. One CPU restart, then the same request again.
+            if (!server.ShouldRetryOnCpu(e)) throw;
+            Core.Log.Info("llama-server died during a completion, retrying on CPU");
+            try { await server.RestartOnCpuAsync(ct).ConfigureAwait(false); }
+            catch (ObjectDisposedException)
+            {
+                throw new Core.LocalLlmException("Das Sprachmodell wurde beendet. Bitte noch einmal versuchen.");
+            }
+            return await CompleteOnceAsync(server, systemPrompt, userText, maxTokens, ct, deadline).ConfigureAwait(false);
         }
+    }
+
+    private async Task<string> CompleteOnceAsync(Core.LlamaServerHost server, string systemPrompt, string userText, int maxTokens, CancellationToken ct, TimeSpan? deadline)
+    {
+        server.MarkUsed();
+        var baseUrl = server.BaseUrl ?? throw new Core.LocalLlmException("Das Sprachmodell wurde beendet. Bitte noch einmal versuchen.");
+        var answer = await _llm.CompleteAsync(baseUrl, systemPrompt, userText, ct, maxTokens, deadline).ConfigureAwait(false);
+        server.MarkUsed();
+        return answer;
     }
 
     private static void RememberUnsupportedCpu()
@@ -408,7 +427,13 @@ internal sealed class OfflineEngine : IDisposable
                 {
                     var exe = Core.OfflineCatalog.LlamaServerExe(Arch);
                     PlaceVcRuntime(Path.GetDirectoryName(exe)!);
-                    _server = new Core.LlamaServerHost(exe, llm.GgufPath, _job.Assign);
+                    var file = Path.GetFileName(llm.GgufPath);
+                    var persisted = Core.OfflineLlmGpuFallback.Matches(
+                        _settings.OfflineLlmGpuFallback, UpdateService.CurrentVersion, file);
+                    _server = new Core.LlamaServerHost(exe, llm.GgufPath, _job.Assign,
+                        persisted ? Core.LlamaStartMode.Cpu : Core.LlamaStartMode.Auto,
+                        persisted ? Core.LlamaStartReason.Persisted : Core.LlamaStartReason.Default,
+                        () => RememberGpuFallback(file));
                     _serverModelId = llm.Id;
                 }
                 server = _server;
@@ -464,6 +489,23 @@ internal sealed class OfflineEngine : IDisposable
     {
         try { host.Dispose(); }
         catch (ObjectDisposedException) { }
+    }
+
+    // The CPU retry became healthy. Remember it so the next prewarm does not spend a failed GPU start.
+    private void RememberGpuFallback(string modelFile)
+    {
+        var version = UpdateService.CurrentVersion;
+        if (Core.OfflineLlmGpuFallback.Matches(_settings.OfflineLlmGpuFallback, version, modelFile)) return;
+        _settings.OfflineLlmGpuFallback = new Core.OfflineLlmGpuFallback(version, modelFile);
+        try
+        {
+            _settings.Save();
+            Core.Log.Info($"llama-server CPU fallback stored ({version}, {modelFile})");
+        }
+        catch (Exception ex)
+        {
+            Core.Log.Error("Could not store the CPU fallback", ex);
+        }
     }
 
     /// <summary>
