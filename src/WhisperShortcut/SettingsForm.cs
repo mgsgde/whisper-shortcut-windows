@@ -60,7 +60,10 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly TextBox _glossary;
     private readonly ThemedLabel _glossaryCount;
     private readonly TextBox _template;
-    private readonly TextBox[] _quick = new TextBox[Core.QuickActionList.Max];
+    // Dictate Prompt → Schnellanweisungen: one text box per row, rows added and removed like on the Mac (QuickPromptsSection).
+    private readonly List<TextBox> _quick = new();
+    private TableLayoutPanel _quickRows = null!;
+    private FluentButton _quickAdd = null!;
     // Vorlagen page: a working copy of the templates, written to the settings only on Save.
     private readonly List<Core.DictationTemplate> _templates;
     private readonly HotkeyBox _templateKey;
@@ -546,29 +549,22 @@ internal sealed partial class SettingsForm : FastShowForm
             + $"({Hotkey.Display(settings.ActiveKey(Core.HotkeyAction.Prompt).Length > 0 ? settings.ActiveKey(Core.HotkeyAction.Prompt) : settings.Key(Core.HotkeyAction.Prompt))}). "
             + $"Klick einen an oder drück {Core.QuickActionCard.KeyRange}, statt zu sprechen: Er wirkt auf die Markierung oder, ohne Markierung, "
             + "auf das gerade Diktierte. Bei Gleichstand gewinnt die obere. Leere Felder werden ausgelassen.", 0));
-        var quickTable = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0) };
-        quickTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
-        quickTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < _quick.Length; i++)
+        _quickRows = new TableLayoutPanel { ColumnCount = 1, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0) };
+        _quickAdd = new FluentButton("+ Anweisung hinzufügen") { MinimumSize = new Size(ButtonWidth, 32), Margin = new Padding(0, 4, 0, 0) };
+        _quickAdd.Click += (_, _) =>
         {
-            quickTable.Controls.Add(new ThemedLabel { Text = $"{i + 1}.", Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) }, 0, i);
-            _quick[i] = new TextBox
-            {
-                MaxLength = Core.QuickActionList.MaxLength, AccessibleName = $"Schnellanweisung {i + 1}",
-                Text = i < settings.QuickActions.Count ? settings.QuickActions[i] : "",
-                PlaceholderText = i == 0 ? "z. B. Als Arztbrief formulieren" : "",
-            };
-            quickTable.Controls.Add(new FieldFrame(_quick[i]) { Margin = new Padding(0, 3, 0, 3) }, 1, i);
-        }
-        var quickReset = new LinkLabel { Text = "Vorschläge wiederherstellen", AutoSize = true, Margin = new Padding(0, 8, 0, 0), AccessibleName = "Vorschläge wiederherstellen" };
-        quickReset.LinkClicked += (_, _) =>
-        {
-            for (int i = 0; i < _quick.Length; i++)
-                _quick[i].Text = i < Core.QuickActionList.Defaults.Count ? Core.QuickActionList.Defaults[i] : "";
+            ShowQuick(QuickTexts().Append("").ToList());
+            _quick[^1].Focus();
         };
+        var quickReset = new LinkLabel { Text = "Vorschläge wiederherstellen", AutoSize = true, Margin = new Padding(16, 12, 0, 0), AccessibleName = "Vorschläge wiederherstellen" };
+        quickReset.LinkClicked += (_, _) => ShowQuick(Core.QuickActionList.Defaults);
+        ShowQuick(settings.QuickActions);
         var quickBlock = Block();
-        quickBlock.Controls.Add(quickTable);
-        quickBlock.Controls.Add(quickReset);
+        quickBlock.Controls.Add(_quickRows);
+        var quickButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        quickButtons.Controls.Add(_quickAdd);
+        quickButtons.Controls.Add(quickReset);
+        quickBlock.Controls.Add(quickButtons);
         var quickCard = new Card();
         quickCard.AddRow(quickBlock);
         prompt.Controls.Add(quickCard);
@@ -1192,6 +1188,77 @@ internal sealed partial class SettingsForm : FastShowForm
     }
 
     /// <summary>Controls that hold state but are not shown (the provider and model combos behind the model tiles).</summary>
+    /// <summary>For the UI tests: the Schnellanweisungen rows as shown.</summary>
+    internal IReadOnlyList<string> QuickTextsForTests => QuickTexts();
+
+    /// <summary>What the Schnellanweisungen rows hold, blank rows included (the binding drops them).</summary>
+    private List<string> QuickTexts() => _quick.Select(q => q.Text).ToList();
+
+    /// <summary>
+    /// Mac QuickPromptsSection: one row per instruction with its key (Strg+n), „nach oben“ and „entfernen“; at most
+    /// <see cref="Core.QuickActionList.Max"/>, one per Strg key.
+    /// </summary>
+    private void ShowQuick(IReadOnlyList<string> texts)
+    {
+        _quickRows.SuspendLayout();
+        foreach (Control c in _quickRows.Controls.Cast<Control>().ToList()) c.Dispose();
+        _quickRows.Controls.Clear();
+        _quick.Clear();
+        if (texts.Count == 0)
+            _quickRows.Controls.Add(Wrap("Noch keine Schnellanweisungen. Leg eine an oder hol die Vorschläge zurück.", 2 * RowPadding, small: true));
+        for (int i = 0; i < texts.Count && i < Core.QuickActionList.Max; i++)
+        {
+            int index = i;
+            var box = new TextBox
+            {
+                MaxLength = Core.QuickActionList.MaxLength, AccessibleName = $"Schnellanweisung {i + 1}", Text = texts[i],
+                PlaceholderText = "z. B. Als Arztbrief formulieren",
+            };
+            _quick.Add(box);
+            var row = new TableLayoutPanel { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 6) };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int c = 0; c < 3; c++) row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.Controls.Add(new FieldFrame(box) { Dock = DockStyle.Fill, Margin = new Padding(0) }, 0, 0);
+            row.Controls.Add(new ThemedLabel
+            {
+                Text = $"Strg+{i + 1}", Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.None, Margin = new Padding(8, 0, 4, 0),
+                AccessibleRole = AccessibleRole.None,
+            }, 1, 0);
+            var up = IconButton("\uE74A", $"Schnellanweisung {i + 1} nach oben", "Nach oben – eine kleinere Nummer");
+            up.Enabled = i > 0;
+            up.Click += (_, _) =>
+            {
+                var list = QuickTexts();
+                (list[index - 1], list[index]) = (list[index], list[index - 1]);
+                ShowQuick(list);
+                _quick[index - 1].Focus();
+            };
+            var remove = IconButton("\uE738", $"Schnellanweisung {i + 1} entfernen", "Diese Anweisung entfernen");
+            remove.Click += (_, _) =>
+            {
+                var list = QuickTexts();
+                list.RemoveAt(index);
+                ShowQuick(list);
+            };
+            row.Controls.Add(up, 2, 0);
+            row.Controls.Add(remove, 3, 0);
+            _quickRows.Controls.Add(row);
+        }
+        _quickAdd.Enabled = _quick.Count < Core.QuickActionList.Max;
+        new ToolTip().SetToolTip(_quickAdd, _quickAdd.Enabled ? "Eine eigene Anweisung hinzufügen"
+            : $"Höchstens {Core.QuickActionList.Max} Anweisungen, eine je Strg-Taste");
+        _quickRows.ResumeLayout(true);
+        Theme.Apply(_quickRows);
+        if (_loaded) FitHints();
+
+        FluentButton IconButton(string glyph, string name, string tip)
+        {
+            var b = new FluentButton(glyph) { Font = Theme.Icons, AutoSize = false, MinimumSize = new Size(36, 30), Size = new Size(36, 30), Margin = new Padding(4, 0, 0, 0), AccessibleName = name };
+            new ToolTip().SetToolTip(b, tip);
+            return b;
+        }
+    }
+
     private static Panel Hidden(params Control[] controls)
     {
         var holder = new Panel { Visible = false, Size = Size.Empty, Margin = new Padding(0) };
