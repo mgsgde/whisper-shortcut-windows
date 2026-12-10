@@ -4,7 +4,7 @@ namespace WhisperShortcut.Core;
 
 /// <summary>
 /// Append-only text log, one line per event with timestamp. Never pass the API key or full
-/// transcripts to it: log lengths only. Before <see cref="Init"/> all calls are no-ops.
+/// transcripts to it: log lengths only. Dictated text goes only to the opt-in usage log (<see cref="UsageLog"/>), never here. Before <see cref="Init"/> all calls are no-ops.
 /// Rotates to <c>*.1</c> when the file exceeds <see cref="MaxFileBytes"/> so a long-running
 /// install cannot grow without bound.
 /// </summary>

@@ -3,7 +3,7 @@ namespace WhisperShortcut.Core;
 /// <summary>
 /// The privacy promise (Mac PrivacyCopy.swift): shown at the end of Einstellungen → Datenschutz & Berechtigungen and
 /// behind „Details zum Datenschutz“ in the tour's setup step. The Mac's four bullets, each restated for what the
-/// Windows app really does: two providers, keys under DPAPI, no statistics and no stored usage data.
+/// Windows app really does: two providers, keys under DPAPI, no statistics, usage data only on this PC.
 /// </summary>
 public static class PrivacyCopy
 {
@@ -23,9 +23,10 @@ public static class PrivacyCopy
         // No telemetry: the only other hosts are api.github.com (updates) and the model downloads.
         "Kein Tracking und keine Nutzungsstatistik. Sonst fragt die App nur GitHub nach Updates, ohne Aufnahmen, Texte "
             + "oder Einstellungen, und lädt Offline-Modelle, wenn du es willst.",
-        // ProblemReportWindow: the user sees and sends the report from their own mail program.
-        "Nichts geht an den Entwickler, außer du schickst es selbst mit „Problem melden …“. Du siehst vorher alles, "
-            + "was mitgeht.",
+        // Mac bullet 4 (usage data): UsageLog writes only under %LOCALAPPDATA% and sends nothing. ProblemReportWindow: the user
+        // sees and sends the report from their own mail program.
+        "Nutzungsdaten sind freiwillig und bleiben auf diesem PC. Nichts geht an den Entwickler, außer du schickst es selbst "
+            + "mit „Problem melden …“. Du siehst vorher alles, was mitgeht.",
     };
 
     /// <summary>

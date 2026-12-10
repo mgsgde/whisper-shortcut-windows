@@ -14,7 +14,7 @@ public static class AppData
     public static string LogFolder => LocalFolder;
 
     /// <summary>
-    /// Every folder the app writes to, distinct. Recent texts live in memory only. An unfinished
+    /// Every folder the app writes to, distinct. Recent texts live in memory only; the opt-in usage log lives in <c>UsageData</c> under <see cref="LocalFolder"/>. An unfinished
     /// recording may sit in <c>unfinished</c> under <see cref="LocalFolder"/> until the next start.
     /// </summary>
     public static IReadOnlyList<string> Folders => new[] { SettingsFolder, LocalFolder, LogFolder }

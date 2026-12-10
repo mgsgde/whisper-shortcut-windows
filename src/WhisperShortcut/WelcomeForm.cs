@@ -76,6 +76,10 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
     private readonly TableLayoutPanel _shortcutList;
     private readonly Card _shortcutCard;
     private readonly ThemedLabel _doneGlossary;
+    private readonly Card _usageCard;
+    private readonly ToggleSwitch _usageToggle;
+    private readonly ThemedLabel _usageText, _usageHint;
+    private bool _syncingUsage;
 
     /// <summary>A hotkey field on „Fertig“ got or lost the focus (the tray turns the global hotkeys off while one records).</summary>
     public event Action? HotkeyFieldFocusChanged;
@@ -359,6 +363,25 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         _doneGlossary.Visible = false;
         done.Controls.Add(_doneGlossary);
         done.Controls.Add(ShortcutRecorders());
+        // „Nutzungsdaten speichern“ (Mac UsageDataTourToggle): on for a new Alle-Funktionen install, turned on where the user sees it.
+        _usageCard = new Card { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 14, 0, 4) };
+        var usageBlock = Block();
+        _usageToggle = new ToggleSwitch { AccessibleName = Core.UsageDataCopy.Title };
+        usageBlock.Controls.Add(Row(new ThemedLabel { Text = Core.UsageDataCopy.Title, Font = Theme.Strong, AutoSize = true, Anchor = AnchorStyles.Left }, _usageToggle));
+        _usageText = Wrap(Core.UsageDataCopy.TourText, 2 * 16, small: true, top: 6);
+        usageBlock.Controls.Add(_usageText);
+        _usageHint = Wrap(Core.UsageDataCopy.TourPatientHint, 2 * 16, small: true, top: 4);
+        usageBlock.Controls.Add(_usageHint);
+        _usageCard.AddRow(usageBlock);
+        done.Controls.Add(_usageCard);
+        _usageToggle.CheckedChanged += (_, _) =>
+        {
+            if (_syncingUsage || _settings.OfflineMode || _usageToggle.Checked == _settings.SaveUsageData) return;
+            _settings.SaveUsageData = _usageToggle.Checked;
+            TrySaveSettings();
+            Saved?.Invoke();
+            Core.Log.Info($"Welcome: usage data {(_usageToggle.Checked ? "on" : "off")}");
+        };
         var revisit = Wrap(Core.WelcomeTour.RevisitHint, 80, small: true, top: 14);
         revisit.TextAlign = ContentAlignment.MiddleCenter;
         done.Controls.Add(Centered(revisit));
@@ -417,6 +440,11 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
     internal string ModeNoteForTests => _modeNote.Text;
     internal Core.WelcomeStep StepForTests => _step;
     internal void AdvanceForTests() => Advance();
+    internal void ShowStepForTests(Core.WelcomeStep step) => ShowStep(step);
+    internal ToggleSwitch UsageToggleForTests => _usageToggle;
+    internal bool UsageCardVisibleForTests => _usageCard.Visible;
+    internal bool UsageToggleCheckedForTests => _usageToggle.Checked;
+    internal bool UsageToggleEnabledForTests => _usageToggle.Enabled;
 
     /// <summary>The tour is on „Ausprobieren“: a finished dictation belongs here, not into a window.</summary>
     public bool TakesTryResult => !IsDisposed && Visible && _step == Core.WelcomeStep.TryIt;
@@ -431,6 +459,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
 
     private void ShowStep(Core.WelcomeStep step)
     {
+        bool usageTurnedOn = false;
         if (step != Core.WelcomeStep.Permissions) StopMicTest();
         _step = step;
         // Batched: a page becoming visible otherwise lays out each of its nested auto-size tables (see FastShowForm).
@@ -448,12 +477,17 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
             case Core.WelcomeStep.Setup: UpdateSetup(); break;
             case Core.WelcomeStep.Permissions: StartMicTest(); break;
             case Core.WelcomeStep.TryIt: DescribeTry(); break;
-            case Core.WelcomeStep.Done: FillDone(); break;
+            case Core.WelcomeStep.Done:
+                usageTurnedOn = Core.UsageDataTourDefault.ApplyIfNeeded(_settings);
+                if (usageTurnedOn) Core.Log.Info("Welcome: usage data switched on (tour default)");
+                FillDone();
+                break;
         }
         UpdateNext();
         // Closing is not finishing: the next start resumes on this step (Mac onboardingCurrentStep).
         _settings.WelcomeStep = (int)step;
         TrySaveSettings();
+        if (usageTurnedOn) Saved?.Invoke(); // an open settings window pulls the new value
         Core.Log.Info($"Welcome: step {step}");
     }
 
@@ -939,6 +973,15 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
             : dictationOnly ? where + " Der Download ist noch nicht fertig. Das Diktieren funktioniert, sobald er fertig ist."
             : where + " Fürs Diktat fehlt noch ein Schlüssel oder das Offline-Modell: Nach „Fertig“ öffnen sich die Einstellungen auf „Konten“.";
         _doneGlossary.Visible = dictationOnly;
+        // Mac: the Nur-Diktat tour has no usage card. Offline Mode: the switch shows off and cannot be used.
+        _usageCard.Visible = !dictationOnly;
+        bool offline = _settings.OfflineMode;
+        _syncingUsage = true;
+        _usageToggle.Checked = !offline && _settings.SaveUsageData;
+        _syncingUsage = false;
+        _usageToggle.Enabled = !offline;
+        _usageText.Text = offline ? Core.UsageDataCopy.PausedOffline : Core.UsageDataCopy.TourText;
+        _usageHint.Visible = !offline;
         _doneHint.Tone = ready ? Tone.Secondary : Tone.Caution;
 
         _shortcutList.SuspendLayout();
