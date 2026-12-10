@@ -47,6 +47,11 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly HotkeyBox _dictateKey;
     private readonly HotkeyBox _promptKey;
     private readonly HotkeyBox _glossaryKey;
+    // Diktieren: glossary and system prompt, ordered by whether the speech model reads the prompt (UpdateEngineSections).
+    private readonly Control[] _glossaryGroup, _promptGroup;
+    private readonly LinkLabel _dictatePromptToggle;
+    private readonly ThemedLabel _dictatePromptIgnored;
+    private bool _dictatePromptOpen;
     private readonly HotkeyBox _settingsKey;
     private readonly ToggleSwitch _rightCtrl;
     private readonly ToggleSwitch _capsLock;
@@ -441,10 +446,11 @@ internal sealed partial class SettingsForm : FastShowForm
         _punctuationOnly = new Control[] { punctuationSection, punctuationCard };
 
         // --- glossary (Mac: in the Dictate tab) ---
-        dictate.Controls.Add(Section("Glossar"));
-        dictate.Controls.Add(Wrap("Ein Begriff pro Zeile: Namen, Medikamente, Fachwörter, die richtig geschrieben werden sollen. "
-            + "Gilt auch offline; dort braucht die Spracherkennung nach einer Änderung einige Sekunden. Schneller geht es mit dem "
-            + "Kürzel „Ins Glossar“ unter Allgemein.", 0));
+        var glossarySection = Section("Glossar");
+        dictate.Controls.Add(glossarySection);
+        var glossaryIntro = Wrap("Ein Begriff pro Zeile: Namen, Medikamente, Fachwörter, die richtig geschrieben werden sollen. "
+            + "Gilt auch offline; dort braucht die Spracherkennung nach einer Änderung einige Sekunden.", 0);
+        dictate.Controls.Add(glossaryIntro);
         _glossary = new TextBox
         {
             Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, AccessibleName = "Glossar",
@@ -458,10 +464,26 @@ internal sealed partial class SettingsForm : FastShowForm
         glossaryBlock.Controls.Add(_glossaryCount);
         var glossaryCard = new Card();
         glossaryCard.AddRow(glossaryBlock);
+        // Mac ShortcutHintRow „Auswahl ins Glossar:“ under the editor, with what the key does.
+        var glossaryKeyBlock = Block();
+        glossaryKeyBlock.Controls.Add(KeyHintLine("Auswahl ins Glossar:", _glossaryKey, "Kürzel für Auswahl ins Glossar ändern"));
+        glossaryKeyBlock.Controls.Add(Wrap("Markier einen richtig geschriebenen Begriff irgendwo, in der Praxissoftware, einem Dokument oder "
+            + "einer Mail, und drück das Kürzel: Er wird hier angehängt. Dabei ist kein Modell beteiligt, das geht also auch im Offline-Modus.",
+            2 * RowPadding, small: true));
+        glossaryCard.AddRow(glossaryKeyBlock);
         dictate.Controls.Add(glossaryCard);
 
         var promptSection = Section("System-Prompt");
         dictate.Controls.Add(promptSection);
+        // Mac: when the speech model ignores the prompt, the Glossary comes first and the prompt folds away behind this.
+        _dictatePromptToggle = new LinkLabel { AutoSize = true, Font = Theme.Strong, Margin = new Padding(0, 26, 0, 6) };
+        _dictatePromptToggle.LinkClicked += (_, _) =>
+        {
+            _dictatePromptOpen = !_dictatePromptOpen;
+            UpdateEngineSections();
+            FitHints();
+        };
+        dictate.Controls.Add(_dictatePromptToggle);
         var promptHint = Wrap("So soll Gemini transkribieren (gilt nur für Gemini): Füllwörter, Satzzeichen, Formatierung. Namen und Fachwörter gehören "
             + "ins Glossar, nicht hierher. Der Standardtext ist englisch; geschrieben wird trotzdem in der gesprochenen Sprache.", 0);
         dictate.Controls.Add(promptHint);
@@ -472,6 +494,12 @@ internal sealed partial class SettingsForm : FastShowForm
         _dictationOnlyHidden.Add(promptSection);
         _dictationOnlyHidden.Add(promptHint);
         _dictationOnlyHidden.Add(dictatePromptCard);
+        _dictatePromptIgnored = new ThemedLabel { AutoSize = true, Tone = Tone.Caution, Font = Theme.Small, Margin = new Padding(0, 6, 0, 0), UseMnemonic = false };
+        Fit(_dictatePromptIgnored, 0);
+        dictate.Controls.Add(_dictatePromptIgnored);
+        // UpdateEngineSections reorders these: prompt first for Gemini, the Glossary first for the rest (Mac SpeechToTextSettingsTab).
+        _glossaryGroup = new Control[] { glossarySection, glossaryIntro, glossaryCard };
+        _promptGroup = new Control[] { promptSection, _dictatePromptToggle, promptHint, dictatePromptCard, _dictatePromptIgnored };
 
         // Mac Diktieren → Advanced → „Genauigkeit“ (tuningSection): temperature and thinking for Gemini.
         _temperature = new FluentCombo { Width = ComboWidth, AccessibleName = "Temperatur" };
@@ -718,6 +746,8 @@ internal sealed partial class SettingsForm : FastShowForm
             if (_onlineMode.Checked && IsHandleCreated) CheckVisibleKeys();
         };
         _dictateStep.Engine.SelectedIndexChanged += (_, _) => UpdateMode();
+        // The folded system prompt names the speech model („von gpt-4o-transcribe nicht genutzt“).
+        _dictateStep.OpenAi.SelectedIndexChanged += (_, _) => UpdateEngineSections();
         _promptStep.Engine.SelectedIndexChanged += (_, _) => UpdateMode();
         // „Schlüssel nötig“ on the tiles follows the key fields on Konten.
         _geminiKey.Box.TextChanged += (_, _) => RefreshPickers();
@@ -1361,7 +1391,7 @@ internal sealed partial class SettingsForm : FastShowForm
     {
         ["Tastenkürzel"] = "\uE765", ["Start"] = "\uE7E8", ["Mikrofon"] = "\uE720", ["Zwischenablage"] = "\uE77F",
         ["Töne"] = "\uE767", ["Modus"] = "\uE8AC", ["Während einer Aufnahme"] = "\uE916", ["Transkriptionsmodell"] = "\uE8D6",
-        ["Offline-Modell"] = "\uE896", ["Offline-Sprachmodell"] = "\uE896", ["Satzzeichen"] = "\uE8D2", ["Glossar"] = "\uE82D",
+        ["Offline-Modell"] = "\uE896", ["Offline-Sprachmodell"] = "\uE896", ["Satzzeichen"] = "\uE8D2", ["Sprache"] = "\uE774", ["Glossar"] = "\uE82D",
         ["System-Prompt"] = "\uE8BD", ["Modell"] = "\uE950", ["Bildschirminhalt"] = "\uE7F4", ["Schnellanweisungen"] = "\uE945",
         ["Vorlage für neue Texte"] = "\uE8A5", ["Vorlagen"] = "\uE8A5", ["So geht's"] = "\uE897", ["Offline-Modus"] = "\uE839",
         ["Berechtigungen"] = "\uEA18", ["Einführung"] = "\uE734", ["Daten & Zurücksetzen"] = "\uE7B8",
@@ -1912,6 +1942,60 @@ internal sealed partial class SettingsForm : FastShowForm
         _dictateAdvanced.Toggle.Visible = tuning;
         bool advancedOpen = _dictateAdvanced.Toggle.Text.StartsWith("▾", StringComparison.Ordinal);
         foreach (var c in _dictateAdvanced.Items) c.Visible = tuning && advancedOpen;
+
+        // Only Gemini reads the Diktieren system prompt. For the others the Glossary is the only lever: it comes first,
+        // the prompt folds away behind „System-Prompt – von X nicht genutzt“ with a note (Mac systemPromptIgnoredReason).
+        bool promptRead = online && _dictateStep.SelectedEngine == Core.Engine.Gemini;
+        var (promptSection, toggle, hint, card, ignored) = (_promptGroup[0], _promptGroup[1], _promptGroup[2], _promptGroup[3], _promptGroup[4]);
+        var page = (TableLayoutPanel)card.Parent!;
+        int at = _glossaryGroup.Concat(_promptGroup).Min(c => page.Controls.GetChildIndex(c));
+        foreach (var c in promptRead ? _promptGroup.Concat(_glossaryGroup) : _glossaryGroup.Concat(_promptGroup))
+            page.Controls.SetChildIndex(c, at++);
+        string model = DictateModelName();
+        promptSection.Visible = full && promptRead;
+        toggle.Visible = full && !promptRead;
+        hint.Visible = card.Visible = full && (promptRead || _dictatePromptOpen);
+        ignored.Visible = full && !promptRead;
+        _dictatePromptToggle.Text = $"{(_dictatePromptOpen ? "▾" : "▸")} System-Prompt – von {model} nicht genutzt";
+        _dictatePromptToggle.AccessibleName = _dictatePromptOpen ? "System-Prompt verbergen" : "System-Prompt zeigen";
+        _dictatePromptIgnored.Text = $"{model} ignoriert den System-Prompt, er gilt nur für Gemini. Regeln zu Füllwörtern, Satzzeichen "
+            + "und Formatierung wirken nicht; dein Glossar gilt weiterhin. Wähl ein Gemini-Modell, wenn der Prompt beachtet werden soll.";
+    }
+
+    /// <summary>The speech model Diktieren uses now, by its picker name (offline: the local one).</summary>
+    private string DictateModelName()
+    {
+        bool offline = !_onlineMode.Checked;
+        var picker = _pickers.FirstOrDefault(x => x.Engine == _dictateStep.Engine);
+        if (picker == null) return "Dieses Modell";
+        var models = picker.Models();
+        var model = offline ? models.FirstOrDefault(m => m.Engine == Core.Engine.Local) : Current(picker, models);
+        return model?.Name ?? "Dieses Modell";
+    }
+
+    /// <summary>
+    /// Mac ShortcutHintRow: „⌨ {label} Alt+G  Ändern …“ in one line; „Ändern …“ jumps to the key under Allgemein.
+    /// </summary>
+    private FlowLayoutPanel KeyHintLine(string label, HotkeyBox key, string changeName)
+    {
+        var line = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+        line.Controls.Add(new ThemedLabel { Text = "\uE765", Font = Theme.Icons, Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 8, 0), AccessibleRole = AccessibleRole.None });
+        line.Controls.Add(new ThemedLabel { Text = label, Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) });
+        var shown = new ThemedLabel { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) };
+        void ShowKey()
+        {
+            bool set = Hotkey.TryParse(key.Value, out var k);
+            shown.Text = set ? k.ToDisplayString() : "Nicht festgelegt";
+            shown.Font = set ? Theme.Strong : Theme.Body;
+            shown.Tone = set ? Tone.Primary : Tone.Secondary;
+        }
+        key.ValueChanged += ShowKey;
+        ShowKey();
+        line.Controls.Add(shown);
+        var change = new LinkLabel { Text = "Ändern …", AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = changeName };
+        change.LinkClicked += (_, _) => { ShowPage(General); key.Focus(); };
+        line.Controls.Add(change);
+        return line;
     }
 
     /// <summary>Online shows the key, offline a summary of the models. Hidden, not greyed out: one way of working at a time.</summary>
