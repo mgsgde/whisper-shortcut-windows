@@ -218,6 +218,19 @@ public sealed partial class Settings
     /// </summary>
     public bool RightCtrlDictation { get; set; }
 
+    /// <summary>
+    /// Caps Lock alone toggles dictation, like <see cref="RightCtrlDictation"/>. A Windows-only addition (no Mac counterpart):
+    /// a left-hand alternative to right Ctrl. Off by default. While on, Caps Lock no longer toggles capitals;
+    /// Shift+Caps Lock still does.
+    /// </summary>
+    public bool CapsLockDictation { get; set; }
+
+    /// <summary>"Nur Diktat" (Mac dictationOnlyMode): only dictation is shown; hides, never deletes. See <see cref="DictationOnly"/>.</summary>
+    public bool DictationOnlyMode { get; set; }
+
+    /// <summary>What the tour's "Nur Diktat" card changed, to put back when the mode goes off (<see cref="DictationOnlyDefaults"/>). Null = not applied.</summary>
+    public DictationOnlySnapshot? DictationOnlySnapshot { get; set; }
+
     /// <summary>Dictation templates ("Vorlagen"), in the order the user arranged them.</summary>
     public List<DictationTemplate> Templates { get; set; }
 
@@ -542,6 +555,16 @@ public sealed partial class Settings
         [JsonPropertyName("hotkey")] public string? Hotkey { get; set; }
     }
 
+    private sealed class DictationOnlySnapshotDto
+    {
+        [JsonPropertyName("offlineMode")] public bool OfflineMode { get; set; }
+        [JsonPropertyName("dictateMode")] public string DictateMode { get; set; } = "";
+        [JsonPropertyName("punctuationMode")] public string PunctuationMode { get; set; } = "";
+        [JsonPropertyName("appliedOfflineMode")] public bool AppliedOfflineMode { get; set; }
+        [JsonPropertyName("appliedDictateMode")] public string AppliedDictateMode { get; set; } = "";
+        [JsonPropertyName("appliedPunctuationMode")] public string AppliedPunctuationMode { get; set; } = "";
+    }
+
     private sealed partial class Dto
     {
         [JsonPropertyName("apiKeyProtected")] public string? ApiKeyProtected { get; set; }
@@ -589,6 +612,7 @@ public sealed partial class Settings
         [JsonPropertyName("readAloudSpeed")] public double? ReadAloudSpeed { get; set; }
         [JsonPropertyName("readAloudSmartRewrite")] public bool? ReadAloudSmartRewrite { get; set; }
         [JsonPropertyName("rightCtrlDictation")] public bool? RightCtrlDictation { get; set; }
+        [JsonPropertyName("capsLockDictation")] public bool? CapsLockDictation { get; set; }
         // One-time pin (Mac: shortcut_defaults_ctrl_option_v1). Missing in a file = written before the Alt+digit defaults.
         [JsonPropertyName("shortcutDefaultsAltV1")] public bool? ShortcutDefaultsAltV1 { get; set; }
         [JsonPropertyName("templates")] public List<TemplateDto?>? Templates { get; set; }
@@ -613,5 +637,8 @@ public sealed partial class Settings
         [JsonPropertyName("welcomeCompleted")] public bool? WelcomeCompleted { get; set; }
         [JsonPropertyName("welcomeStep")] public int? WelcomeStep { get; set; }
         [JsonPropertyName("moveOfferDismissed")] public List<string>? MoveOfferDismissed { get; set; }
+        [JsonPropertyName("dictationOnlyMode")] public bool? DictationOnlyMode { get; set; }
+        [JsonPropertyName("dictationOnlyDefaultsSnapshot")] [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public DictationOnlySnapshotDto? DictationOnlyDefaultsSnapshot { get; set; }
     }
 }

@@ -27,6 +27,9 @@ public static class HotkeyText
     /// <summary>German display of <see cref="RightCtrl"/>.</summary>
     public const string RightCtrlDisplay = "rechte Strg";
 
+    /// <summary>German name of the Caps Lock key (the optional second dictation key, Windows only).</summary>
+    public const string CapsLockDisplay = "Feststelltaste";
+
     /// <summary>True for "RightCtrl" and its spellings ("rightcontrol", "rechte Strg", "RCtrl"), case and spaces ignored.</summary>
     public static bool IsRightCtrl(string? text)
     {

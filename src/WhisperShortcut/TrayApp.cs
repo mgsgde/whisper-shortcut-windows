@@ -70,6 +70,9 @@ internal sealed partial class TrayApp : ApplicationContext
     private ToolStripMenuItem _quitItem = null!;
     /// <summary>Rows the unfinished-setup gate hid (Mac #511 hiddenBySetupGate); exactly these come back once setup is done.</summary>
     private readonly List<ToolStripItem> _hiddenBySetupGate = new();
+    /// <summary>The menu's plain separators: "Nur Diktat" shows them again before it hides the redundant ones.</summary>
+    private readonly List<ToolStripSeparator> _plainSeparators = new();
+    private ToolStripMenuItem _feedbackItem = null!;
     private readonly Toast _toast = new();
     private readonly UpdateService _updates;
     private readonly ToolStripMenuItem _updateItem;
@@ -180,7 +183,7 @@ internal sealed partial class TrayApp : ApplicationContext
             null, (_, _) => SwitchVersion()) { Visible = false };
         _finishSetupItem = new ToolStripMenuItem("Einrichtung abschließen …", null, (_, _) => OpenWelcome()) { Visible = false };
         // Mac #549: one flat „Problem melden …“ instead of the „Feedback senden“ submenu; every kind of feedback goes there.
-        var feedbackItem = new ToolStripMenuItem("Problem melden …", null, (_, _) => OpenProblemReportFromTray()); // TrayApp.Feedback.cs
+        var feedbackItem = _feedbackItem = new ToolStripMenuItem("Problem melden …", null, (_, _) => OpenProblemReportFromTray()); // TrayApp.Feedback.cs
         SetUpProblemReport();
         var quitItem = _quitItem = new ToolStripMenuItem("WhisperShortcut beenden", null, (_, _) => Quit());
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
@@ -192,15 +195,20 @@ internal sealed partial class TrayApp : ApplicationContext
             suspend => { if (suspend) { _hotkeys.UnregisterAll(); _globalHotkeysOn = false; } else SyncGlobalHotkeys(notify: true); },
             fakeAudio: testWav != null || fakeGemini);
         var menu = _menu = new ContextMenuStrip();
+        var separator1 = new ToolStripSeparator();
+        var separator2 = new ToolStripSeparator();
+        var separator3 = new ToolStripSeparator();
+        var separator4 = new ToolStripSeparator();
+        _plainSeparators.AddRange(new[] { separator1, separator2, separator3, separator4 });
         menu.Items.AddRange(new ToolStripItem[]
         {
-            _statusItem, _updateItem, new ToolStripSeparator(),
+            _statusItem, _updateItem, separator1,
             _finishSetupItem, _proposalsItem, _stopItem, _stopSeparator,
-            _dictateItem, _promptItem, _screenshotItem, _readAloudItem, _glossaryItem, _liveItem, new ToolStripSeparator(),
+            _dictateItem, _promptItem, _screenshotItem, _readAloudItem, _glossaryItem, _liveItem, separator2,
             // Mac order: Copy Last, Recent, Transcribe Cancelled Recording, Run Again Without Template; then Windows' retry.
-            _copyLast, _recentMenu, _cancelledItem, _withoutTemplateItem, _retryItem, new ToolStripSeparator(),
+            _copyLast, _recentMenu, _cancelledItem, _withoutTemplateItem, _retryItem, separator3,
             // Mac: „Chat“ above Settings, and the meeting starts from the chat (/meeting); Windows keeps its Meeting row too.
-            ChatMenuItem(), _meeting.MenuItem, new ToolStripSeparator(),
+            ChatMenuItem(), _meeting.MenuItem, separator4,
             _settingsItem, _welcomeItem, _checkUpdatesItem, _switchVersionItem, feedbackItem, quitItem,
         });
         menu.Opening += (_, _) =>
@@ -314,7 +322,10 @@ internal sealed partial class TrayApp : ApplicationContext
         var failed = new List<string>();
         // Assignments holds only the shortcuts that are on and assigned (Mac isEnabled); those are registered.
         var assignments = Core.HotkeySlots.Assignments(_settings).ToList();
-        foreach (var a in assignments.Where(a => a.Action is not (Core.HotkeyAction.TemplatePicker or Core.HotkeyAction.Template) && !a.IsRightCtrlSwitch))
+        bool dictationOnly = _settings.DictationOnlyMode;
+        // "Nur Diktat": only Diktieren, Live diktieren, Ins Glossar and Einstellungen öffnen register (Mac registersShortcut).
+        foreach (var a in assignments.Where(a => a.Action is not (Core.HotkeyAction.TemplatePicker or Core.HotkeyAction.Template) && !a.IsRightCtrlSwitch
+            && Core.DictationOnly.RegistersShortcut(a.Action, dictationOnly)))
         {
             // RightCtrl alone needs the keyboard hook, which RegisterHotKey is not: report it instead of registering
             // a bare VK_RCONTROL.
@@ -324,20 +335,28 @@ internal sealed partial class TrayApp : ApplicationContext
         // Right Ctrl alone = the Mac's Fn key (on by default, Mac fnKeyDictation).
         if (_settings.RightCtrlDictation && !_hotkeys.RegisterRightCtrl(_rightCtrl))
             failed.Add(Core.HotkeyText.RightCtrlDisplay);
+        // Caps Lock alone: optional second key for the same toggle (Windows only, off by default).
+        if (_settings.CapsLockDictation && !_hotkeys.RegisterCapsLock(_rightCtrl))
+            failed.Add(Core.HotkeyText.CapsLockDisplay);
 
         // Template keys come after the app's own, which win on a clash (see TemplateHotkeys).
         var appHotkeys = assignments
             .Where(a => a.Action is not (Core.HotkeyAction.TemplatePicker or Core.HotkeyAction.Template) && !a.IsRightCtrlSwitch)
             .Select(a => (a.Owner, a.Key)).ToArray();
         var templates = _settings.Templates;
-        var pickerActive = Core.TemplateHotkeys.PickerIsActive(_settings.Key(Core.HotkeyAction.TemplatePicker), templates, appHotkeys, Core.HotkeySlots.Normalize);
+        // "Nur Diktat": neither the template picker nor the per-template keys register.
+        var templatesRegister = Core.DictationOnly.RegistersShortcut(Core.HotkeyAction.TemplatePicker, dictationOnly)
+            && Core.DictationOnly.RegistersShortcut(Core.HotkeyAction.Template, dictationOnly);
+        var pickerActive = templatesRegister && Core.TemplateHotkeys.PickerIsActive(_settings.Key(Core.HotkeyAction.TemplatePicker), templates, appHotkeys, Core.HotkeySlots.Normalize);
         if (pickerActive)
         {
             var stored = _settings.Key(Core.HotkeyAction.TemplatePicker);
             if (!Hotkey.TryParse(stored, out var key) || !_hotkeys.Register(key, () => OnTemplateHotkey(null, stored)))
                 failed.Add(Hotkey.Display(stored));
         }
-        var bindings = Core.TemplateHotkeys.ActiveBindings(templates, appHotkeys, _settings.Key(Core.HotkeyAction.TemplatePicker), Core.HotkeySlots.Normalize);
+        IReadOnlyList<(Core.DictationTemplate Template, string Hotkey)> bindings = templatesRegister
+            ? Core.TemplateHotkeys.ActiveBindings(templates, appHotkeys, _settings.Key(Core.HotkeyAction.TemplatePicker), Core.HotkeySlots.Normalize)
+            : Array.Empty<(Core.DictationTemplate Template, string Hotkey)>();
         foreach (var (template, stored) in bindings)
         {
             var id = template.Id;
@@ -371,7 +390,8 @@ internal sealed partial class TrayApp : ApplicationContext
         Core.HotkeyAction.Dictate => () => OnHotkey(Core.HotkeyFamily.Dictate),
         Core.HotkeyAction.Prompt => () => OnHotkey(Core.HotkeyFamily.Prompt),
         Core.HotkeyAction.Glossary => () => _ = AddSelectionToGlossaryAsync(),
-        Core.HotkeyAction.Meeting => _meeting.Toggle, // no meeting key by default: the tray menu starts a meeting
+        // No meeting key by default: the tray menu starts a meeting.
+        Core.HotkeyAction.Meeting => () => { if (!Core.DictationOnly.Blocks(_settings, "Live Meeting")) _meeting.Toggle(); },
         Core.HotkeyAction.LiveDictate => OnLiveHotkey,
         Core.HotkeyAction.Screenshot => OnScreenshotHotkey,
         Core.HotkeyAction.ReadAloud => OnReadAloudHotkey,
@@ -422,7 +442,34 @@ internal sealed partial class TrayApp : ApplicationContext
         if (replay != null)
             _withoutTemplateItem.ToolTipText = $"Führt dein letztes Diktat noch einmal mit dem System-Prompt von Dictate Prompt aus statt mit „{replay.Value.TemplateName}“. "
                 + "Das Ergebnis kommt in die Zwischenablage.";
+        ApplyDictationOnlyRows();
         ApplyUnfinishedSetupGate();
+    }
+
+    /// <summary>
+    /// "Nur Diktat" (Mac MenuBarController, rule order: mode, then the unfinished-setup gate, then redundant separators): hides the
+    /// rows the mode hides. A row that owns its visibility is only ever forced hidden. History, Stopp, the recovery rows,
+    /// Einführung, version switch and Problem melden are never touched.
+    /// </summary>
+    private void ApplyDictationOnlyRows()
+    {
+        bool on = _settings.DictationOnlyMode;
+        foreach (var (row, item) in new (Core.TrayRow, ToolStripItem?)[]
+        {
+            (Core.TrayRow.Dictate, _dictateItem), (Core.TrayRow.Prompt, _promptItem), (Core.TrayRow.Screenshot, _screenshotItem),
+            (Core.TrayRow.ReadAloud, _readAloudItem), (Core.TrayRow.Glossary, _glossaryItem), (Core.TrayRow.Live, _liveItem),
+            (Core.TrayRow.Chat, _chatItem), (Core.TrayRow.Meeting, _meeting.MenuItem), (Core.TrayRow.Proposals, _proposalsItem),
+            (Core.TrayRow.Settings, _settingsItem), (Core.TrayRow.CheckUpdates, _checkUpdatesItem),
+            (Core.TrayRow.InstallUpdate, _updateItem), (Core.TrayRow.Quit, _quitItem),
+        })
+        {
+            if (item == null) continue;
+            bool shown = Core.DictationOnly.ShowsRow(row, on);
+            if (!shown) item.Visible = false;
+            else if (!Core.DictationOnly.OwnsVisibility(row)) item.Visible = true;
+        }
+        foreach (var sep in _plainSeparators) sep.Visible = true;
+        if (on) HideRedundantSeparators(_ => { });
     }
 
     /// <summary>
@@ -440,10 +487,22 @@ internal sealed partial class TrayApp : ApplicationContext
             item.Visible = false;
             if (!_hiddenBySetupGate.Contains(item)) _hiddenBySetupGate.Add(item);
         }
-        // A separator with no visible row between it and the previous visible separator (or the top) would double up.
+        HideRedundantSeparators(item =>
+        {
+            if (!_hiddenBySetupGate.Contains(item)) _hiddenBySetupGate.Add(item);
+        });
+    }
+
+    /// <summary>
+    /// A separator with no visible row between it and the previous visible separator (or the top), or at the end, would double up:
+    /// it is hidden and <paramref name="onHidden"/> told. The „Stopp“ separator belongs to its row and is left alone.
+    /// </summary>
+    private void HideRedundantSeparators(Action<ToolStripItem> onHidden)
+    {
         ToolStripItem? lastShown = null;
         foreach (ToolStripItem item in _menu.Items)
         {
+            if (item == _stopSeparator) continue;
             if (item is ToolStripSeparator)
             {
                 if (!item.Available) continue;
@@ -458,7 +517,7 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             if (!item.Available) return;
             item.Visible = false;
-            if (!_hiddenBySetupGate.Contains(item)) _hiddenBySetupGate.Add(item);
+            onHidden(item);
         }
     }
 
@@ -473,6 +532,7 @@ internal sealed partial class TrayApp : ApplicationContext
 
     private void OnHotkey(Core.HotkeyFamily family)
     {
+        if (family == Core.HotkeyFamily.Prompt && Core.DictationOnly.Blocks(_settings, "Dictate Prompt")) return;
         var stored = family == Core.HotkeyFamily.Dictate ? _settings.Key(Core.HotkeyAction.Dictate) : _settings.Key(Core.HotkeyAction.Prompt);
         // Stop, cancel and busy stay as they are: the Diktieren key ends whichever recording runs, Live included (Mac).
         HandleHotkeyPress(family, stored, canStopOrCancel: true,
@@ -517,11 +577,17 @@ internal sealed partial class TrayApp : ApplicationContext
     {
         Core.Log.Info($"LIVE-DICTATE: not started ({why})");
         Sounds.Error();
+        if (why == Core.LiveUnavailable.NotDownloaded && _settings.DictationOnlyMode)
+        {
+            Notify(Core.DictationOnly.DownloadPendingTitle, Core.DictationOnly.DownloadPendingMessage(_offline.CurrentDownload?.Id == "speech"),
+                ToolTipIcon.Info, () => ShowSettingsPage(SettingsForm.DictatePage), Core.UserCopy.ActionOpenSettings);
+            return;
+        }
         Notify(Core.UserCopy.LiveTitle, Core.LiveDictation.Message(why), ToolTipIcon.Info, ShowSettings, Core.UserCopy.ActionOpenSettings);
     }
 
     /// <summary>
-    /// What the right Ctrl toggle drives (Mac: MenuBarController as FnDictationToggleDelegate). It starts what Diktieren →
+    /// What the right Ctrl and Caps Lock toggle (one toggle, two keys) drives (Mac: MenuBarController as FnDictationToggleDelegate). It starts what Diktieren →
     /// Modus says and ends only the recording it started itself (Diktat or Live).
     /// </summary>
     private sealed class RightCtrlBridge(TrayApp app) : Core.IRightCtrlDictationDelegate
@@ -574,7 +640,13 @@ internal sealed partial class TrayApp : ApplicationContext
     /// A template key, or the generic picker key (<paramref name="templateId"/> null). Only a template run is
     /// stopped or cancelled by it: a template key must not end a Dictate or Dictate Prompt recording (Mac).
     /// </summary>
-    private void OnTemplateHotkey(string? templateId, string stored) =>
+    private void OnTemplateHotkey(string? templateId, string stored)
+    {
+        if (Core.DictationOnly.Blocks(_settings, "Template")) return;
+        OnTemplateHotkeyCore(templateId, stored);
+    }
+
+    private void OnTemplateHotkeyCore(string? templateId, string stored) =>
         HandleHotkeyPress(Core.HotkeyFamily.Template, stored, canStopOrCancel: _rec.Current?.Profile.Family == Core.HotkeyFamily.Template, () =>
         {
             var found = templateId == null
@@ -727,6 +799,7 @@ internal sealed partial class TrayApp : ApplicationContext
     /// </summary>
     private void OnReadAloudHotkey()
     {
+        if (Core.DictationOnly.Blocks(_settings, "Read Aloud")) return;
         Core.Log.Info($"Hotkey ReadAloud in state {PhaseName}, reading {_readAloud.IsActive}");
         if (_readAloud.IsActive)
         {
@@ -750,6 +823,7 @@ internal sealed partial class TrayApp : ApplicationContext
     /// </summary>
     private void OnScreenshotHotkey()
     {
+        if (Core.DictationOnly.Blocks(_settings, "Screenshot")) return;
         Core.Log.Info($"Hotkey Screenshot in state {PhaseName}");
         if (_snipCts != null)
         {
@@ -819,7 +893,10 @@ internal sealed partial class TrayApp : ApplicationContext
     }
 
     /// <summary>Any mode lacks a key: for the tray tooltip.</summary>
-    private bool MissingKey => _engines.Check(EngineStep.Prompt, checkKeys: !_fakeGemini).MissingKey != null;
+    private bool MissingKey => _engines.Check(_settings.DictationOnlyMode ? EngineStep.Dictation : EngineStep.Prompt, checkKeys: !_fakeGemini).MissingKey != null;
+
+    /// <summary>Mac Activity: a recording or a live meeting runs (processing does not count). "Nur Diktat" cannot switch then.</summary>
+    private bool DictationOnlyBusy => IsRecording || _meeting.IsActive;
 
     private void StartRecording(Core.RecordingKindName kind, string stored, Core.DictationTemplate? template = null, LiveRun? live = null)
     {
@@ -835,6 +912,12 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             Core.Log.Info($"Hotkey {profile.Name} with a local engine, models missing");
             Sounds.Error();
+            if (_settings.DictationOnlyMode && !OfflineEngine.SpeechInstalled)
+            {
+                Notify(Core.DictationOnly.DownloadPendingTitle, Core.DictationOnly.DownloadPendingMessage(_offline.CurrentDownload?.Id == "speech"),
+                    ToolTipIcon.Info, () => ShowSettingsPage(SettingsForm.DictatePage), Core.UserCopy.ActionOpenSettings);
+                return;
+            }
             Notify(Core.UserCopy.ModelNotDownloadedTitle,
                 (!profile.UsesTextEngine || !OfflineEngine.SpeechInstalled
                     ? "Die Offline-Spracherkennung ist noch nicht geladen."
@@ -1851,13 +1934,13 @@ internal sealed partial class TrayApp : ApplicationContext
         // WHY one at a time: both windows write keys and engines; the settings window would later store its stale fields
         // over what the tour just saved. Closing applies its pending edits first.
         _settingsForm?.Close();
-        var form = _welcomeForm = new WelcomeForm(_settings, _offline, _gemini, _openAi);
+        var form = _welcomeForm = new WelcomeForm(_settings, _offline, _gemini, _openAi, () => DictationOnlyBusy);
         form.Saved += AfterTourSaved;
         form.Completed += () =>
         {
             AfterTourSaved();
-            // Mac: finished, but nothing can transcribe yet → the settings open on „Konten“.
-            if (!Core.WelcomeTour.TranscriptionReady(_settings, OfflineEngine.SpeechInstalled))
+            // Mac: finished, but nothing can transcribe yet → the settings open on „Konten“ (not in "Nur Diktat", Mac FullApp.swift:250-255).
+            if (!_settings.DictationOnlyMode && !Core.WelcomeTour.TranscriptionReady(_settings, OfflineEngine.SpeechInstalled))
                 _ui.Post(_ => ShowSettingsPage(SettingsForm.AccountsPage), null);
         };
         // Re-evaluate the global shortcuts when the tour comes to the front (see SyncGlobalHotkeys).
@@ -2001,13 +2084,15 @@ internal sealed partial class TrayApp : ApplicationContext
         if (_spareSettings is not { IsDisposed: false } || _spareFingerprint != fingerprint)
         {
             _spareSettings?.Dispose();
-            _spareSettings = new SettingsForm(_settings, _offline, _gemini, _openAi, _updates, _mcp);
+            _spareSettings = new SettingsForm(_settings, _offline, _gemini, _openAi, _updates, _mcp, SetDictationOnlyFromSettings);
             _spareSettings.Prewarm();
             _spareFingerprint = fingerprint;
             Core.Log.Info($"Settings window built in advance in {watch.ElapsedMilliseconds} ms");
             return; // the chat, if still needed, on the next tick
         }
         if (_chatWindow is { IsDisposed: false }) return;
+        // "Nur Diktat": the chat is never built in advance (Mac MenuBarController :508-512).
+        if (_settings.DictationOnlyMode) return;
         // The chat lives until the app quits (TrayApp.Chat.cs): built once, its first Alt+6 only makes it visible.
         ChatWindow().Prewarm();
         Core.Log.Info($"Chat window built in advance in {watch.ElapsedMilliseconds} ms");
@@ -2053,7 +2138,7 @@ internal sealed partial class TrayApp : ApplicationContext
         // The global hotkeys are off only while a hotkey field has the focus, so it can record Ctrl+Shift+D itself.
         // Everywhere else (other fields, behind Word, minimized) they work as usual, e.g. dictating into the window.
         var spare = TakeSpareSettings();
-        var form = _settingsForm = spare ?? new SettingsForm(_settings, _offline, _gemini, _openAi, _updates, _mcp);
+        var form = _settingsForm = spare ?? new SettingsForm(_settings, _offline, _gemini, _openAi, _updates, _mcp, SetDictationOnlyFromSettings);
         // Activation messages can still arrive after FormClosed: only the open window may re-evaluate.
         _settingsForm.Activated += (_, _) => { if (_settingsForm == form) SyncGlobalHotkeys(); };
         // Posted: while Deactivate runs the new foreground window is not set yet.
@@ -2078,6 +2163,17 @@ internal sealed partial class TrayApp : ApplicationContext
         _settingsForm.Activate();
         _settingsForm.BringToFront();
         Core.Log.Info($"Settings window shown in {shown.ElapsedMilliseconds} ms ({(spare != null ? "built in advance" : "built now")})");
+    }
+
+    /// <summary>The Allgemein switch (Mac DictationOnlySettingsSwitch): refused while a recording or meeting runs.</summary>
+    private Core.DictationOnlySwitchOutcome SetDictationOnlyFromSettings(bool on)
+    {
+        var outcome = Core.DictationOnlySettingsSwitch.Change(_settings, on, DictationOnlyBusy);
+        if (outcome != Core.DictationOnlySwitchOutcome.Changed) return outcome;
+        TrySave();
+        ApplySettingsChange(TakeSettingsDelta(), fromSettingsWindow: false); // hotkeys, MCP, offline follow-ups
+        _settingsForm?.Pull();                                               // restore may have changed offline / mode / punctuation
+        return outcome;
     }
 
     /// <summary>
