@@ -42,6 +42,7 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly Bar _micMeter;
     private readonly HotkeyBox _dictateKey;
     private readonly HotkeyBox _promptKey;
+    private readonly LinkLabel _promptGlossaryLink;
     private readonly HotkeyBox _glossaryKey;
     private readonly HotkeyBox _settingsKey;
     private readonly ToggleSwitch _rightCtrl;
@@ -501,7 +502,12 @@ internal sealed partial class SettingsForm : FastShowForm
             + "Auf diesem PC arbeitet das Sprachmodell darunter.");
         _promptOpenAiCard = ModelCard(_promptStep.OpenAi, "OpenAI-Modell", "Gilt, wenn Texte über OpenAI bearbeitet werden.");
         prompt.Controls.Add(Hidden(textEngineCard, _promptGeminiCard, _promptOpenAiCard));
-        prompt.Controls.Add(ModelPicker("Modell für Dictate Prompt", _promptStep));
+        var promptPicker = ModelPicker("Modell für Dictate Prompt", _promptStep);
+        prompt.Controls.Add(promptPicker);
+        // Mac #429: right under the speech note („Spracherkennung: … mit deinem Glossar“), inside the picker card, a way to that Glossary.
+        _promptGlossaryLink = new LinkLabel { Text = "Glossar bearbeiten", AutoSize = true, Margin = new Padding(0, 4, 0, 0), AccessibleName = "Glossar unter Diktieren bearbeiten" };
+        _promptGlossaryLink.LinkClicked += (_, _) => { ShowPage(DictatePage); _glossary.Focus(); };
+        promptPicker.Controls[0].Controls.Add(_promptGlossaryLink); // the card's one row: tiles, „Weitere Modelle“, note
 
         // --- offline language model (Mac: the local models in the Dictate Prompt picker) ---
         prompt.Controls.Add(Section("Offline-Sprachmodell"));
@@ -1916,6 +1922,8 @@ internal sealed partial class SettingsForm : FastShowForm
         bool shotsPossible = online && _promptStep.SelectedEngine != Core.Engine.Local;
         _sendScreenshots.Enabled = _screenshotKey.Enabled = shotsPossible;
         _screenshotOff.Visible = !shotsPossible;
+        // Gemini online hears the instruction itself, without the Glossary (PromptSpeechNote): then no link.
+        _promptGlossaryLink.Visible = !online || _promptStep.SelectedEngine != Core.Engine.Gemini;
         _offlineState.Text = _offlineMode.Checked
             ? "Der Offline-Modus ist an: Aufnahmen und Texte bleiben auf diesem PC. Beides muss einmal geladen sein."
             : _dictateStep.SelectedEngine == Core.Engine.Local && _promptStep.SelectedEngine != Core.Engine.Local
