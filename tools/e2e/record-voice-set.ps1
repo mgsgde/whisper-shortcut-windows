@@ -341,7 +341,7 @@ for ($i = 0; $i -lt $n; $i++) {
         if ($c.kind -ne 'noise' -and -not $c.quiet) {
             $rms = Get-RmsDbfs $wav
             Write-Host ("Sprach-Pegel (RMS): {0} dBFS" -f $rms) -ForegroundColor Green
-            if ($rms -lt -40) { Write-Host 'Sprache zu leise (RMS unter -40 dBFS) – näher ans Mikrofon, lauter sprechen, wiederholen?' -ForegroundColor Yellow }
+            if ($rms -lt -56) { Write-Host 'Sprache zu leise (RMS unter -56 dBFS) – näher ans Mikrofon, lauter sprechen, wiederholen?' -ForegroundColor Yellow }
         }
         if ($peak -ge -0.5 -and $c.kind -ne 'noise') {
             Write-Host 'Achtung: Übersteuerung möglich (Pegel nahe 0 dBFS) – wiederholen?' -ForegroundColor Yellow
