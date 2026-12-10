@@ -6,34 +6,71 @@ using System.Windows.Forms;
 namespace WhisperShortcut;
 
 /// <summary>
-/// A small capsule label next to a title, like the Mac's „Erforderlich“/„Optional“ badges (PermissionsOverview):
-/// accent text on the accent at 15 % for <see cref="Accent"/>, otherwise the secondary color.
+/// A small capsule next to a title, like the Mac's badges: „Erforderlich“ (PermissionsOverview) and the key status
+/// (APIKeyStatusChip). Text and optional glyph in the tone's color on that color at 15 %.
 /// </summary>
 internal sealed class Pill : Control
 {
-    private const int PadX = 6, PadY = 1;
+    private const int PadX = 7, PadY = 2, GlyphGap = 4;
+    private static readonly Font GlyphFont = new(Theme.Icons.FontFamily, 8f);
+    private Tone _tone;
+    private string? _glyph;
 
-    public Pill(string text, bool accent = true)
+    public Pill(string text, Tone tone = Tone.Accent, string? glyph = null)
     {
+        _tone = tone;
+        _glyph = glyph;
         Text = text;
-        Accent = accent;
         Font = Theme.Small;
-        AccessibleName = text;
         AccessibleRole = AccessibleRole.StaticText;
         TabStop = false;
-        SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
-            | ControlStyles.UserPaint, true);
+        SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         SetStyle(ControlStyles.Selectable, false);
         Size = GetPreferredSize(Size.Empty);
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public bool Accent { get; }
+    public Tone Tone
+    {
+        get => _tone;
+        set
+        {
+            if (_tone == value) return;
+            _tone = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>Segoe Fluent glyph before the text, or null.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string? Glyph
+    {
+        get => _glyph;
+        set
+        {
+            if (_glyph == value) return;
+            _glyph = value;
+            Size = GetPreferredSize(Size.Empty);
+            Invalidate();
+        }
+    }
+
+    /// <summary>Changes text, tone and glyph at once (a status that moves on).</summary>
+    public void Set(string text, Tone tone, string? glyph = null)
+    {
+        _tone = tone;
+        _glyph = glyph;
+        Text = text;
+        Size = GetPreferredSize(Size.Empty);
+        Invalidate();
+    }
 
     public override Size GetPreferredSize(Size proposedSize)
     {
-        var text = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-        return new Size(text.Width + 2 * LogicalToDeviceUnits(PadX), text.Height + 2 * LogicalToDeviceUnits(PadY));
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+        var text = TextRenderer.MeasureText(Text, Font, Size.Empty, flags);
+        int glyph = _glyph == null ? 0 : TextRenderer.MeasureText(_glyph, GlyphFont, Size.Empty, flags).Width + LogicalToDeviceUnits(GlyphGap);
+        return new Size(glyph + text.Width + 2 * LogicalToDeviceUnits(PadX), text.Height + 2 * LogicalToDeviceUnits(PadY));
     }
 
     protected override void OnFontChanged(EventArgs e)
@@ -45,7 +82,9 @@ internal sealed class Pill : Control
     protected override void OnTextChanged(EventArgs e)
     {
         base.OnTextChanged(e);
+        AccessibleName = Text;
         Size = GetPreferredSize(Size.Empty);
+        Invalidate();
     }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
@@ -60,9 +99,8 @@ internal sealed class Pill : Control
         var back = Parent?.BackColor ?? Theme.Card;
         g.Clear(back);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var fore = Theme.HighContrast ? SystemColors.WindowText : Accent ? Theme.Accent : Theme.Fore(Tone.Secondary);
-        var r = new RectangleF(0, 0, Width - 1, Height - 1);
-        using (var path = Theme.Rounded(r, Height / 2f))
+        var fore = Theme.HighContrast ? SystemColors.WindowText : _tone == Tone.Accent ? Theme.Accent : Theme.Fore(_tone);
+        using (var path = Theme.Rounded(new RectangleF(0, 0, Width - 1, Height - 1), (Height - 1) / 2f))
         using (var fill = new SolidBrush(Theme.HighContrast ? SystemColors.Window : Blend(back, fore, 0.15f)))
         {
             g.FillPath(fill, path);
@@ -72,8 +110,15 @@ internal sealed class Pill : Control
                 g.DrawPath(pen, path);
             }
         }
-        TextRenderer.DrawText(g, Text, Font, ClientRectangle, fore,
-            TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
+        int x = LogicalToDeviceUnits(PadX);
+        if (_glyph != null)
+        {
+            int w = TextRenderer.MeasureText(_glyph, GlyphFont, Size.Empty, flags).Width;
+            TextRenderer.DrawText(g, _glyph, GlyphFont, new Rectangle(x, 0, w, Height), fore, flags);
+            x += w + LogicalToDeviceUnits(GlyphGap);
+        }
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, Width - x, Height), fore, flags);
     }
 
     private static Color Blend(Color back, Color fore, float amount) => Color.FromArgb(
