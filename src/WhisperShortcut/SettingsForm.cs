@@ -45,6 +45,7 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly HotkeyBox _glossaryKey;
     private readonly HotkeyBox _settingsKey;
     private readonly ToggleSwitch _rightCtrl;
+    private readonly ToggleSwitch _capsLock;
     private readonly PromptEditor _dictatePrompt;
     private readonly PromptEditor _promptPrompt;
     private readonly ToggleSwitch _autoStart;
@@ -84,6 +85,18 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly List<(Label Label, int Inset)> _wraps = new();
     private readonly List<Control> _building = new();
     private readonly List<NavItem> _nav = new();
+    // "Nur Diktat": the navigation as built (page, section header on the first item of a section, item); LayoutNav places what is shown.
+    private readonly List<(Core.SettingsNavPage Page, ThemedLabel? Header, NavItem Item)> _navRows = new();
+    private IReadOnlySet<Core.SettingsNavPage> _navShown = new HashSet<Core.SettingsNavPage>();
+    private ToggleSwitch _dictationOnly = null!;
+    private Card _dictationOnlyCard = null!;
+    private TableLayoutPanel _dictationOnlyNoteRow = null!;
+    private ThemedLabel _dictationOnlyNote = null!;
+    private bool _syncingDictationOnly;
+    private readonly Func<bool, Core.DictationOnlySwitchOutcome>? _setDictationOnly;
+    private readonly List<(Card Card, Control Row)> _dictationOnlyKeyRows = new();
+    private readonly List<Control> _dictationOnlyHidden = new();
+    private (LinkLabel Toggle, Control[] Items) _dictateAdvanced;
     private readonly Dictionary<string, Control> _pages = new();
     private readonly Panel _pageHost;
     private readonly System.Windows.Forms.Timer _meterTimer = new() { Interval = 50 };
@@ -122,21 +135,26 @@ internal sealed partial class SettingsForm : FastShowForm
     // Segoe Fluent Icons (Windows 11) / Segoe MDL2 Assets (Windows 10) glyphs for the navigation.
     // Grouped under section headers as on the Mac (#381, SettingsTab.section): the order is the Mac's
     // section order, and SettingsTab.allCases order inside each section.
-    private static readonly (string Name, string Icon, string Section)[] Pages =
+    private static readonly (string Name, string Icon, string Section, Core.SettingsNavPage Nav)[] Pages =
     {
-        (General, "\uE713", "Allgemein"), (AccountsPage, "\uE8D7", "Allgemein"), (PrivacyPage, "\uEA18", "Allgemein"),
-        (DictatePage, "\uE720", "Diktat"), (PromptPage, "\uE70F", "Diktat"), (TemplatesPage, "\uE8A5", "Diktat"), (ReadAloudPage, "\uE767", "Diktat"),
-        (ChatPage, "\uE8BD", "Chat & Meetings"), (MeetingsPage, "\uE7C8", "Chat & Meetings"),
-        (ScreenshotPage, "\uE722", "Mehr"), (AiAppsPage, "\uE8F2", "Mehr"), (InfoPage, "\uE946", "Mehr"),
+        (General, "\uE713", "Allgemein", Core.SettingsNavPage.General), (AccountsPage, "\uE8D7", "Allgemein", Core.SettingsNavPage.Accounts),
+        (PrivacyPage, "\uEA18", "Allgemein", Core.SettingsNavPage.Privacy),
+        (DictatePage, "\uE720", "Diktat", Core.SettingsNavPage.Dictate), (PromptPage, "\uE70F", "Diktat", Core.SettingsNavPage.DictatePrompt),
+        (TemplatesPage, "\uE8A5", "Diktat", Core.SettingsNavPage.Templates), (ReadAloudPage, "\uE767", "Diktat", Core.SettingsNavPage.ReadAloud),
+        (ChatPage, "\uE8BD", "Chat & Meetings", Core.SettingsNavPage.Chat), (MeetingsPage, "\uE7C8", "Chat & Meetings", Core.SettingsNavPage.Meetings),
+        (ScreenshotPage, "\uE722", "Mehr", Core.SettingsNavPage.Screenshot), (AiAppsPage, "\uE8F2", "Mehr", Core.SettingsNavPage.AiApps),
+        (InfoPage, "\uE946", "Mehr", Core.SettingsNavPage.Info),
     };
 
     // Inset (96 dpi) of a description inside a card row with a control of this width on the right.
     private const int RowPadding = 16, RowGap = 24;
     private const int KeyWidth = 200, ComboWidth = 300, ToggleWidth = 88, ButtonWidth = 120;
 
-    public SettingsForm(Core.Settings settings, OfflineEngine offline, Core.GeminiClient gemini, Core.OpenAiClient openAi, UpdateService updates, McpService? mcp = null)
+    public SettingsForm(Core.Settings settings, OfflineEngine offline, Core.GeminiClient gemini, Core.OpenAiClient openAi, UpdateService updates, McpService? mcp = null,
+        Func<bool, Core.DictationOnlySwitchOutcome>? setDictationOnly = null)
     {
         _settings = settings;
+        _setDictationOnly = setDictationOnly;
         _updates = updates;
         _offline = offline;
         _gemini = gemini;
@@ -173,7 +191,39 @@ internal sealed partial class SettingsForm : FastShowForm
 
         // ================= page: Allgemein =================
         // --- shortcuts: all in one list, like the Mac's General → Keyboard Shortcuts ---
-        general.Controls.Add(Section("Tastenkürzel", first: true));
+        // --- "Nur Diktat" (Mac GeneralSettingsTab: the first card). Not a binding: it refuses while busy and restores on off. ---
+        _dictationOnly = new ToggleSwitch { Checked = settings.DictationOnlyMode, AccessibleName = Core.DictationOnly.Label };
+        var dictationOnlyCard = _dictationOnlyCard = new Card { Margin = new Padding(0, 6, 0, 4) };
+        dictationOnlyCard.AddRow(SettingRow(Core.DictationOnly.Label,
+            "Zeigt nur das Diktieren. Chat, Meetings, KI-Umschreiben und die übrigen Funktionen werden ausgeblendet. "
+            + "Es wird nichts gelöscht. Wenn du es ausschaltest, sind deine Tastenkürzel und Einstellungen wieder da.",
+            _dictationOnly, ToggleWidth, out _));
+        _dictationOnlyNoteRow = Block();
+        _dictationOnlyNote = new ThemedLabel { AutoSize = true, Margin = new Padding(0) };
+        Fit(_dictationOnlyNote, 2 * RowPadding);
+        _dictationOnlyNoteRow.Controls.Add(_dictationOnlyNote);
+        dictationOnlyCard.AddRow(_dictationOnlyNoteRow);
+        dictationOnlyCard.SetRowVisible(_dictationOnlyNoteRow, false);
+        general.Controls.Add(dictationOnlyCard);
+        _dictationOnly.CheckedChanged += (_, _) =>
+        {
+            if (_syncingDictationOnly || _dictationOnly.Checked == _settings.DictationOnlyMode) return;
+            bool on = _dictationOnly.Checked;
+            var outcome = _setDictationOnly?.Invoke(on) ?? Core.DictationOnlySettingsSwitch.Change(_settings, on, busy: false);
+            if (outcome == Core.DictationOnlySwitchOutcome.RefusedWhileBusy)
+            {
+                _syncingDictationOnly = true;
+                _dictationOnly.Checked = !on;
+                _syncingDictationOnly = false;
+                ShowDictationOnlyNote(Core.DictationOnly.RefusedMessage, Tone.Caution);
+                return;
+            }
+            ShowDictationOnlyNote(!on && _settings.OfflineMode
+                ? "Der Offline-Modus bleibt an. Du kannst ihn unter Datenschutz & Berechtigungen ausschalten." : null, Tone.Secondary);
+            ApplyDictationOnly();
+        };
+
+        general.Controls.Add(Section("Tastenkürzel"));
         general.Controls.Add(Wrap("Globale Tastenkürzel – sie funktionieren in jeder App. Einmal drücken zum Starten, noch einmal zum Beenden. "
             + "Ins Feld klicken und die neue Kombination drücken, z. B. Alt+1; Entf entfernt ein Kürzel. Solange dieses Fenster vorne "
             + "ist, sind die Kürzel aus.", 0));
@@ -188,17 +238,27 @@ internal sealed partial class SettingsForm : FastShowForm
         // Mac: „Also dictate with 🌐 Fn“. Windows has no Fn key; the right Ctrl takes its place (same toggle rules).
         // Mac #511: it sits right under Diktieren, the shortcut it is an alternative to.
         _rightCtrl = new ToggleSwitch { Checked = settings.RightCtrlDictation, AccessibleName = "Auch mit der rechten Strg-Taste diktieren" };
+        // Windows-only addition (no Mac counterpart): the Fn key never reaches Windows, so Caps Lock is a second stand-in.
+        _capsLock = new ToggleSwitch { Checked = settings.CapsLockDictation, AccessibleName = "Auch mit der Feststelltaste diktieren" };
         var keysCard = new Card();
         keysCard.AddRow(KeyRow("Diktieren", null, _dictateKey));
         keysCard.AddRow(SettingRow("Auch mit der rechten Strg-Taste diktieren", "Rechte Strg einmal drücken zum Starten, noch einmal zum "
             + "Stoppen. Zusammen mit einer anderen Taste bleibt sie die normale Strg-Taste.", _rightCtrl, ToggleWidth, out _));
-        keysCard.AddRow(KeyRow("Dictate Prompt", "Markierten Text per Sprache bearbeiten. Ein Druck während der Verarbeitung bricht ab.", _promptKey));
-        keysCard.AddRow(KeyRow("Bildschirmfoto", "Bereich aufziehen; das Bild landet in der Zwischenablage.", _screenshotKey));
-        keysCard.AddRow(ReadAloudKeyRow()); // SettingsForm.ReadAloud.cs
+        keysCard.AddRow(SettingRow("Auch mit der Feststelltaste diktieren", "Feststelltaste (Caps Lock) einmal drücken zum Starten, noch einmal zum Stoppen. "
+            + "Großschreibung schaltest du dann mit Umschalt+Feststelltaste um.", _capsLock, ToggleWidth, out _));
+        // The rows of keys that do not register in "Nur Diktat" hide with it (Mac KeyboardShortcutsSection).
+        var promptKeyRow = KeyRow("Dictate Prompt", "Markierten Text per Sprache bearbeiten. Ein Druck während der Verarbeitung bricht ab.", _promptKey);
+        var screenshotKeyRow = KeyRow("Bildschirmfoto", "Bereich aufziehen; das Bild landet in der Zwischenablage.", _screenshotKey);
+        var readAloudKeyRow = ReadAloudKeyRow(); // SettingsForm.ReadAloud.cs
+        keysCard.AddRow(promptKeyRow);
+        keysCard.AddRow(screenshotKeyRow);
+        keysCard.AddRow(readAloudKeyRow);
         keysCard.AddRow(KeyRow("Ins Glossar", "Das richtig geschriebene Wort irgendwo markieren und das Kürzel drücken.", _glossaryKey));
         keysCard.AddRow(KeyRow("Live diktieren", "Der Text erscheint schon beim Sprechen, nach jeder kurzen Pause. Nur mit der "
             + "Spracherkennung auf diesem PC (Parakeet).", _liveKey));
-        keysCard.AddRow(ChatKeyRow()); // SettingsForm.Chat.cs; Mac order: after Live diktieren, before Einstellungen
+        var chatKeyRow = ChatKeyRow(); // SettingsForm.Chat.cs; Mac order: after Live diktieren, before Einstellungen
+        keysCard.AddRow(chatKeyRow);
+        foreach (var hiddenRow in new Control[] { promptKeyRow, screenshotKeyRow, readAloudKeyRow, chatKeyRow }) _dictationOnlyKeyRows.Add((keysCard, hiddenRow));
         keysCard.AddRow(KeyRow("Einstellungen öffnen", "Öffnet dieses Fenster, ein zweiter Druck schließt es.", _settingsKey));
         general.Controls.Add(keysCard);
 
@@ -314,7 +374,9 @@ internal sealed partial class SettingsForm : FastShowForm
         dictate.Controls.Add(dictateModeCard);
 
         // --- transcription model: provider per step (Mac: one model picker that includes the offline models) ---
-        dictate.Controls.Add(Section("Transkriptionsmodell", subtitle: "Welches Modell deine Aufnahme in Text verwandelt."));
+        var modelSection = Section("Transkriptionsmodell", subtitle: "Welches Modell deine Aufnahme in Text verwandelt.");
+        dictate.Controls.Add(modelSection);
+        _dictationOnlyHidden.Add(modelSection);
         _dictateStep = new ModelStepControls(Core.ModelStep.Transcription, settings.Dictate, "Spracherkennung", "Auf diesem PC (Parakeet)");
         var speechEngineCard = new Card();
         speechEngineCard.AddRow(SettingRow("Anbieter", "Wer die Aufnahme in Text verwandelt, auch die gesprochene Anweisung bei Dictate Prompt.",
@@ -329,7 +391,9 @@ internal sealed partial class SettingsForm : FastShowForm
             + "Das Glossar geht als Hinweis mit; die Anweisungen unten gelten nur für Gemini.");
         // The provider and model combos stay the stored state; the tiles (Mac model picker) set them.
         dictate.Controls.Add(Hidden(speechEngineCard, _dictateGeminiCard, _dictateOpenAiCard));
-        dictate.Controls.Add(ModelPicker("Transkriptionsmodell", _dictateStep));
+        var modelPicker = ModelPicker("Transkriptionsmodell", _dictateStep);
+        dictate.Controls.Add(modelPicker);
+        _dictationOnlyHidden.Add(modelPicker);
 
         // --- offline speech model (Mac: Offline Models in this tab) ---
         dictate.Controls.Add(Section("Offline-Modell"));
@@ -362,7 +426,8 @@ internal sealed partial class SettingsForm : FastShowForm
         _punctuationOnly = new Control[] { punctuationSection, punctuationCard };
 
         // Mac Diktieren → Sprache (languageSection, WhisperLanguage). Only the OpenAI API takes a language.
-        dictate.Controls.Add(Section("Sprache", subtitle: "In welcher Sprache du diktierst."));
+        var languageSection = Section("Sprache", subtitle: "In welcher Sprache du diktierst.");
+        dictate.Controls.Add(languageSection);
         _language = new FluentCombo { Width = ComboWidth, AccessibleName = "Sprache" };
         foreach (var (code, name) in Core.TranscriptionLanguages.All) _language.Items.Add(new ChoiceItem<string>(code, name));
         _language.SelectedItem = _language.Items.Cast<ChoiceItem<string>>().First(i => i.Value == Core.TranscriptionLanguages.Normalize(settings.TranscriptionLanguage));
@@ -370,6 +435,8 @@ internal sealed partial class SettingsForm : FastShowForm
         languageCard.AddRow(SettingRow("Sprache", "Gilt nur für OpenAI: Bei „Automatisch erkennen“ bestimmt das Modell die Sprache selbst. "
             + "Gemini und Parakeet auf diesem PC erkennen die Sprache immer selbst und ignorieren diese Wahl.", _language, ComboWidth, out _));
         dictate.Controls.Add(languageCard);
+        _dictationOnlyHidden.Add(languageSection);
+        _dictationOnlyHidden.Add(languageCard);
 
         // --- glossary (Mac: in the Dictate tab) ---
         dictate.Controls.Add(Section("Glossar"));
@@ -391,12 +458,18 @@ internal sealed partial class SettingsForm : FastShowForm
         glossaryCard.AddRow(glossaryBlock);
         dictate.Controls.Add(glossaryCard);
 
-        dictate.Controls.Add(Section("System-Prompt"));
-        dictate.Controls.Add(Wrap("So soll Gemini transkribieren (gilt nur für Gemini): Füllwörter, Satzzeichen, Formatierung. Namen und Fachwörter gehören "
-            + "ins Glossar, nicht hierher. Der Standardtext ist englisch; geschrieben wird trotzdem in der gesprochenen Sprache.", 0));
+        var promptSection = Section("System-Prompt");
+        dictate.Controls.Add(promptSection);
+        var promptHint = Wrap("So soll Gemini transkribieren (gilt nur für Gemini): Füllwörter, Satzzeichen, Formatierung. Namen und Fachwörter gehören "
+            + "ins Glossar, nicht hierher. Der Standardtext ist englisch; geschrieben wird trotzdem in der gesprochenen Sprache.", 0);
+        dictate.Controls.Add(promptHint);
         _dictatePrompt = new PromptEditor(Core.Prompts.DefaultTranscriptionSystemPrompt, settings.DictateSystemPrompt, "System-Prompt Diktieren");
         _dictateHistory = new HistoryLink(_dictatePrompt.Box, _history, Core.PromptField.Dictate);
-        dictate.Controls.Add(PromptCard(_dictatePrompt, _dictateHistory));
+        var dictatePromptCard = PromptCard(_dictatePrompt, _dictateHistory);
+        dictate.Controls.Add(dictatePromptCard);
+        _dictationOnlyHidden.Add(promptSection);
+        _dictationOnlyHidden.Add(promptHint);
+        _dictationOnlyHidden.Add(dictatePromptCard);
 
         // Mac Diktieren → Advanced → „Genauigkeit“ (tuningSection): temperature and thinking for Gemini.
         _temperature = new FluentCombo { Width = ComboWidth, AccessibleName = "Temperatur" };
@@ -413,7 +486,7 @@ internal sealed partial class SettingsForm : FastShowForm
         tuningCard.AddRow(SettingRow("Denkaufwand", "Mehr Denkaufwand hilft bei schwierigem Ton, Akzenten und ungewöhnlichem Vokabular, "
             + "kostet aber Zeit: bei Flash-Lite fast nichts, bei Pro etwa das Doppelte. Nur Flash-Lite kann „Minimal“; die anderen "
             + "Gemini-Modelle werden auf „Niedrig“ angehoben.", _thinking, ComboWidth, out _));
-        AddAdvanced(dictate,
+        _dictateAdvanced = AddAdvanced(dictate,
             Section("Genauigkeit", subtitle: "Wie frei das Modell vom Gehörten abweichen darf und wie lange es vorher nachdenken darf. "
                 + "Gilt nur für Gemini; OpenAI und Parakeet nehmen diese Werte nicht.", first: true), tuningCard);
 
@@ -694,30 +767,30 @@ internal sealed partial class SettingsForm : FastShowForm
         };
         nav.Controls.Add(logo);
         nav.Controls.Add(appTitle);
-        int y = 56;
         string? section = null;
-        foreach (var (name, icon, pageSection) in Pages)
+        foreach (var (name, icon, pageSection, navPage) in Pages)
         {
+            ThemedLabel? header = null;
             if (pageSection != section)
             {
-                // Mac sidebar section header: small secondary text above its group, not a page.
-                if (section != null) y += 8;
+                // Mac sidebar section header: small secondary text above its group, not a page. Placed by LayoutNav.
                 section = pageSection;
-                nav.Controls.Add(new ThemedLabel
+                header = new ThemedLabel
                 {
                     Text = pageSection, Tone = Tone.Secondary, Font = Theme.Small, AutoSize = false,
-                    Location = new Point(22, y), Size = new Size(240, 22), TextAlign = ContentAlignment.BottomLeft,
+                    Size = new Size(240, 22), TextAlign = ContentAlignment.BottomLeft,
                     AccessibleRole = AccessibleRole.StaticText, UseMnemonic = false,
-                });
-                y += 24;
+                };
+                nav.Controls.Add(header);
             }
             // 262 wide: leaves room for the vertical scroll bar, so a low window never scrolls sideways.
-            var item = new NavItem(name, icon) { Location = new Point(8, y), Size = new Size(262, 38) };
+            var item = new NavItem(name, icon) { Size = new Size(262, 38) };
             item.Picked += (_, _) => ShowPage(name);
             _nav.Add(item);
+            _navRows.Add((navPage, header, item));
             nav.Controls.Add(item);
-            y += 40;
         }
+        LayoutNav(scaled: false);
 
         _pageHost = new Panel { Dock = DockStyle.Fill };
         foreach (var page in _pages.Values) _pageHost.Controls.Add(page);
@@ -737,6 +810,7 @@ internal sealed partial class SettingsForm : FastShowForm
         content.Controls.Add(buttons);
         Controls.Add(content);
         Controls.Add(nav);
+        ApplyDictationOnly();
         // Pages stay suspended until first shown (ShowPage): laying out all twelve up front cost seconds on open.
         ResumeLayout(false);
         PerformLayout();
@@ -844,6 +918,9 @@ internal sealed partial class SettingsForm : FastShowForm
     /// <summary>Opens one of the pages (<see cref="General"/>, <see cref="DictatePage"/>, …).</summary>
     public void ShowPage(string name)
     {
+        // "Nur Diktat": a hidden page is never opened (Mac reachableTab): Konten → Diktieren, anything else → Allgemein.
+        if (Pages.FirstOrDefault(p => p.Name == name) is { Name: not null } known)
+            name = Pages.First(p => p.Nav == Core.DictationOnly.ReachablePage(known.Nav, DictationOnlyOn, SpeechIsCloud)).Name;
         if (!_pages.TryGetValue(name, out var page)) return;
         Core.Log.Info($"Settings page {name}");
         if (page.Controls.Count > 0 && page.Controls[0] is TableLayoutPanel root && _building.Remove(root)) root.ResumeLayout(false);
@@ -1323,7 +1400,7 @@ internal sealed partial class SettingsForm : FastShowForm
     /// <summary>
     /// Mac AdvancedSettingsGroup: rarely needed settings at the end of a page, folded in until „Erweitert“ is clicked.
     /// </summary>
-    private void AddAdvanced(TableLayoutPanel page, params Control[] items)
+    private (LinkLabel Toggle, Control[] Items) AddAdvanced(TableLayoutPanel page, params Control[] items)
     {
         var toggle = new LinkLabel { Text = "▸ Erweitert", AutoSize = true, Margin = new Padding(0, 26, 0, 4), AccessibleName = "Erweiterte Einstellungen zeigen" };
         page.Controls.Add(toggle);
@@ -1340,6 +1417,7 @@ internal sealed partial class SettingsForm : FastShowForm
             toggle.AccessibleName = open ? "Erweiterte Einstellungen verbergen" : "Erweiterte Einstellungen zeigen";
             FitHints();
         };
+        return (toggle, items);
     }
 
     /// <summary>Wrapping secondary text; <paramref name="inset"/> = how much narrower than the page (96 dpi).</summary>
@@ -1752,6 +1830,80 @@ internal sealed partial class SettingsForm : FastShowForm
 
     private Core.LocalLlm SelectedLlmChoice => ((LlmItem)_llmChoice.SelectedItem!).Llm;
 
+    // ---------------- "Nur Diktat" ----------------
+
+    private bool DictationOnlyOn => _settings.DictationOnlyMode;
+
+    /// <summary>Konten stays while dictation runs in the cloud: that page holds its key.</summary>
+    private bool SpeechIsCloud => _onlineMode.Checked && _dictateStep.SelectedEngine != Core.Engine.Local;
+
+    private IReadOnlySet<Core.SettingsNavPage> VisibleNav() =>
+        Core.DictationOnly.VisiblePages(Pages.Select(p => p.Nav), DictationOnlyOn, SpeechIsCloud).ToHashSet();
+
+    /// <summary>The pages the navigation shows (tests).</summary>
+    internal IReadOnlyList<string> VisibleNavPagesForTests => Pages.Where(p => _navShown.Contains(p.Nav)).Select(p => p.Name).ToList();
+
+    /// <summary>Places the navigation: hidden pages and a section left without a page take no room (Mac visibleTabs).</summary>
+    private void LayoutNav(bool scaled)
+    {
+        int S(int v) => scaled ? LogicalToDeviceUnits(v) : v;
+        var visible = VisibleNav();
+        _navShown = visible;
+        int y = 56;
+        bool any = false;
+        for (int i = 0; i < _navRows.Count; i++)
+        {
+            var (page, header, item) = _navRows[i];
+            if (header != null)
+            {
+                bool shown = false;
+                for (int k = i; k < _navRows.Count && (k == i || _navRows[k].Header == null); k++) shown |= visible.Contains(_navRows[k].Page);
+                header.Visible = shown;
+                if (shown)
+                {
+                    if (any) y += 8;
+                    header.Location = new Point(S(22), S(y));
+                    y += 24;
+                }
+            }
+            item.Visible = visible.Contains(page);
+            if (item.Visible)
+            {
+                item.Location = new Point(S(8), S(y));
+                y += 40;
+                any = true;
+            }
+        }
+    }
+
+    private void ShowDictationOnlyNote(string? text, Tone tone)
+    {
+        _dictationOnlyNote.Text = text ?? "";
+        _dictationOnlyNote.Tone = tone;
+        _dictationOnlyCard.SetRowVisible(_dictationOnlyNoteRow, text != null);
+    }
+
+    /// <summary>
+    /// Hides what "Nur Diktat" hides: the keys that do not register, the Diktieren sections that are not part of the reduced
+    /// page (Mac SpeechToTextSettingsTab), and the pages. Never changes a value. Called whenever the mode, or what Konten depends on, may have changed.
+    /// </summary>
+    private void ApplyDictationOnly()
+    {
+        bool on = DictationOnlyOn;
+        foreach (var (card, row) in _dictationOnlyKeyRows) card.SetRowVisible(row, !on);
+        foreach (var c in _dictationOnlyHidden) c.Visible = !on;
+        _dictateAdvanced.Toggle.Visible = !on;
+        if (on)
+        {
+            foreach (var i in _dictateAdvanced.Items) i.Visible = false;
+            _dictateAdvanced.Toggle.Text = "▸ Erweitert";
+            _dictateAdvanced.Toggle.AccessibleName = "Erweiterte Einstellungen zeigen";
+        }
+        LayoutNav(scaled: IsHandleCreated);
+        if (_nav.FirstOrDefault(n => n.Selected) is { } sel && !sel.Visible) ShowPage(General);
+        FitHints();
+    }
+
     /// <summary>Online shows the key, offline a summary of the models. Hidden, not greyed out: one way of working at a time.</summary>
     private void UpdateMode()
     {
@@ -1776,6 +1928,7 @@ internal sealed partial class SettingsForm : FastShowForm
             : _promptStep.SelectedEngine == Core.Engine.Local && _dictateStep.SelectedEngine != Core.Engine.Local
                 ? "Texte werden auf diesem PC bearbeitet, die Spracherkennung läuft online. Dafür muss das Sprachmodell geladen sein."
             : "Der Offline-Modus ist aus. Die Modelle lassen sich schon vorher laden (Diktieren, Dictate Prompt).";
+        ApplyDictationOnly();
         ResumeLayout(true);
     }
 
@@ -2014,12 +2167,13 @@ internal sealed partial class SettingsForm : FastShowForm
 
     private void ShowAdjacentPage(int step)
     {
-        var names = Pages.Select(p => p.Name).ToArray();
+        var visible = VisibleNav();
+        var names = Pages.Where(p => visible.Contains(p.Nav)).Select(p => p.Name).ToArray();
         int current = Array.FindIndex(names, n => _nav.Any(item => item.Selected && item.Text == n));
         if (current < 0) current = 0;
         int next = Core.UserCopy.NextPage(current, names.Length, step);
         ShowPage(names[next]);
-        if (next >= 0 && next < _nav.Count) _nav[next].Focus();
+        _nav.FirstOrDefault(n => n.Text == names[next])?.Focus();
     }
 
     private void OnClosing(object? sender, FormClosingEventArgs e)

@@ -9,6 +9,7 @@ ActiveScreenshotHotkey = ""
 ApiKey = ""
 AutoPaste = True
 AutoUpdateCheck = True
+CapsLockDictation = False
 Chat = ModelSelection { Engine = Gemini, Gemini = gemini-3.8-flash, OpenAi = gpt-6-sol }
 ChatCloseOnFocusLoss = True
 ChatHotkey = "Alt+6"
@@ -23,6 +24,8 @@ DictateHotkeyEnabled = True
 DictateMode = Dictate
 DictatePromptTemplate = ""
 DictateSystemPrompt = ""
+DictationOnlyMode = False
+DictationOnlySnapshot = null
 EffectiveChat = (Gemini, gemini-3.8-flash)
 EffectiveMeetingSpeechEngine = Gemini
 EffectiveMeetingTextEngine = Gemini
