@@ -57,10 +57,42 @@ public sealed class WelcomeWindowTests : IDisposable
         });
     }
 
-    private WelcomeForm OpenTour()
+    /// <summary>The first screen offers both ways to use the app and starts on "Nur Diktat" (Mac WelcomeModeChoiceStep, prefilled).</summary>
+    [Fact]
+    public void Intro_ShowsBothCards_NurDiktatSelected()
     {
-        var settings = Core.Settings.Load(Path.Combine(_dir, "settings.json"), new Core.PlainSecretProtector());
-        var form = new WelcomeForm(settings, new OfflineEngine(settings), new Core.GeminiClient(settings), new Core.OpenAiClient(settings))
+        Sta.Run(() =>
+        {
+            using var form = OpenTour(out var settings);
+            Assert.Equal(Core.WelcomeStep.Intro, form.StepForTests);
+            Assert.True(form.DictationOnlyCardSelectedForTests);
+            Assert.False(form.AllFeaturesCardSelectedForTests);
+            Assert.False(settings.DictationOnlyMode); // nothing is switched before Weiter
+        });
+    }
+
+    /// <summary>A recording or meeting runs: Weiter says why it cannot switch, and the mode stays off.</summary>
+    [Fact]
+    public void Intro_WeiterWhileBusy_ShowsRefusal_ModeStaysOff()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenTour(out var settings, busy: () => true);
+            form.AdvanceForTests();
+            Application.DoEvents();
+            Assert.Equal(Core.DictationOnly.RefusedMessage, form.ModeNoteForTests);
+            Assert.Equal(Core.WelcomeStep.Intro, form.StepForTests);
+            Assert.False(settings.DictationOnlyMode);
+            Assert.Null(settings.DictationOnlySnapshot);
+        });
+    }
+
+    private WelcomeForm OpenTour() => OpenTour(out _);
+
+    private WelcomeForm OpenTour(out Core.Settings settings, Func<bool>? busy = null)
+    {
+        settings = Core.Settings.Load(Path.Combine(_dir, "settings.json"), new Core.PlainSecretProtector());
+        var form = new WelcomeForm(settings, new OfflineEngine(settings), new Core.GeminiClient(settings), new Core.OpenAiClient(settings), busy)
         {
             ShowInTaskbar = false,
             StartPosition = FormStartPosition.Manual,

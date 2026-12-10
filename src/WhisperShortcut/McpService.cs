@@ -131,7 +131,7 @@ internal sealed class McpService : IMcpHost, IDisposable
             RaiseChanged();
             return;
         }
-        bool wanted = Config.Enabled && !_settings.OfflineMode;
+        bool wanted = Config.Enabled && !_settings.OfflineMode && !_settings.DictationOnlyMode; // Mac DictationOnlyMCPLifecycle
         if (!wanted)
         {
             Stop();

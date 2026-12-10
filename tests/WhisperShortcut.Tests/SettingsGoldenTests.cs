@@ -73,6 +73,9 @@ public class SettingsGoldenTests
         s.ReadAloudVoiceSystem = "Microsoft Katja Desktop";
         s.ReadAloudRewritePrompt = "Eigene Umschreib-Anweisung";
         s.RightCtrlDictation = false;
+        s.CapsLockDictation = true;
+        s.DictationOnlyMode = true;
+        s.DictationOnlySnapshot = new(false, DictateMode.Dictate, PunctuationMode.Automatic, true, DictateMode.Live, PunctuationMode.SpokenOnly);
         s.Templates = new()
         {
             new() { Id = "11111111-1111-1111-1111-111111111111", Name = "Name", Instructions = "Anweisung", Hotkey = "Ctrl+Alt+F11" },
