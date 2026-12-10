@@ -322,6 +322,16 @@ internal sealed class FieldFrame : Panel
         if (!_multiline) Height = _inner.Height + Padding.Vertical + 2;
     }
 
+    /// <summary>
+    /// A multiline field fills the frame on every resize. Docking alone lost a resize made while the settings window was
+    /// still being built (the Vorlagen format box stayed at its first, taller height and ran over the line below).
+    /// </summary>
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (_multiline && _inner.Bounds != DisplayRectangle) _inner.Bounds = DisplayRectangle;
+    }
+
     protected override void OnClick(EventArgs e)
     {
         base.OnClick(e);
