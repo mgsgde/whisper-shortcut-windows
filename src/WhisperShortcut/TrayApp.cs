@@ -585,7 +585,7 @@ internal sealed partial class TrayApp : ApplicationContext
                 Core.Log.Info("Template hotkey: no usable template");
                 Sounds.Error();
                 Notify("Keine Vorlage", "Erst in den Einstellungen unter „Vorlagen“ eine Vorlage mit Anweisungen anlegen.",
-                    ToolTipIcon.Info, ShowSettings);
+                    ToolTipIcon.Info, () => ShowSettingsPage(SettingsForm.TemplatesPage), Core.UserCopy.ActionOpenSettings);
                 return;
             }
             StartRecording(Core.RecordingKindName.Template, stored, found.Clone());

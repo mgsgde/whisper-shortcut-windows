@@ -82,6 +82,28 @@ public sealed class OverlayTests : IDisposable
         });
     }
 
+    /// <summary>A notice with a button stays long enough to reach it („Version x ist da“ used to leave after 3 s).</summary>
+    [Fact]
+    public void Lifetime_ANoticeWithAButtonStays()
+    {
+        Assert.Equal(Toast.InfoShown, Toast.Lifetime(ToolTipIcon.Info, hasAction: false));
+        Assert.Equal(Toast.ErrorShown, Toast.Lifetime(ToolTipIcon.Info, hasAction: true));
+        Assert.Equal(Toast.ErrorShown, Toast.Lifetime(ToolTipIcon.Warning, hasAction: true));
+        Assert.Equal(Toast.ErrorShown, Toast.Lifetime(ToolTipIcon.Error, hasAction: false));
+        Assert.Null(Toast.Lifetime(ToolTipIcon.Error, hasAction: true));
+    }
+
+    /// <summary>Mac: an error title carries its own emoji and no icon; a drawn disc next to it showed two symbols.</summary>
+    [Theory]
+    [InlineData("❌ Ungültiger API-Schlüssel", true)]
+    [InlineData("⚠️ Kein Google-API-Schlüssel", true)]
+    [InlineData("📝 Nichts markiert", true)]
+    [InlineData("Beschäftigt", false)]
+    [InlineData("„Vorlage“ fehlt", false)]
+    [InlineData("", false)]
+    public void StartsWithSymbol_OnlyForATitleWithItsOwnSymbol(string title, bool expected) =>
+        Assert.Equal(expected, Toast.StartsWithSymbol(title));
+
     /// <summary>A warning stays 30 s and used to be repainted 30 times a second.</summary>
     [Fact]
     public void ToastAtRest_DoesNotRepaint()
