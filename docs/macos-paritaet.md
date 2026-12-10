@@ -55,7 +55,10 @@ nehmen keine Anhänge an; der Explorer-Ordner verwirrte. Kurzbeschreibung für d
 5. Kleinere UI: Einführung unter Allgemein (#528), Live wählen nimmt Parakeet (#502), Vorlesen mit Anweisung (#441).
 6. Mit der Overlay-Session abzustimmen: Vorlesen per Tastatur (#438, #475–#477).
 
-**Offen mit Grund** (Entscheidung Magnus oder groß): Nur-Diktieren-Modus (#463/#464/#504/#526, L), fester Prompt-Kern
+**Erledigt (Nur Diktat):** Nur-Diktieren-Modus (#463/#464/#504/#526): Schalter unter Einstellungen → Allgemein,
+auswählbar als erste Karte der Einführung; blendet Tray-Zeilen, Kürzel und Seiten aus, löscht nichts.
+
+**Offen mit Grund** (Entscheidung Magnus oder groß): fester Prompt-Kern
 (#468, bisher bewusst nicht), Dictate Live mit Cloud-Modellen (#570, L, hängt am Cloud-Pfad der Diktier-Bug-Session),
 Glossar-Ersetzungen mit Wörterbuch (#499), Vorlesen über `gpt-realtime-2.1-mini` (#488, WebSocket), Chat-Werkzeuge und
 Live-Notizen (#424, #535, #559, #357), Meeting-Titel (#487), Offline-Fallback ohne Schlüssel (#365), 4B oder 9B als
