@@ -11,11 +11,13 @@
    powershell -ExecutionPolicy Bypass -File tools\e2e\record-voice-set.ps1
    powershell -ExecutionPolicy Bypass -File tools\e2e\record-voice-set.ps1 -Only d03,n02
    powershell -ExecutionPolicy Bypass -File tools\e2e\record-voice-set.ps1 -List
+   powershell -ExecutionPolicy Bypass -File tools\e2e\record-voice-set.ps1 -RebuildManifest   (nimmt nichts auf)
 #>
 param(
     [string]$OutDir,
     [string[]]$Only,
-    [switch]$List
+    [switch]$List,
+    [switch]$RebuildManifest
 )
 $ErrorActionPreference = 'Stop'
 
@@ -55,10 +57,11 @@ $clips = @(
     (New-Clip 'i03' 'instruction' 'Als Anweisung sprechen (normal).' 'Fasse das in einem Satz zusammen.' @())
     (New-Clip 'i04' 'instruction' 'Als Anweisung sprechen (normal).' 'Korrigiere die Rechtschreibung.' @())
     (New-Clip 'i05' 'instruction' 'Als Anweisung sprechen, ohne Markierung, neuer Text.' 'Schreib eine kurze Antwort, dass ich morgen Zeit habe.' @())
-    (New-Clip 'n01' 'noise' 'Nicht sprechen. Normale Raumgeräusche.' 'Nicht sprechen. Normale Raumgeräusche.' @() 6 $true)
-    (New-Clip 'n02' 'noise' 'Nicht sprechen, aber räuspern, auf der Tastatur tippen oder mit Papier rascheln.' 'Nicht sprechen, aber räuspern, auf der Tastatur tippen oder mit Papier rascheln.' @() 6 $true)
-    (New-Clip 'n03' 'noise' 'Nicht sprechen, Radio/Musik leise laufen lassen.' 'Nicht sprechen, Radio/Musik leise laufen lassen.' @() 6 $true)
+    (New-Clip 'n01' 'noise' 'Raumgeräusche' 'Normale Raumgeräusche' @() 6 $true)
+    (New-Clip 'n02' 'noise' 'räuspern, tippen' 'Räuspern, auf der Tastatur tippen oder mit Papier rascheln' @() 6 $true)
+    (New-Clip 'n03' 'noise' 'Musik leise' 'Radio/Musik leise laufen lassen' @() 6 $true)
 )
+$allClips = @($clips)
 
 if ($List) {
     Write-Host ''
@@ -68,7 +71,7 @@ if ($List) {
         $dauer = if ($c.seconds -gt 0) { "$($c.seconds) s fest" } elseif ($c.kind -eq 'long') { 'ca. 3 min' } else { 'frei' }
         Write-Host ("{0}  {1,-11} {2,-10}" -f $c.id, $c.kind, $dauer) -NoNewline -ForegroundColor Yellow
         $shown = if ($c.paragraphs) { "(langer Text, {0} Absätze, ca. {1} Wörter)" -f $c.paragraphs.Count, ($c.text -split '\s+').Count } else { $c.text }
-        Write-Host $shown
+        if ($c.kind -eq 'noise') { Write-Host ("[NICHT SPRECHEN] " + $c.text) } else { Write-Host $shown }
         Write-Host ("     Hinweis: {0}" -f $c.instruction) -ForegroundColor DarkGray
         if ($c.expect.Count -gt 0) { Write-Host ("     erwartet: {0}" -f ($c.expect -join ', ')) -ForegroundColor DarkGray }
     }
@@ -94,25 +97,71 @@ public static extern bool mciGetErrorString(int error, System.Text.StringBuilder
 
 Add-Type -Namespace Wsw -Name Wav -MemberDefinition @'
 // Returns the peak absolute sample (0..32768) of a 16-bit PCM WAV, or -1 when the file has no data chunk.
-public static int Peak(string path) {
-    byte[] b = System.IO.File.ReadAllBytes(path);
+static bool Locate(byte[] b, out int start, out int end, out int rate, out int channels) {
+    start = 0; end = 0; rate = 16000; channels = 1;
     int pos = 12;
     while (pos + 8 <= b.Length) {
         int size = System.BitConverter.ToInt32(b, pos + 4);
+        bool isFmt = b[pos] == 0x66 && b[pos + 1] == 0x6D && b[pos + 2] == 0x74 && b[pos + 3] == 0x20;
         bool isData = b[pos] == 0x64 && b[pos + 1] == 0x61 && b[pos + 2] == 0x74 && b[pos + 3] == 0x61;
-        if (isData) {
-            int start = pos + 8;
-            int end = (size < 0 || start + size > b.Length) ? b.Length : start + size;
-            int peak = 0;
-            for (int i = start; i + 1 < end; i += 2) {
-                int s = System.Math.Abs((int)System.BitConverter.ToInt16(b, i));
-                if (s > peak) peak = s;
-            }
-            return peak;
+        if (isFmt && pos + 16 <= b.Length) {
+            channels = System.BitConverter.ToInt16(b, pos + 10);
+            rate = System.BitConverter.ToInt32(b, pos + 12);
+            if (channels < 1) channels = 1;
+            if (rate < 1) rate = 16000;
         }
+        if (isData) {
+            start = pos + 8;
+            end = (size < 0 || start + size > b.Length) ? b.Length : start + size;
+            return true;
+        }
+        if (size < 0) return false;
         pos += 8 + size + (size & 1);
     }
-    return -1;
+    return false;
+}
+public static int Peak(string path) {
+    byte[] b = System.IO.File.ReadAllBytes(path);
+    int start, end, rate, ch;
+    if (!Locate(b, out start, out end, out rate, out ch)) return -1;
+    int peak = 0;
+    for (int i = start; i + 1 < end; i += 2) {
+        int s = System.Math.Abs((int)System.BitConverter.ToInt16(b, i));
+        if (s > peak) peak = s;
+    }
+    return peak;
+}
+// Duration in seconds, or -1 when the file has no data chunk.
+public static double DurationSec(string path) {
+    byte[] b = System.IO.File.ReadAllBytes(path);
+    int start, end, rate, ch;
+    if (!Locate(b, out start, out end, out rate, out ch)) return -1;
+    return (end - start) / 2.0 / ch / rate;
+}
+// Median RMS (dBFS) over 100 ms windows, counting only windows louder than -60 dBFS; -99 when there are none.
+public static double SpeechRmsDbfs(string path) {
+    byte[] b = System.IO.File.ReadAllBytes(path);
+    int start, end, rate, ch;
+    if (!Locate(b, out start, out end, out rate, out ch)) return -99;
+    int win = System.Math.Max(1, rate * ch / 10);
+    var dbs = new System.Collections.Generic.List<double>();
+    int i = start;
+    while (i + 1 < end) {
+        double sum = 0; int n = 0;
+        while (n < win && i + 1 < end) {
+            double s = System.BitConverter.ToInt16(b, i);
+            sum += s * s; n++; i += 2;
+        }
+        if (n < win / 2) break;
+        double rms = System.Math.Sqrt(sum / n);
+        if (rms <= 0) continue;
+        double db = 20 * System.Math.Log10(rms / 32768.0);
+        if (db > -60) dbs.Add(db);
+    }
+    if (dbs.Count == 0) return -99;
+    dbs.Sort();
+    int m = dbs.Count / 2;
+    return (dbs.Count % 2 == 1) ? dbs[m] : (dbs[m - 1] + dbs[m]) / 2;
 }
 '@
 
@@ -152,19 +201,69 @@ function Get-PeakDbfs([string]$wav) {
     return [math]::Round(20 * [math]::Log10($p / 32768.0), 1)
 }
 
-# existing manifest, merged by id
-$entries = @{}
-if (Test-Path -LiteralPath $manifestPath) {
-    foreach ($e in @(Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json)) { $entries[$e.id] = $e }
+function Get-RmsDbfs([string]$wav) {
+    return [math]::Round([Wsw.Wav]::SpeechRmsDbfs($wav), 1)
 }
-function Save-Manifest {
-    $order = @($script:allClipIds)
-    $list = @($order | Where-Object { $entries.ContainsKey($_) } | ForEach-Object { $entries[$_] })
-    $list += @($entries.Keys | Where-Object { $_ -notin $order } | Sort-Object | ForEach-Object { $entries[$_] })
-    $json = ConvertTo-Json -InputObject @($list) -Depth 5
+
+# Reads the manifest into a hashtable id -> entry. Tolerates a missing/empty/corrupt file, a single object instead
+# of an array, null entries, entries without id and duplicates (the later one wins).
+# NOTE: PS 5.1 ConvertFrom-Json returns a JSON array as ONE object; never wrap it in @() or pipe it, enumerate
+# the variable with foreach instead (that unrolls it correctly).
+function Read-Manifest([string]$path) {
+    $map = @{}
+    if (-not (Test-Path -LiteralPath $path)) { return $map }
+    $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $map }
+    try { $parsed = ConvertFrom-Json -InputObject $raw } catch { Write-Warning "manifest.json nicht lesbar, wird neu aufgebaut: $_"; return $map }
+    foreach ($e in $parsed) {
+        if ($null -eq $e) { continue }
+        if ($e -is [System.Array]) { foreach ($inner in $e) { if ($null -ne $inner -and $inner.id) { $map[[string]$inner.id] = $inner } }; continue }
+        if ($e.id) { $map[[string]$e.id] = $e }
+    }
+    return $map
+}
+
+# Writes all entries in clip-list order (unknown ids sorted at the end) as a JSON array, always, even for 0 or 1 entries.
+function Save-Manifest([hashtable]$map) {
+    $order = @($allClips | ForEach-Object { $_.id })
+    $list = New-Object System.Collections.ArrayList
+    foreach ($id in $order) { if ($map.ContainsKey($id)) { [void]$list.Add($map[$id]) } }
+    foreach ($id in @($map.Keys | Where-Object { $_ -notin $order } | Sort-Object)) { [void]$list.Add($map[$id]) }
+    $parts = @(foreach ($item in $list) { (ConvertTo-Json -InputObject $item -Depth 5).TrimEnd() })
+    $json = if ($parts.Count -eq 0) { '[]' } else { "[`r`n" + ($parts -join ",`r`n") + "`r`n]" }
     Set-Content -LiteralPath $manifestPath -Value $json -Encoding UTF8
 }
-$script:allClipIds = @($clips.id)
+
+$entries = Read-Manifest $manifestPath
+
+if ($RebuildManifest) {
+    $summary = @()
+    $rebuilt = @{}
+    foreach ($c in $allClips) {
+        $wav = Join-Path $OutDir ($c.id + '.wav')
+        if (-not (Test-Path -LiteralPath $wav)) { continue }
+        $dur = [math]::Round([Wsw.Wav]::DurationSec($wav), 1)
+        $peak = Get-PeakDbfs $wav
+        $when = (Get-Item -LiteralPath $wav).LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ssK')
+        if ($entries.ContainsKey($c.id)) {
+            $entry = $entries[$c.id]   # keep extra fields (heard, custom expect, ...)
+        } else {
+            $entry = [pscustomobject][ordered]@{ id = $c.id; kind = $c.kind; text = $c.text; expect = @($c.expect) }
+        }
+        $entry | Add-Member -NotePropertyName kind -NotePropertyValue $c.kind -Force
+        $entry | Add-Member -NotePropertyName text -NotePropertyValue $c.text -Force
+        if (-not ($entry.PSObject.Properties.Name -contains 'expect')) { $entry | Add-Member -NotePropertyName expect -NotePropertyValue @($c.expect) }
+        $entry | Add-Member -NotePropertyName durationSec -NotePropertyValue $dur -Force
+        $entry | Add-Member -NotePropertyName peakDbfs -NotePropertyValue $peak -Force
+        $entry | Add-Member -NotePropertyName recordedAt -NotePropertyValue $when -Force
+        $rebuilt[$c.id] = $entry
+        $summary += [pscustomobject]@{ id = $c.id; kind = $c.kind; durationSec = $dur; peakDbfs = $peak; rmsDbfs = (Get-RmsDbfs $wav) }
+    }
+    Save-Manifest $rebuilt
+    Write-Host ("Manifest neu aufgebaut aus {0} WAV-Dateien: {1}" -f $summary.Count, $manifestPath) -ForegroundColor Cyan
+    $summary | Format-Table -AutoSize | Out-Host
+    return
+}
 
 Clear-Host
 Write-Host 'Stimmensatz für WhisperShortcut aufnehmen' -ForegroundColor Cyan
@@ -185,9 +284,21 @@ for ($i = 0; $i -lt $n; $i++) {
         Clear-Host
         Write-Host ("Clip {0}/{1}: {2}" -f ($i + 1), $n, $c.id) -ForegroundColor Cyan
         Write-Host ''
-        Write-Host $c.instruction -ForegroundColor Yellow
+        if ($c.kind -eq 'noise') {
+            Write-Host ("NICHT SPRECHEN – nur zuhören, {0} Sekunden" -f $c.seconds) -ForegroundColor White -BackgroundColor DarkRed
+            Write-Host ''
+            Write-Host ("Situation: " + $c.instruction) -ForegroundColor Yellow
+        } else {
+            Write-Host $c.instruction -ForegroundColor Yellow
+        }
+        if ($c.id -eq 'l01') {
+            Write-Host ''
+            Write-Host 'Nah am Mikrofon bleiben und in normaler Lautstärke lesen (die erste Aufnahme war zu leise).' -ForegroundColor Yellow
+        }
         Write-Host ''
-        if ($c.paragraphs) {
+        if ($c.kind -eq 'noise') {
+            # kein Sprechtext-Block: nichts, was wie vorzulesender Text aussieht
+        } elseif ($c.paragraphs) {
             Write-Host '(Text erscheint absatzweise nach dem Start.)' -ForegroundColor DarkGray
         } else {
             Write-Host ('    ' + $c.text) -ForegroundColor White -BackgroundColor DarkBlue
@@ -209,7 +320,8 @@ for ($i = 0; $i -lt $n; $i++) {
                 Start-Sleep -Seconds 1
             } elseif ($c.seconds -gt 0) {
                 for ($s = $c.seconds; $s -gt 0; $s--) {
-                    Write-Host ("Aufnahme läuft … noch {0} s" -f $s) -ForegroundColor Red
+                    $label = if ($c.kind -eq 'noise') { 'NICHT SPRECHEN – Aufnahme läuft … noch {0} s' } else { 'Aufnahme läuft … noch {0} s' }
+                    Write-Host ($label -f $s) -ForegroundColor Red
                     Start-Sleep -Seconds 1
                 }
             } else {
@@ -225,6 +337,11 @@ for ($i = 0; $i -lt $n; $i++) {
         Write-Host ("Dauer: {0} s   Spitzenpegel: {1} dBFS" -f $dur, $peak) -ForegroundColor Green
         if ($c.kind -ne 'noise' -and -not $c.quiet -and $peak -lt -45) {
             Write-Host 'sehr leise – wiederholen?' -ForegroundColor Yellow
+        }
+        if ($c.kind -ne 'noise' -and -not $c.quiet) {
+            $rms = Get-RmsDbfs $wav
+            Write-Host ("Sprach-Pegel (RMS): {0} dBFS" -f $rms) -ForegroundColor Green
+            if ($rms -lt -40) { Write-Host 'Sprache zu leise (RMS unter -40 dBFS) – näher ans Mikrofon, lauter sprechen, wiederholen?' -ForegroundColor Yellow }
         }
         if ($peak -ge -0.5 -and $c.kind -ne 'noise') {
             Write-Host 'Achtung: Übersteuerung möglich (Pegel nahe 0 dBFS) – wiederholen?' -ForegroundColor Yellow
@@ -243,7 +360,7 @@ for ($i = 0; $i -lt $n; $i++) {
         recordedAt = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK')
     }
     $done += $entries[$c.id]
-    Save-Manifest
+    Save-Manifest $entries
 }
 
 Clear-Host
