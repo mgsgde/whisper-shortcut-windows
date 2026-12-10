@@ -11,10 +11,10 @@ namespace WhisperShortcut.Core.Mcp;
 public sealed class McpConfigTools(McpToolContext ctx) : IMcpToolProvider, IMcpResourceProvider
 {
     /// <summary>Characters the glossary may hold in total (all lines).</summary>
-    private const int GlossaryCharBudget = 6000;
+    internal const int GlossaryCharBudget = 6000;
     private const int MaxTermsPerCall = 50;
     // Above the built-in default (about 5,400 characters), so an AI app can send a tidied default back.
-    private const int MaxPromptCharacters = 10_000;
+    internal const int MaxPromptCharacters = 10_000;
 
     private const string DictationUri = "whisper-shortcut://system-prompt/dictation";
     private const string DictatePromptUri = "whisper-shortcut://system-prompt/dictate_prompt";
@@ -348,7 +348,7 @@ public sealed class McpConfigTools(McpToolContext ctx) : IMcpToolProvider, IMcpR
 
         try
         {
-            if (ctx.Config.AccessLevel == McpAccessLevel.Propose)
+            if (ctx.MustPropose)
             {
                 var p = ctx.Proposals.Create(McpProposalKind.Glossary, "Begriffe fürs Glossar", rationale!,
                     previousContent: string.Join("\n", previous), proposedContent: string.Join("\n", merged));
@@ -434,7 +434,7 @@ public sealed class McpConfigTools(McpToolContext ctx) : IMcpToolProvider, IMcpR
 
         try
         {
-            if (ctx.Config.AccessLevel == McpAccessLevel.Propose)
+            if (ctx.MustPropose)
             {
                 var p = ctx.Proposals.Create(McpProposalKind.QuickInstructions, "Neue Schnellanweisungen", rationale!,
                     previousContent: string.Join("\n", current), proposedContent: string.Join("\n", cleaned));
