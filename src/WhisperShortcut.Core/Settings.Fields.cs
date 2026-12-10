@@ -253,6 +253,17 @@ public sealed partial class Settings
         Action<Settings, ModelSelection> set, ModelSelection newDefault, Func<Settings, ModelSelection> missing) =>
         new SelectionField(step, engineJson, geminiJson, openAiJson, get, set, newDefault, missing);
 
+    private static DictationOnlySnapshot? DecodeSnapshot(DictationOnlySnapshotDto? d) => d == null ? null : new DictationOnlySnapshot(
+        d.OfflineMode, Choices.DictateMode.Parse(d.DictateMode), Choices.Punctuation.Parse(d.PunctuationMode),
+        d.AppliedOfflineMode, Choices.DictateMode.Parse(d.AppliedDictateMode), Choices.Punctuation.Parse(d.AppliedPunctuationMode));
+
+    private static DictationOnlySnapshotDto? EncodeSnapshot(DictationOnlySnapshot? v) => v == null ? null : new DictationOnlySnapshotDto
+    {
+        OfflineMode = v.OfflineMode, DictateMode = Choices.DictateMode.Token(v.DictateMode), PunctuationMode = Choices.Punctuation.Token(v.PunctuationMode),
+        AppliedOfflineMode = v.AppliedOfflineMode, AppliedDictateMode = Choices.DictateMode.Token(v.AppliedDictateMode),
+        AppliedPunctuationMode = Choices.Punctuation.Token(v.AppliedPunctuationMode),
+    };
+
     private static List<string> Clean(List<string>? list) => list!.Where(t => t != null).ToList();
 
     /// <summary>Where a shortcut's field sits in the settings window.</summary>
@@ -430,6 +441,14 @@ public sealed partial class Settings
         // Offline mode has its own line in the report header.
         Flag("offlineMode", s => s.OfflineMode, (s, v) => s.OfflineMode = v, false, missing: _ => false)
             .Is(SettingsPage.Privacy, ControlKind.Toggle),
+        // "Nur Diktat" (Mac dictationOnlyMode): its switch on Allgemein goes through DictationOnlySettingsSwitch (refusal while busy,
+        // restore on off), not a window binding, so the descriptor has no control of its own. Not for AI apps (Mac: MCP is off in this mode).
+        Flag("dictationOnlyMode", s => s.DictationOnlyMode, (s, v) => s.DictationOnlyMode = v, false, missing: _ => false)
+            .Is(SettingsPage.General, ControlKind.None, "Nur Diktat"),
+        new Field<DictationOnlySnapshot?, DictationOnlySnapshotDto?>(SettingType.Internal, "dictationOnlyDefaultsSnapshot",
+            s => s.DictationOnlySnapshot, (s, v) => s.DictationOnlySnapshot = v, null, _ => null, false,
+            DecodeSnapshot, EncodeSnapshot, null, false, false, null)
+            .Is(SettingsPage.Internal, ControlKind.None),
         Text("offlineLlmId", s => s.OfflineLlmId, (s, v) => s.OfflineLlmId = v, "", missing: _ => "")
             .Is(SettingsPage.Privacy, ControlKind.Choice, "Offline-Sprachmodell", ["offline.llm"],
                 s => OfflineCatalog.LlmById(s.OfflineLlmId).Id),

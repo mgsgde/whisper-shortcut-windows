@@ -244,6 +244,16 @@ internal sealed class Card : TableLayoutPanel
         Add(row);
     }
 
+    /// <summary>Shows or hides a row with the divider above it (the first row: the divider below it).</summary>
+    public void SetRowVisible(Control row, bool visible)
+    {
+        int i = Controls.IndexOf(row);
+        if (i < 0) return;
+        row.Visible = visible;
+        var divider = i > 0 ? Controls[i - 1] : Controls.Count > 1 ? Controls[1] : null;
+        if (divider is Divider d) d.Visible = visible;
+    }
+
     private void Add(Control c)
     {
         RowStyles.Add(new RowStyle(SizeType.AutoSize));
