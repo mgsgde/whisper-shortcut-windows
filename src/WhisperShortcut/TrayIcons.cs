@@ -113,18 +113,13 @@ internal static class Sounds
     {
         const int rate = 22050;
         int samples = rate * ms / 1000;
-        using var stream = new MemoryStream();
-        using var w = new BinaryWriter(stream);
-        w.Write("RIFF"u8); w.Write(36 + samples * 2); w.Write("WAVE"u8);
-        w.Write("fmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(rate); w.Write(rate * 2); w.Write((short)2); w.Write((short)16);
-        w.Write("data"u8); w.Write(samples * 2);
+        var pcm = new short[samples];
         for (int i = 0; i < samples; i++)
         {
             // 8 ms fade in/out so the tone does not click.
             double fade = Math.Min(1, Math.Min(i, samples - i) / (rate * 0.008));
-            w.Write((short)(Math.Sin(2 * Math.PI * hz * i / rate) * 9000 * fade));
+            pcm[i] = (short)(Math.Sin(2 * Math.PI * hz * i / rate) * 9000 * fade);
         }
-        w.Flush();
-        return stream.ToArray();
+        return Core.Wav.Encode16(pcm, rate);
     }
 }
