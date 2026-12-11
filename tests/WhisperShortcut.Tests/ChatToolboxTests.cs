@@ -13,6 +13,7 @@ public class ChatToolboxTests
         public McpStack Stack { get; } = new(McpAccessLevel.Read);
         public List<ChatApprovalRequest> Cards { get; } = new();
         public bool Allow { get; set; } = true;
+        public ImproveState Improve { get; } = new(null);
         public ChatToolbox Box { get; }
 
         public Rig()
@@ -21,7 +22,7 @@ public class ChatToolboxTests
             {
                 Cards.Add(req);
                 return Task.FromResult(Allow);
-            });
+            }, Improve);
         }
 
         public Task<ChatToolResult> Run(string name, string json) =>
@@ -33,11 +34,11 @@ public class ChatToolboxTests
     private static JsonObject Parse(ChatToolResult r) => JsonNode.Parse(r.Content)!.AsObject();
 
     [Fact]
-    public void Declarations_AreTheSixToolsWithoutMcpExtras()
+    public void Declarations_AreTheFiveToolsWithoutMcpExtras()
     {
         using var rig = new Rig();
         Assert.Equal(
-            new[] { "get_settings", "update_settings", "update_quick_instructions", "update_app_instructions", "remember_dictation_term", "read_config_history" },
+            new[] { "app_settings", "update_quick_instructions", "update_app_instructions", "remember_dictation_term", "read_config_history" },
             rig.Box.Declarations.Select(d => d.Name).ToArray());
         foreach (var d in rig.Box.Declarations)
         {
@@ -58,21 +59,43 @@ public class ChatToolboxTests
     }
 
     [Fact]
-    public async Task GetSettings_RunsWithoutApproval()
+    public async Task AppSettingsReview_RunsWithoutApproval_AndReturnsFindings()
     {
         using var rig = new Rig();
-        var r = await rig.Run("get_settings", "{}");
+        var r = await rig.Run("app_settings", """{"action":"review"}""");
         Assert.Equal(ChatToolOutcome.Ok, r.Outcome);
-        Assert.Equal("Einstellungen gelesen", r.Label);
-        Assert.NotNull(Parse(r)["settings"]);
+        Assert.Equal("Einstellungen geprüft", r.Label);
+        var o = Parse(r);
+        Assert.Equal("off", o["usage_data"]!.GetValue<string>());
+        Assert.NotNull(o["findings"]!.AsArray());
+        Assert.Equal(0, o["suppressed_count"]!.GetValue<int>());
+        Assert.Null(o["settings"]);
         Assert.Empty(rig.Cards);
+    }
+
+    [Fact]
+    public async Task AppSettingsReview_WithCategory_CarriesTheSettings()
+    {
+        using var rig = new Rig();
+        var o = Parse(await rig.Run("app_settings", """{"action":"review","category":"clipboard"}"""));
+        var settings = o["settings"]!.AsArray();
+        Assert.Contains(settings, x => x!["id"]!.GetValue<string>() == "clipboard.auto_paste");
+        Assert.All(settings, x => Assert.Equal("clipboard", x!["category"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task AppSettingsReview_OfflineMode_ReportsOffline()
+    {
+        using var rig = new Rig();
+        rig.Stack.Settings.OfflineMode = true;
+        Assert.Equal("offline", Parse(await rig.Run("app_settings", """{"action":"review"}"""))["usage_data"]!.GetValue<string>());
     }
 
     [Fact]
     public async Task BadArguments_AndUnknownTool_Fail()
     {
         using var rig = new Rig();
-        var bad = await rig.Run("get_settings", "{nope");
+        var bad = await rig.Run("app_settings", "{nope");
         Assert.Equal(ChatToolOutcome.Failed, bad.Outcome);
         Assert.Contains("Arguments are not valid JSON.", bad.Content);
         var unknown = await rig.Run("nothing", "{}");
@@ -169,48 +192,149 @@ public class ChatToolboxTests
     }
 
     [Fact]
-    public async Task UpdateSettings_BoolSetting_ShowsCardAndApplies()
+    public async Task AppSettingsSet_BoolSetting_ShowsCardAndApplies()
     {
         using var rig = new Rig();
         var now = rig.Stack.Settings.Sounds;
-        var r = await rig.Run("update_settings", $"{{\"changes\":[{{\"id\":\"general.sounds\",\"value\":\"{(!now).ToString().ToLowerInvariant()}\"}}]}}");
+        var r = await rig.Run("app_settings", $"{{\"action\":\"set\",\"changes\":[{{\"id\":\"general.sounds\",\"value\":\"{(!now).ToString().ToLowerInvariant()}\"}}]}}");
         Assert.Equal("Einstellungen geändert", r.Label);
+        Assert.Equal("app_settings", r.Name);
         Assert.Equal("applied", Parse(r)["status"]!.GetValue<string>());
         var card = Assert.Single(rig.Cards);
+        Assert.Equal("app_settings", card.ToolName);
         Assert.StartsWith("Einstellungen ändern:\n", card.Summary);
         Assert.Null(card.Preview);
         Assert.Equal("Diese Aktion erlauben?", card.Headline);
         Assert.Equal(!now, rig.Stack.Settings.Sounds);
     }
 
+    [Fact]
+    public async Task AppSettingsSet_Denied_IsDenied_AndRemembersTheDecline()
+    {
+        using var rig = new Rig { Allow = false };
+        var now = rig.Stack.Settings.Sounds;
+        var r = await rig.Run("app_settings", $"{{\"action\":\"set\",\"changes\":[{{\"id\":\"general.sounds\",\"value\":\"{(!now).ToString().ToLowerInvariant()}\"}}]}}");
+        Assert.Equal(ChatToolOutcome.Denied, r.Outcome);
+        Assert.Equal("The user denied this app_settings call.", Parse(r)["error"]!.GetValue<string>());
+        Assert.Equal(now, rig.Stack.Settings.Sounds);
+        var label = now ? "On" : "Off";
+        Assert.Equal(label, rig.Improve.StoredLabel("general.sounds"));
+        Assert.True(rig.Improve.IsSuppressed("general.sounds", label));
+    }
+
     [Theory]
-    [InlineData("""{"changes":{"general.sounds":true}}""")]
-    [InlineData("""{"changes":[]}""")]
-    [InlineData("""{"changes":[{"id":"general.sounds"}]}""")]
-    [InlineData("""{}""")]
-    public async Task UpdateSettings_BadChanges_FailsWithoutCard(string json)
+    [InlineData("""{"action":"set","changes":{"general.sounds":true}}""")]
+    [InlineData("""{"action":"set","changes":[]}""")]
+    [InlineData("""{"action":"set","changes":[{"id":"general.sounds"}]}""")]
+    [InlineData("""{"action":"set"}""")]
+    public async Task AppSettingsSet_BadChanges_FailsWithoutCard(string json)
     {
         using var rig = new Rig();
-        var r = await rig.Run("update_settings", json);
+        var r = await rig.Run("app_settings", json);
         Assert.Equal(ChatToolOutcome.Failed, r.Outcome);
         Assert.Equal("changes must list at least one {id, value}.", Parse(r)["error"]!.GetValue<string>());
         Assert.Empty(rig.Cards);
     }
 
     [Fact]
-    public void UpdateSettings_ChatSchemaIsAnArrayOfIdValue_McpSchemaStaysAnObject()
+    public async Task AppSettingsSet_MoreThanFiveChanges_Fails()
     {
         using var rig = new Rig();
-        var changes = rig.Box.Declarations.Single(d => d.Name == "update_settings").Parameters["properties"]!["changes"]!.AsObject();
+        var items = string.Join(",", Enumerable.Range(1, 6).Select(i => $"{{\"id\":\"x.{i}\",\"value\":\"true\"}}"));
+        var r = await rig.Run("app_settings", $"{{\"action\":\"set\",\"changes\":[{items}]}}");
+        Assert.Equal(ChatToolOutcome.Failed, r.Outcome);
+        Assert.Equal("Send at most 5 changes per call.", Parse(r)["error"]!.GetValue<string>());
+        Assert.Empty(rig.Cards);
+    }
+
+    [Theory]
+    [InlineData("""{}""")]
+    [InlineData("""{"action":"nope"}""")]
+    public async Task AppSettings_UnknownAction_Fails(string json)
+    {
+        using var rig = new Rig();
+        var r = await rig.Run("app_settings", json);
+        Assert.Equal(ChatToolOutcome.Failed, r.Outcome);
+        Assert.Equal("action must be review, set or dismiss.", Parse(r)["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AppSettingsDismiss_StoresTheFinding_AndTheNextReviewHidesIt()
+    {
+        using var rig = new Rig();
+        rig.Stack.Settings.AutoPaste = false;
+        var first = Parse(await rig.Run("app_settings", """{"action":"review"}"""));
+        Assert.Contains(first["findings"]!.AsArray(), f => f!["id"]!.GetValue<string>() == "clipboard.auto_paste");
+
+        var d = await rig.Run("app_settings", """{"action":"dismiss","ids":["clipboard.auto_paste","nope.unknown"]}""");
+        Assert.Equal(ChatToolOutcome.Ok, d.Outcome);
+        Assert.Equal("Vorschlag ausgeblendet", d.Label);
+        Assert.Equal("dismissed", Parse(d)["status"]!.GetValue<string>());
+        Assert.Equal(new[] { "clipboard.auto_paste" }, Parse(d)["ids"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray());
+        Assert.Equal("Off", rig.Improve.StoredLabel("clipboard.auto_paste"));
+
+        var again = Parse(await rig.Run("app_settings", """{"action":"review"}"""));
+        Assert.DoesNotContain(again["findings"]!.AsArray(), f => f!["id"]!.GetValue<string>() == "clipboard.auto_paste");
+        Assert.Equal(1, again["suppressed_count"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData("""{"action":"dismiss"}""")]
+    [InlineData("""{"action":"dismiss","ids":[]}""")]
+    public async Task AppSettingsDismiss_WithoutIds_Fails(string json)
+    {
+        using var rig = new Rig();
+        var r = await rig.Run("app_settings", json);
+        Assert.Equal(ChatToolOutcome.Failed, r.Outcome);
+        Assert.Equal("ids must list at least one finding id.", Parse(r)["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void AppSettings_ChatSchemaIsAnArrayOfIdValue_McpSchemaStaysAnObject()
+    {
+        using var rig = new Rig();
+        var props = rig.Box.Declarations.Single(d => d.Name == "app_settings").Parameters["properties"]!;
+        var changes = props["changes"]!.AsObject();
         Assert.Equal("array", changes["type"]!.GetValue<string>());
         var item = changes["items"]!.AsObject();
         Assert.Equal(new[] { "id", "value" }, item["required"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray());
-        Assert.NotNull(item["properties"]!["id"]);
-        Assert.NotNull(item["properties"]!["value"]);
+        Assert.Equal("string", item["properties"]!["value"]!["type"]!.GetValue<string>());
+        Assert.Equal("array", props["ids"]!["type"]!.GetValue<string>());
+        Assert.Equal(new[] { "action" }, rig.Box.Declarations.Single(d => d.Name == "app_settings").Parameters["required"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray());
         var mcp = rig.Stack.Settings; // MCP side untouched: its own definition still says object
         var def = new McpSettingsTools(new McpToolContext(mcp, rig.Stack.Host, rig.Stack.Config, new McpProposalStore(), rig.Stack.Changes, rig.Stack.Applier))
             .ToolDefinitions(McpAccess.Write).Single(d => d["name"]!.GetValue<string>() == "update_settings");
         Assert.Equal("object", def["inputSchema"]!["properties"]!["changes"]!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ReadCustomizedDictatePrompt_CarriesTheBuiltInInstructions()
+    {
+        using var rig = new Rig();
+        rig.Stack.Settings.PromptModeSystemPrompt = "Antworte immer kurz.";
+        var o = Parse(await rig.Run("update_app_instructions", """{"section":"dictate_prompt","action":"read"}"""));
+        Assert.False(o["is_default"]!.GetValue<bool>());
+        Assert.Equal(Prompts.DefaultPromptModeSystemPrompt, o["built_in_instructions"]!.GetValue<string>());
+        Assert.StartsWith("WhisperShortcut's default instructions for this section.", o["built_in_note"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ReadUncustomizedDictatePrompt_HasNoBuiltInExtras()
+    {
+        using var rig = new Rig();
+        var o = Parse(await rig.Run("update_app_instructions", """{"section":"dictate_prompt","action":"read"}"""));
+        Assert.Null(o["built_in_instructions"]);
+        Assert.Null(o["built_in_note"]);
+    }
+
+    [Fact]
+    public void SystemPromptBlock_RoutesSettingsThroughAppSettings_AndHasTheGeneralReview()
+    {
+        Assert.Contains("GENERAL REVIEW", ChatToolbox.SystemPromptBlock);
+        Assert.Contains("app_settings", ChatToolbox.SystemPromptBlock);
+        Assert.DoesNotContain("get_settings", ChatToolbox.SystemPromptBlock);
+        Assert.DoesNotContain("update_settings", ChatToolbox.SystemPromptBlock);
+        Assert.EndsWith(ChatToolbox.GeneralReviewBlock, ChatToolbox.SystemPromptBlock);
     }
 
     [Fact]
