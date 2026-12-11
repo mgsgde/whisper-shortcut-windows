@@ -1,4 +1,4 @@
-# Windows vs. macOS: Funktionsabgleich (Stand 23.11.2026)
+# Windows vs. macOS: Funktionsabgleich (Stand 08.12.2026)
 
 Geprüft: Windows `integrate/cloud-sessions` (`a17d964`, enthält #18–#27, #29, #30) plus die offenen PRs
 #31–#38, gegen die macOS-App **v8.75** (`mgsgde/whisper-shortcut`, `e06174f`, Quellcode gelesen, nicht nur
@@ -14,6 +14,15 @@ früherer Verlauf bei Schnellanweisungen, leere Antwort löscht die Aufnahme, An
 Glossar-Echo-Regeln, GPT Transcribe ohne Glossar, Abrechnungs-Meldung. Offen bleiben vor allem UI-Themen,
 die echtes Windows brauchen, und der Umfang (Chat, Vorlesen, eigener Server).
 
+
+## Abgleich 08.12.2026: Mac #570–#631 (v9.08 → v9.17), gilt ab jetzt
+
+Alle 56 Mac-PRs seit dem 23.11. gegen Windows 0.7.19 (`93e1e6e`), je PR Diff gelesen und das Verhalten im Code gesucht:
+[`macos-abgleich-2026-12-08.md`](macos-abgleich-2026-12-08.md). Ergebnis: 9 schon da, 13 bewusst anders, 22
+Mac-Werkzeuge/Doku, 4 teilweise, 5 fehlen (#570 Live mit Cloud, #587 stilles Update, #589 Pill ziehen, #594 Pill beim
+Tastendruck, #609 Diktat aufräumen), 2 als offene Windows-PRs (#101, #103), 1 in Arbeit (#611). Dieselbe Datei prüft die
+offenen Zeilen vom 23.11. neu: #384, #459, #505, #525, #538 und #562 sind inzwischen erledigt (Windows-PRs #79, #80, #91),
+#472 liegt als PR #102 vor. **Die Reihenfolge der übrigen Lücken steht am Ende dieser Datei und ersetzt die Liste unten.**
 
 ## Abgleich 23.11.2026: Mac #348–#572 (v8.80 → v9.08)
 
@@ -37,7 +46,7 @@ Berichtsdatei: Der Bericht geht als Text in die Mail (Simple MAPI), sonst in die
 Win+V-Verlauf) und `mailto:` öffnet eine Mail mit „Hier Strg+V drücken“. Grund: Das neue Outlook und Gmail im Browser
 nehmen keine Anhänge an; der Explorer-Ordner verwirrte. Kurzbeschreibung für den Mac: `docs/mac-problem-melden-einfach.md`.
 
-**Reihenfolge der übrigen Lücken** (je ein kleiner PR mit eigenem Release):
+**Reihenfolge der übrigen Lücken (Stand 23.11., überholt, siehe Abgleich 08.12.)**:
 1. Modelle: Gemini 4 Hydrogen/Neon, Argon → Neon (#562, zeitkritisch: Argon wird ab 01.12. teurer), GPT-6.1 Terra (#384).
 2. Textschutz: Planungsblock nicht an Abkürzungen schneiden (#538), Dictate-Prompt-Schutz gegen geleakte/überlange
    Antworten (#459), Zahlwörter lassen Fließtext in Ruhe (#525).
@@ -46,7 +55,10 @@ nehmen keine Anhänge an; der Explorer-Ordner verwirrte. Kurzbeschreibung für d
 5. Kleinere UI: Einführung unter Allgemein (#528), Live wählen nimmt Parakeet (#502), Vorlesen mit Anweisung (#441).
 6. Mit der Overlay-Session abzustimmen: Vorlesen per Tastatur (#438, #475–#477).
 
-**Offen mit Grund** (Entscheidung Magnus oder groß): Nur-Diktieren-Modus (#463/#464/#504/#526, L), fester Prompt-Kern
+**Erledigt (Nur Diktat):** Nur-Diktieren-Modus (#463/#464/#504/#526): Schalter unter Einstellungen → Allgemein,
+auswählbar als erste Karte der Einführung; blendet Tray-Zeilen, Kürzel und Seiten aus, löscht nichts.
+
+**Offen mit Grund** (Entscheidung Magnus oder groß): fester Prompt-Kern
 (#468, bisher bewusst nicht), Dictate Live mit Cloud-Modellen (#570, L, hängt am Cloud-Pfad der Diktier-Bug-Session),
 Glossar-Ersetzungen mit Wörterbuch (#499), Vorlesen über `gpt-realtime-2.1-mini` (#488, WebSocket), Chat-Werkzeuge und
 Live-Notizen (#424, #535, #559, #357), Meeting-Titel (#487), Offline-Fallback ohne Schlüssel (#365), 4B oder 9B als

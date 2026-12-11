@@ -132,7 +132,7 @@ internal sealed partial class SettingsForm
         if (_dictateAudioOnlyNote == null) return;
         bool offline = _offlineMode?.Checked ?? _settings.OfflineMode;
         string id = SelectedModel(_dictateStep.Gemini);
-        bool show = !offline && _dictateStep.SelectedEngine == Core.Engine.Gemini && Core.GeminiModels.IsAudioOnly(id);
+        bool show = !offline && !DictationOnlyOn && _dictateStep.SelectedEngine == Core.Engine.Gemini && Core.GeminiModels.IsAudioOnly(id);
         if (show)
         {
             var name = Core.GeminiModels.Transcription.FirstOrDefault(m => m.Id == id.Trim())?.Name ?? id;

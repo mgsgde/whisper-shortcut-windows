@@ -1,6 +1,7 @@
-Neu in Version 0.7.19:
+Version 0.7.21 bringt praktische Neuerungen für die Tastensteuerung, eine vereinfachte Ansicht und Erweiterungen im Chat-Fenster:
 
-- **Vollständigerer Problembericht:** „Problem melden“ schickt jetzt auch die Einstellungen für Meetings, Chat, Bildschirmfotos, Update-Kanal, Vorlesestimme, Mikrofon und alle Tastenkürzel mit, damit sich Probleme schneller nachvollziehen lassen. API-Schlüssel sind nie enthalten.
-- **Unter der Haube aufgeräumt:** Aufnahme, Verarbeitung, Tastenkürzel und Einstellungen sind intern neu geordnet. Für dich ändert sich an der Bedienung nichts; künftige Funktionen und Korrekturen lassen sich damit sicherer bauen.
+- **Neuer „Nur Diktat“-Modus:** Sie können die Oberfläche jetzt auf reine Diktierfunktionen reduzieren, wodurch Menüs, Tastenkürzel und Einstellungen übersichtlich minimiert werden. Die Auswahl ist direkt in der Begrüßungstour oder in den allgemeinen Einstellungen möglich.
+- **Feststelltaste als Diktier-Taste:** Die Feststelltaste (Caps Lock) lässt sich nun optional als zusätzliche Taste zum Diktieren belegen. Die dauerhafte Großschreibung bleibt dabei über die Kombination Umschalt + Feststelltaste weiterhin nutzbar.
+- **Aktionen und Freigaben im Chat:** Bei der Nutzung von Cloud-Modellen führt der Chat Werkzeuge nun Schritt für Schritt aus und bittet vorab über ein Hinweisfeld um Ihre Bestätigung.
 
-Alle Änderungen: https://github.com/mgsgde/whisper-shortcut-windows/compare/v0.7.18...v0.7.19
+Alle Änderungen: https://github.com/mgsgde/whisper-shortcut-windows/compare/v0.7.20...v0.7.21
