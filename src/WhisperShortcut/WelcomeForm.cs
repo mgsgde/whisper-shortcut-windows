@@ -545,6 +545,8 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
                 ShowStep(Core.WelcomeStep.Setup);
                 return;
             default:
+                // Nothing is stored in Nur Diktat (Magnus, 2026-12-10): a tour default from an earlier Alle-Funktionen pass goes off.
+                if (Core.UsageDataTourDefault.TurnOffForDictationOnly(_settings)) Core.Log.Info("Welcome: usage data switched off (dictation only)");
                 TrySaveSettings();
                 Saved?.Invoke();
                 Core.Log.Info($"Welcome: chose dictation only (defaults: {outcome.Defaults})");

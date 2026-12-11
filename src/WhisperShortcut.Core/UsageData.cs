@@ -26,6 +26,19 @@ public static class UsageDataTourDefault
         s.SaveUsageDataTourDefaultApplied = true;
         return true;
     }
+
+    /// <summary>
+    /// "Nur Diktat" chosen in the tour: the switch goes off, even if the tour's last step already turned it on (Alle
+    /// Funktionen, then back to the first screen). Before the tour is finished the one-shot marker is cleared too, so
+    /// choosing Alle Funktionen again turns it on again where the user sees it. True when the switch was on.
+    /// </summary>
+    public static bool TurnOffForDictationOnly(Settings s)
+    {
+        bool wasOn = s.SaveUsageData;
+        s.SaveUsageData = false;
+        if (!s.WelcomeCompleted) s.SaveUsageDataTourDefaultApplied = false;
+        return wasOn;
+    }
 }
 
 /// <summary>The German texts of the switch, its folder row and the tour card (Mac SettingTexts.saveUsageData, UsageDataSection, UsageDataTourToggle; du-form).</summary>

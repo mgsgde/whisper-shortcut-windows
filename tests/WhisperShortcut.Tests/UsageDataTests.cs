@@ -47,6 +47,46 @@ public class UsageDataTests
         Assert.False(s.SaveUsageData);
     }
 
+    [Fact]
+    public void TourDefault_AllFeaturesThenNurDiktat_TurnsSwitchOff_AndAllFeaturesAgainTurnsItOn()
+    {
+        // Device test #134: Alle Funktionen → last step (switch on) → back → Nur Diktat must leave it off.
+        var s = Settings.Load(NewPath(), new PlainSecretProtector());
+        Assert.True(UsageDataTourDefault.ApplyIfNeeded(s));
+        s.DictationOnlyMode = true;
+        Assert.True(UsageDataTourDefault.TurnOffForDictationOnly(s));
+        Assert.False(s.SaveUsageData);
+        Assert.False(s.SaveUsageDataTourDefaultApplied);
+        Assert.False(UsageLogPolicy.IsEnabled(s));
+        // Back to Alle Funktionen before finishing: the last step turns it on again, visibly.
+        s.DictationOnlyMode = false;
+        Assert.True(UsageDataTourDefault.ApplyIfNeeded(s));
+        Assert.True(s.SaveUsageData);
+    }
+
+    [Fact]
+    public void TurnOffForDictationOnly_AfterTourCompleted_KeepsMarker()
+    {
+        var s = Settings.Load(NewPath(), new PlainSecretProtector());
+        s.SaveUsageData = true;
+        s.SaveUsageDataTourDefaultApplied = true;
+        s.WelcomeCompleted = true;
+        Assert.True(UsageDataTourDefault.TurnOffForDictationOnly(s));
+        Assert.False(s.SaveUsageData);
+        Assert.True(s.SaveUsageDataTourDefaultApplied);
+    }
+
+    [Fact]
+    public void Gate_NurDiktatViaSettings_StopsWriting()
+    {
+        // The Allgemein switch only hides (Mac); the gate alone keeps the log from writing.
+        var s = Settings.Load(NewPath(), new PlainSecretProtector());
+        s.SaveUsageData = true;
+        Assert.True(UsageLogPolicy.IsEnabled(s));
+        Assert.Equal(DictationOnlySwitchOutcome.Changed, DictationOnlySettingsSwitch.Change(s, true, busy: false));
+        Assert.False(UsageLogPolicy.IsEnabled(s));
+    }
+
     [Theory]
     [InlineData("completed")]
     [InlineData("nurDiktat")]
