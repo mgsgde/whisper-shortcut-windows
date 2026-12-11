@@ -111,6 +111,7 @@ internal sealed class Take : Core.IRecordingTake
         if (_disposed) return;
         _disposed = true;
         (Audio as MicAudioSource)?.Cancel(discardCheckpoint: !KeepCheckpoint);
+        (Audio as IDisposable)?.Dispose();
         Audio = null;
         Live?.Dispose();
         _selectionCts?.Cancel();

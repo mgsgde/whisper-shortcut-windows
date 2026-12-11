@@ -10,6 +10,7 @@ namespace WhisperShortcut;
 internal sealed partial class TrayApp : ApplicationContext
 {
     private readonly string? _testWav;
+    private readonly string? _testMicDir; // Dev only: WSW_TEST_MIC_DIR, see Core.TestMicrophone
     private readonly bool _fakeGemini;
     private readonly Core.DictationPipeline _pipeline;
     /// <summary>Set by <c>--smoke-dictate</c>: where the headless CI run writes its text. Null in normal runs.</summary>
@@ -116,7 +117,15 @@ internal sealed partial class TrayApp : ApplicationContext
         }
         Sounds.Enabled = _settings.Sounds;
         _appliedSettings = Core.SettingsDelta.Snapshot.Of(_settings);
-        bool testRun = testWav != null || fakeGemini;
+        var micEnv = Environment.GetEnvironmentVariable(Core.TestMicrophone.EnvVar);
+        _testMicDir = Core.TestMicrophone.DirectoryFor(Core.AppIdentity.Current, micEnv);
+        if (_testMicDir != null)
+        {
+            try { Directory.CreateDirectory(_testMicDir); } catch (Exception e) { Core.Log.Warn($"TEST-MIC: cannot create folder ({e.GetType().Name})"); }
+            Core.Log.Info($"TEST-MIC: watching {_testMicDir}");
+        }
+        else if (!string.IsNullOrWhiteSpace(micEnv)) Core.Log.Info("TEST-MIC: ignored (not the Dev instance)");
+        bool testRun = testWav != null || fakeGemini || _testMicDir != null;
         InstallState.TestRun = testRun; // before anything registers itself: the one "may register" rule reads it
         if (firstRun)
         {
@@ -959,9 +968,28 @@ internal sealed partial class TrayApp : ApplicationContext
         // The limit is a column of the profile (Template gets the long one: see TakeProfile.Template).
         var limit = profile.Limit;
         MicAudioSource? mic = null;
+        Core.PacedWavAudioSource? paced = null;
+        if (_testWav == null && _testMicDir != null && Core.TestMicrophone.TakeNext(_testMicDir, DateTime.Now) is { } testFile)
+        {
+            try { paced = new Core.PacedWavAudioSource(testFile, limit); }
+            catch (Exception e) { Core.Log.Error($"TEST-MIC: unreadable {Path.GetFileName(testFile)}", e); }
+            if (paced != null)
+                Core.Log.Info($"TEST-MIC: {Path.GetFileName(testFile)} ({paced.SourceSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} s)");
+        }
         if (_testWav != null)
         {
             take.Audio = new Core.FileAudioSource(_testWav);
+        }
+        else if (paced != null)
+        {
+            if (live != null) paced.PcmAvailable += live.Feed;
+            paced.MaxDurationReached += () => _ui.Post(_ =>
+            {
+                if (!IsRunning(take)) return;
+                Notify("Aufnahme beendet", $"Nach {limit.TotalMinutes:0} Minuten endet die Aufnahme automatisch. Der Text wird jetzt verarbeitet.", ToolTipIcon.Info);
+                _ = StopAndProcessAsync();
+            }, null);
+            take.Audio = paced;
         }
         else
         {
@@ -1011,7 +1039,8 @@ internal sealed partial class TrayApp : ApplicationContext
         take.Shot = profile.TakesScreenshot && Core.ScreenshotPolicy.Allowed(_settings) ? _kept.TakeShot() : null;
         if (take.Shot != null) Core.Log.Info($"{profile.Name}: screenshot attached ({take.Shot.Data.Length / 1024} KB)");
         _overlay.ShowRecording(profile, Hotkey.Display(stored), limit,
-            mic != null ? () => mic.Level : null, mic != null ? () => mic.PeakSoFar : null,
+            mic != null ? () => mic.Level : paced != null ? () => paced.Level : null,
+            mic != null ? () => mic.PeakSoFar : paced != null ? () => paced.PeakSoFar : null,
             take.Card,
             templateName: profile.Family == Core.HotkeyFamily.Template ? template!.DisplayName : null, screenshot: take.Shot != null,
             title: live != null ? Core.UserCopy.LiveTitle : null);
@@ -1110,7 +1139,7 @@ internal sealed partial class TrayApp : ApplicationContext
                 Core.Log.Info($"Dictate (live): recorded {seconds:0.0} s");
 
                 // A test file arrives whole: cut it like a recording would have been.
-                if (audio is not MicAudioSource && Core.Wav.TryGetPcm16(wav, out var pcm) && pcm.SampleRate == 16000 && pcm.Channels == 1)
+                if (audio is Core.FileAudioSource && Core.Wav.TryGetPcm16(wav, out var pcm) && pcm.SampleRate == 16000 && pcm.Channels == 1)
                     live.FeedWhole(wav.AsSpan(pcm.DataOffset, pcm.DataLength));
                 live.EndRecording();
 
