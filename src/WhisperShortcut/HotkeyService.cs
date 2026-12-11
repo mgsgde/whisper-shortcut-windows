@@ -74,7 +74,7 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
     private readonly Dictionary<Hotkey, int> _ids = new();
     private readonly Dictionary<Keys, Action> _altDigits = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _posted = new();
-    private readonly LowLevelKeyboardProc _hookProc; // held so the GC keeps the delegate Windows calls
+    private readonly LowLevelHookProc _hookProc; // held so the GC keeps the delegate Windows calls
     private IntPtr _hook;
     private Core.RightCtrlDictationToggle? _rightCtrl;
     private bool _rightCtrlDown;
@@ -212,7 +212,7 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
             if (down)
             {
                 if (_capsLockDown) return true; // key repeat
-                if (IsDown(VK_SHIFT)) return false; // Shift+Caps Lock keeps toggling capitals
+                if (KeyboardInput.IsDown(VK_SHIFT)) return false; // Shift+Caps Lock keeps toggling capitals
                 _capsLockDown = true;
                 Post(() => _capsLock?.KeyDown());
                 return true;
@@ -240,7 +240,7 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
         }
         // A regular key while right Ctrl is held: it was a modifier (Ctrl+C), not a dictation press.
         // Modifiers do not count (Mac: keyDown events only, not flagsChanged).
-        if (down && _rightCtrlDown && !injected && !IsModifierKey(k.vkCode)) Post(() => _rightCtrl?.OtherKeyDown());
+        if (down && _rightCtrlDown && !injected && !KeyboardInput.IsModifier(k.vkCode)) Post(() => _rightCtrl?.OtherKeyDown());
 
         var key = (Keys)k.vkCode;
         if (key is < Keys.D0 or > Keys.D9) return false;
@@ -264,25 +264,13 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
     /// </summary>
     private static bool OnlyAltHeld(KBDLLHOOKSTRUCT k) =>
         (k.flags & LLKHF_ALTDOWN) != 0
-        && !IsDown(VK_CONTROL) && !IsDown(VK_SHIFT) && !IsDown(VK_LWIN) && !IsDown(VK_RWIN);
-
-    private static bool IsDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
-
-    private static bool IsModifierKey(uint vk) => vk is VK_SHIFT or VK_CONTROL or VK_MENU or VK_LWIN or VK_RWIN
-        or VK_LSHIFT or VK_RSHIFT or VK_LCONTROL or VK_RCONTROL or VK_LMENU or VK_RMENU;
+        && !KeyboardInput.IsDown(VK_CONTROL) && !KeyboardInput.IsDown(VK_SHIFT) && !KeyboardInput.IsDown(VK_LWIN) && !KeyboardInput.IsDown(VK_RWIN);
 
     /// <summary>Taps vkE8 while Alt is still down, so the Alt release that follows does not open the focused app's menu.</summary>
     private static void MaskAltRelease()
     {
-        var inputs = new[] { MaskKey(up: false), MaskKey(up: true) };
-        SendInput((uint)inputs.Length, inputs, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>());
+        KeyboardInput.Send(new[] { KeyboardInput.MaskKey(up: false, MaskSignature), KeyboardInput.MaskKey(up: true, MaskSignature) }, "Alt mask");
     }
-
-    private static INPUT MaskKey(bool up) => new()
-    {
-        type = INPUT_KEYBOARD,
-        U = new InputUnion { ki = new KEYBDINPUT { wVk = VK_MENU_MASK, dwFlags = up ? KEYEVENTF_KEYUP : 0, dwExtraInfo = MaskSignature } },
-    };
 
     private int _holdDepth;
     private readonly List<Action> _held = new();

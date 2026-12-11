@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static WhisperShortcut.NativeMethods;
 
 namespace WhisperShortcut;
 
@@ -89,7 +90,7 @@ internal sealed class ChoiceDialog : Form
 /// </summary>
 internal sealed class WheelToPage : NativeWindow
 {
-    private const int WM_MOUSEWHEEL = 0x020A, SB_VERT = 1, SIF_ALL = 0x17;
+    private const int WM_MOUSEWHEEL = 0x020A;
     private readonly Control _control;
 
     /// <summary>Every multi-line text box and drop-down under <paramref name="root"/>.</summary>
@@ -146,19 +147,4 @@ internal sealed class WheelToPage : NativeWindow
         if (!GetScrollInfo(_control.Handle, SB_VERT, ref info) || info.nMax - info.nMin + 1 <= info.nPage) return true;
         return delta > 0 ? info.nPos <= info.nMin : info.nPos + (int)info.nPage > info.nMax;
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SCROLLINFO
-    {
-        public uint cbSize, fMask;
-        public int nMin, nMax;
-        public uint nPage;
-        public int nPos, nTrackPos;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern bool GetScrollInfo(IntPtr hwnd, int bar, ref SCROLLINFO info);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
 }

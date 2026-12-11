@@ -50,23 +50,6 @@ internal sealed class ClipboardPaster
     /// </summary>
     public void CancelLateWatch() => _lateWatch.Cancel();
 
-    /// <summary>The top-level window in front right now (the paste target Mac keeps as the front app).</summary>
-    public static IntPtr ForegroundRoot()
-    {
-        var hwnd = GetForegroundWindow();
-        if (hwnd == IntPtr.Zero) return IntPtr.Zero;
-        var root = GetAncestor(hwnd, GA_ROOT);
-        return root != IntPtr.Zero ? root : hwnd;
-    }
-
-    /// <summary>True when the window (or its owner chain root) belongs to this process.</summary>
-    public static bool BelongsToThisProcess(IntPtr hwnd)
-    {
-        if (hwnd == IntPtr.Zero) return false;
-        GetWindowThreadProcessId(hwnd, out uint pid);
-        return Core.ReplyGuards.IsOwnWindow(pid, (uint)Environment.ProcessId);
-    }
-
     /// <summary>
     /// Our own windows that take dictated text: the settings window and the chat. Their text fields paste with
     /// Ctrl+V like any app; a message box or the tour still gets the clipboard only.
@@ -74,22 +57,6 @@ internal sealed class ClipboardPaster
     public Func<IntPtr, bool>? IsOwnTextWindow { get; set; }
 
     private bool IsOwnTextTarget(IntPtr target) => target != IntPtr.Zero && (IsOwnTextWindow?.Invoke(target) ?? false);
-
-    /// <summary>The foreground window belongs to this process (settings window or one of its dialogs).</summary>
-    public static bool ForegroundIsOwnWindow() => BelongsToThisProcess(GetForegroundWindow());
-
-    private static Core.ForegroundKind ClassifyForeground()
-    {
-        var hwnd = GetForegroundWindow();
-        if (hwnd == IntPtr.Zero) return Core.ForegroundKind.None;
-        if (BelongsToThisProcess(hwnd)) return Core.ForegroundKind.Own;
-        var root = GetAncestor(hwnd, GA_ROOT);
-        var name = new System.Text.StringBuilder(256);
-        GetClassName(root != IntPtr.Zero ? root : hwnd, name, name.Capacity);
-        return Core.PasteTargetPolicy.IsShellWindowClass(name.ToString())
-            ? Core.ForegroundKind.Shell
-            : Core.ForegroundKind.Foreign;
-    }
 
     /// <summary>Leaves <paramref name="text"/> on the clipboard without pasting (the caller tells the user).</summary>
     public bool KeepOnClipboard(string text)
@@ -117,9 +84,9 @@ internal sealed class ClipboardPaster
             return WriteText(text) ? Core.PasteOutcome.ClipboardOnlyKeysHeld : Core.PasteOutcome.Failed;
 
         bool hasTarget = target != IntPtr.Zero;
-        var action = Core.PasteTargetPolicy.Decide(hasTarget, hasTarget && BelongsToThisProcess(target) && !IsOwnTextTarget(target),
+        var action = Core.PasteTargetPolicy.Decide(hasTarget, hasTarget && ForegroundWindow.IsOwnProcess(target) && !IsOwnTextTarget(target),
             hasTarget && IsWindow(target), hasTarget && IsIconic(target),
-            hasTarget && ForegroundRoot() == target, ClassifyForeground());
+            hasTarget && ForegroundWindow.Root() == target, ForegroundWindow.Classify());
         switch (action)
         {
             case Core.PasteTargetAction.ClipboardOnlyOwnWindow:
@@ -135,8 +102,8 @@ internal sealed class ClipboardPaster
             {
                 // Windows may refuse (foreground lock); then the check below simply fails. No input tricks.
                 bool asked = SetForegroundWindow(target);
-                for (int i = 0; i < 10 && ForegroundRoot() != target; i++) await Task.Delay(20, ct);
-                if (ForegroundRoot() != target)
+                for (int i = 0; i < 10 && ForegroundWindow.Root() != target; i++) await Task.Delay(20, ct);
+                if (ForegroundWindow.Root() != target)
                 {
                     string why = asked ? "target did not come to the front" : "SetForegroundWindow refused";
                     Core.Log.Info($"Paste: could not bring the recording's window back ({why}), leaving text on the clipboard");
@@ -148,13 +115,13 @@ internal sealed class ClipboardPaster
         }
 
         // The settings window / chat as target is in front on purpose; any other window of ours (message box) is not.
-        if (ForegroundIsOwnWindow() && !(hasTarget && ForegroundRoot() == target && IsOwnTextTarget(target)))
+        if (ForegroundWindow.IsOwnWindow() && !(hasTarget && ForegroundWindow.Root() == target && IsOwnTextTarget(target)))
         {
             Core.Log.Info("Paste: foreground is one of our own windows, leaving text on the clipboard");
             return WriteText(text) ? Core.PasteOutcome.ClipboardOnlyOwnWindow : Core.PasteOutcome.Failed;
         }
 
-        if (ForegroundIsElevated())
+        if (ForegroundWindow.IsElevated())
         {
             Core.Log.Info("Paste: foreground window runs elevated, leaving text on the clipboard");
             return WriteText(text) ? Core.PasteOutcome.ClipboardOnlyElevatedTarget : Core.PasteOutcome.Failed;
@@ -265,13 +232,13 @@ internal sealed class ClipboardPaster
         if (target == IntPtr.Zero) return Refused("no target window");
         if (!await WaitForModifiersReleasedAsync(ct)) return Refused("keys still held");
         ct.ThrowIfCancellationRequested();
-        if (ForegroundRoot() != target) return Refused("another window is in front");
-        if (ForegroundIsOwnWindow() && !IsOwnTextTarget(target)) return Refused("a window of this app is in front");
-        if (ForegroundIsElevated()) return Refused("the window in front runs as administrator");
+        if (ForegroundWindow.Root() != target) return Refused("another window is in front");
+        if (ForegroundWindow.IsOwnWindow() && !IsOwnTextTarget(target)) return Refused("a window of this app is in front");
+        if (ForegroundWindow.IsElevated()) return Refused("the window in front runs as administrator");
         // The dictation ended (Esc) while this piece waited for the modifiers: write and paste nothing.
         if (generation != _liveGeneration) return Refused("the dictation ended");
         CancelLateWatch(); // our own write below would look like a late copy
-        string? processName = FocusedTextContext.ProcessName(target);
+        string? processName = ForegroundWindow.ProcessName(target);
         if (Core.LiveTextTyping.IsChromium(processName))
         {
             // Chromium's renderer sometimes drops a synthesized paste (Mac #339): type the piece, clipboard untouched.
@@ -287,7 +254,7 @@ internal sealed class ClipboardPaster
         uint mine = GetClipboardSequenceNumber();
         await Task.Delay(Core.LiveDictation.PrePasteDelay, ct);
         // An Alt+Tab in those 50 ms must not send the piece elsewhere.
-        if (ForegroundRoot() != target) return false;
+        if (ForegroundWindow.Root() != target) return false;
         // The end of the dictation restores the user's clipboard and counts as our own write: check the generation too.
         if (generation != _liveGeneration) return false;
         // Someone replaced the clipboard in those 50 ms (the user's copy): Ctrl+V would paste that.
@@ -298,7 +265,7 @@ internal sealed class ClipboardPaster
         // Proof of delivery (Mac): the target reading the clipboard. Unread after 600 ms: one more Ctrl+V, and only
         // while the target is still in front and the clipboard is still ours.
         bool read = await WaitForLiveReadAsync(LiveReadWait, ct);
-        if (!read && ForegroundRoot() == target && generation == _liveGeneration && GetClipboardSequenceNumber() == _lastOwnWriteSequence)
+        if (!read && ForegroundWindow.Root() == target && generation == _liveGeneration && GetClipboardSequenceNumber() == _lastOwnWriteSequence)
         {
             SendChord(0x56);
             read = await WaitForLiveReadAsync(LiveReadWait, ct);
@@ -432,32 +399,21 @@ internal sealed class ClipboardPaster
                 // Shift+Return, not Return: in a browser a bare Return submits a single-line input and sends in
                 // chat-like web apps. Shift+Return breaks the line in a textarea and does nothing in an input.
                 foreach (var step in Core.LiveTextTyping.LineBreakSteps)
-                    inputs.Add(Key(step.Key == Core.LiveTextTyping.LineBreakKey.Shift ? VK_SHIFT : VK_RETURN, step.Up));
+                    inputs.Add(KeyboardInput.Key(step.Key == Core.LiveTextTyping.LineBreakKey.Shift ? VK_SHIFT : VK_RETURN, step.Up));
             }
             else
             {
                 foreach (char unit in chunks[i].Text!)
                 {
-                    inputs.Add(UnicodeKey(unit, false));
-                    inputs.Add(UnicodeKey(unit, true));
+                    inputs.Add(KeyboardInput.UnicodeKey(unit, false));
+                    inputs.Add(KeyboardInput.UnicodeKey(unit, true));
                 }
             }
-            uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
-            if (sent != inputs.Count)
-            {
-                Core.Log.Error($"SendInput sent {sent}/{inputs.Count} while typing (win32 error {Marshal.GetLastWin32Error()})");
-                return -1;
-            }
+            if (!KeyboardInput.Send(inputs.ToArray(), "while typing")) return -1;
             if (i < chunks.Count - 1) Thread.Sleep(2); // the target's message loop keeps up with the chunks
         }
         return chunks.Count;
     }
-
-    private static INPUT UnicodeKey(char unit, bool up) => new()
-    {
-        type = INPUT_KEYBOARD,
-        U = new InputUnion { ki = new KEYBDINPUT { wVk = 0, wScan = unit, dwFlags = KEYEVENTF_UNICODE | (up ? KEYEVENTF_KEYUP : 0) } },
-    };
 
     /// <summary>Ends a live dictation and settles the clipboard as <paramref name="action"/> says. Always forgets the saved original.</summary>
     public void EndLive(Core.LiveClipboardEnd action, string? text)
@@ -590,7 +546,7 @@ internal sealed class ClipboardPaster
         _lateWatch = watch ?? new Core.LateCopyWatch();
         if (!await WaitForModifiersReleasedAsync(ct)) return null;
         ct.ThrowIfCancellationRequested();
-        if (ForegroundIsElevated())
+        if (ForegroundWindow.IsElevated())
         {
             Core.Log.Info("Copy: foreground window runs elevated, treating as no selection");
             return null;
@@ -785,11 +741,6 @@ internal sealed class ClipboardPaster
 
     // ---- keyboard ----
 
-    private static readonly int[] Modifiers =
-        { VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU };
-
-    private static bool AnyModifierDown() => Modifiers.Any(vk => (GetAsyncKeyState(vk) & 0x8000) != 0);
-
     /// <summary>
     /// Waits (max 3 s) until Ctrl, Alt, AltGr, Shift and both Win keys are up; false when they never were.
     /// We never send an Alt key-up ourselves: a lone Alt release opens the menu bar in Word and Notepad.
@@ -797,12 +748,12 @@ internal sealed class ClipboardPaster
     private static async Task<bool> WaitForModifiersReleasedAsync(CancellationToken ct = default)
     {
         var start = DateTime.UtcNow;
-        while (AnyModifierDown())
+        while (KeyboardInput.AnyModifierDown())
         {
             if (DateTime.UtcNow - start >= ModifierWait)
             {
                 Core.Log.Info("Modifiers still held after 3 s, not sending keystrokes: "
-                    + string.Join(",", Modifiers.Where(vk => (GetAsyncKeyState(vk) & 0x8000) != 0).Select(vk => $"0x{vk:X2}")));
+                    + string.Join(",", KeyboardInput.HeldModifiers().Select(vk => $"0x{vk:X2}")));
                 return false;
             }
             await Task.Delay(10, ct);
@@ -814,64 +765,10 @@ internal sealed class ClipboardPaster
 
     private static void SendChord(ushort key)
     {
-        var inputs = new[]
+        KeyboardInput.Send(new[]
         {
-            Key(VK_CONTROL, false), Key(key, false), Key(key, true), Key(VK_CONTROL, true),
-        };
-        uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
-        if (sent != inputs.Length) Core.Log.Error($"SendInput sent {sent}/{inputs.Length} (win32 error {Marshal.GetLastWin32Error()})");
-    }
-
-    private static INPUT Key(ushort vk, bool up) => new()
-    {
-        type = INPUT_KEYBOARD,
-        U = new InputUnion
-        {
-            ki = new KEYBDINPUT { wVk = vk, wScan = (ushort)MapVirtualKey(vk, 0), dwFlags = up ? KEYEVENTF_KEYUP : 0 },
-        },
-    };
-
-    // ---- UIPI ----
-
-    /// <summary>
-    /// True when the foreground process has a higher integrity level than we do (e.g. "Als Administrator
-    /// ausführen"). Windows silently drops SendInput into such windows; SendInput even reports success.
-    /// </summary>
-    private static bool ForegroundIsElevated()
-    {
-        var hwnd = GetForegroundWindow();
-        if (hwnd == IntPtr.Zero) return false;
-        GetWindowThreadProcessId(hwnd, out uint pid);
-        int? theirs = IntegrityOf(pid);
-        int? ours = IntegrityOf((uint)Environment.ProcessId);
-        // Can't read their token although it's our own session: that only happens for elevated processes.
-        if (theirs == null) return ours != null;
-        return ours != null && theirs > ours;
-    }
-
-    private static int? IntegrityOf(uint pid)
-    {
-        IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (process == IntPtr.Zero) return null;
-        try
-        {
-            if (!OpenProcessToken(process, TOKEN_QUERY, out var token)) return null;
-            try
-            {
-                GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out int length);
-                IntPtr buffer = Marshal.AllocHGlobal(length);
-                try
-                {
-                    if (!GetTokenInformation(token, TokenIntegrityLevel, buffer, length, out _)) return null;
-                    IntPtr sid = Marshal.ReadIntPtr(buffer); // TOKEN_MANDATORY_LABEL.Label.Sid
-                    int count = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
-                    return Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(count - 1)));
-                }
-                finally { Marshal.FreeHGlobal(buffer); }
-            }
-            finally { CloseHandle(token); }
-        }
-        finally { CloseHandle(process); }
+            KeyboardInput.Key(VK_CONTROL, false), KeyboardInput.Key(key, false), KeyboardInput.Key(key, true), KeyboardInput.Key(VK_CONTROL, true),
+        }, "Ctrl chord");
     }
 
     // ---- clipboard ----
