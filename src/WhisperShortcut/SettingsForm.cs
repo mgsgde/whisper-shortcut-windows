@@ -2743,12 +2743,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
 
     private static void OpenWeb(string url)
     {
-        if (!Core.NetworkPolicy.IsAllowedBrowserUrl(url))
-        {
-            Core.Log.Error("Opening URL refused: not HTTPS");
-            return;
-        }
-        OpenLocal(url);
+        Shell.OpenBrowser(url);
     }
 
     private static void OpenLocal(string path)

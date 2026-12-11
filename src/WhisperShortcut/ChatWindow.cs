@@ -399,8 +399,8 @@ internal sealed partial class ChatWindow : FastShowForm
                 if (_session.Messages.Count == 0) SetStatus("Der Chat ist noch leer.", Tone.Secondary);
                 else
                 {
-                    Clipboard.SetText(Core.ChatText.ToMarkdown(_session));
-                    SetStatus("Chatverlauf als Markdown in der Zwischenablage.", Tone.Good);
+                    if (TryCopy(Core.ChatText.ToMarkdown(_session)))
+                        SetStatus("Chatverlauf als Markdown in der Zwischenablage.", Tone.Good);
                 }
                 break;
         }
@@ -933,14 +933,20 @@ internal sealed partial class ChatWindow : FastShowForm
             SetStatus(blockOnly ? "Die letzte Antwort hat keinen Textblock." : "Noch keine Antwort.", Tone.Secondary);
             return;
         }
-        Clipboard.SetText(text);
-        SetStatus(blockOnly ? "Textblock kopiert." : "Antwort kopiert.", Tone.Good);
+        if (TryCopy(text)) SetStatus(blockOnly ? "Textblock kopiert." : "Antwort kopiert.", Tone.Good);
     }
 
-    private static void OpenLink(string url)
+    /// <summary>Another program can hold the clipboard open; that must not crash the chat.</summary>
+    private bool TryCopy(string text)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return;
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = uri.AbsoluteUri, UseShellExecute = true }); }
-        catch (Exception e) { Core.Log.Error("Link could not be opened", e); }
+        try { Clipboard.SetText(text); return true; }
+        catch (ExternalException e)
+        {
+            Core.Log.Error($"Chat: copying failed: {e.GetType().Name}");
+            SetStatus("Die Zwischenablage ist gerade belegt. Bitte noch einmal versuchen.", Tone.Bad);
+            return false;
+        }
     }
+
+    private static void OpenLink(string url) => Shell.OpenBrowser(url);
 }

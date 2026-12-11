@@ -1530,9 +1530,7 @@ internal sealed partial class TrayApp : ApplicationContext
     /// <summary>Opens the provider's billing page from the "Guthaben" balloon.</summary>
     private static void OpenBillingUrl(string url)
     {
-        if (!Core.NetworkPolicy.IsAllowedBrowserUrl(url)) return;
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch (Exception e) { Core.Log.Error($"Opening the billing page failed: {e.GetType().Name}"); }
+        Shell.OpenBrowser(url);
     }
 
     /// <summary>
