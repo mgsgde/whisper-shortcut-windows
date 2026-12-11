@@ -115,7 +115,7 @@ Lesehilfe: **fehlt** = Windows hat die Funktion, aber nicht diese Änderung (Gr�
 | #469 | Chat: „Immer erlauben“ für Kalender/Aufgaben/Trello | - | bewusst anders | §8 keine Chat-Dienste |
 | #470 | Pill nennt das aktive Eingabegerät | RecordingOverlay.cs | anderswo (Session/Bug) | Overlay-Session; Mikrofonwahl und Pegel hat Windows schon (#527) |
 | #471 | Prompt-Fingerprints (Mac-intern) | - | n/a (Mac-Tooling/Docs) |  |
-| #472 | Glossar: Startlisten für Fachbegriffe (Orthopädie, Psychiatrie, Gutachten) mit einem Klick | keine Startlisten (GlossaryEdit nur Einzelbegriff) | fehlt | S, hoher Nutzen für Praxis-Einrichtung (auch Direkt-Commit b0def6cd). Swift: GlossaryStarterLists.swift, SpeechToTextSettingsTab.swift. 3 Listen à 15 Begriffe, neue Zeilen, Vorhandenes überspringen, 1 200-Zeichen-Budget, Statuszeile „n hinzugefügt, m schon da, k passten nicht“. |
+| #472 | Glossar: Startlisten für Fachbegriffe (Orthopädie, Psychiatrie, Gutachten) mit einem Klick | Branch claude/port-glossary-starter-lists-d29d6f: Core/GlossaryStarterLists.cs, Einstellungen → Diktieren → Glossar „Fachbegriffe hinzufügen ▾“ | erledigt (Branch claude/port-glossary-starter-lists-d29d6f) | Listen und Budget (1 200 Zeichen, Mac-Arithmetik) wie Mac, Begriffe als neue Zeilen; Statuszeile mit Einzahl („1 Begriff“), Hinweis in Du-Form. Auf dem PC noch zu prüfen (needs-device-test). |
 | #473 | Vokabel-Wächter: bedeutungsdrehende Ersetzungen | - | bewusst anders | Plan 11.26: kein CTC-Rescorer, nur Hotwords (Score 2,5) |
 | #474 | Fn: Verwerfen vor Mikrostart strandet nicht | HotkeyPressGate, RightCtrlDictationToggle (+Tests) | schon da | anders gebaut (rechte Strg) |
 | #475 | Vorlesen: Return pausiert, Tasten überleben Klick auf die Pill | s. #438 | fehlt | gehört zu #438 |
@@ -204,7 +204,7 @@ Lesehilfe: **fehlt** = Windows hat die Funktion, aber nicht diese Änderung (Gr�
 | #570 | Dictate Live mit Cloud-Modellen | LiveDictation.UnavailableReason: nur lokal (Parakeet) | fehlt | L. Swift: LiveDictation.swift (unavailableReason, .noAPIKey), LiveDictationSession.swift (decodesConcurrently: Stücke parallel hochladen, Einfügen in Sprechreihenfolge), MenuBarController.swift, SpeechToTextSettingsTab.swift. Abhängigkeit: Cloud-Pfad = TranscribeOnlineAsync/Silero-Gate (andere Session). Direkt-Commits ed5f5762, afa7366a. |
 | 4701520f | Feedback-Sprache (Direktcommit) | Branch port/mac-feedback-mail | erledigt (Branch port/mac-feedback-mail) | |
 | 232324ea | Dictate Prompt ohne Markierung erfindet nichts (Marker-Text) | Prompts.DictatePromptComposeMarker ist wortgleich (86e3e07/Mac #456 Abgleich) | schon da | Pill-Hinweis „eigenes Fenster vorne“ gehört zur Overlay-Session |
-| b0def6cd | Glossar-Startlisten (Direktcommit) | siehe #472 | fehlt | S, wie #472 |
+| b0def6cd | Glossar-Startlisten (Direktcommit) | siehe #472 | erledigt (Branch claude/port-glossary-starter-lists-d29d6f) | wie #472 |
 | ed5f5762, afa7366a | Dictate Live mit Cloud-Modellen (Direktcommits) | siehe #570 | fehlt | L, wie #570 |
 | 2466fd10, acf1808d, c4b53f54 | Gemini 4 Hydrogen/Neon, Argon abgelöst; Neon als Chat-Empfehlung (Direktcommits) | siehe #562 | fehlt | S, wie #562 (c4b53f54 hängt an Chat-Werkzeugen, #559) |
 | 23761f33 | Größere Offline-Modelle für Dictate Prompt (Direktcommit) | siehe #553 | unklar | Entscheidung 4B/9B nötig, wie #553 |

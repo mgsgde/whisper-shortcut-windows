@@ -78,7 +78,7 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly ThemedLabel _templateState;
     // Set while the editor fields are filled from a template, so their change events do not write back.
     private bool _loadingTemplate;
-    private readonly ContextMenuStrip _sampleMenu;
+    private readonly ContextMenuStrip _sampleMenu, _starterMenu;
     private readonly Core.PromptHistory _history = Core.PromptHistory.Load(Core.PromptHistory.DefaultPath);
     private readonly HistoryLink _dictateHistory, _promptHistory, _templateHistory;
     private readonly ThemedLabel _dirty;
@@ -451,9 +451,19 @@ internal sealed partial class SettingsForm : FastShowForm
         _glossaryCount = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Margin = new Padding(0, 4, 0, 0) };
         _glossary.TextChanged += (_, _) => UpdateGlossaryCount();
         UpdateGlossaryCount();
+        // Mac #472: one-click starter lists of specialist terms, appended as new lines.
+        var starterStatus = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(0, 4, 0, 0), Visible = false };
+        var starter = new FluentButton("Fachbegriffe hinzufügen ▾") { AccessibleName = "Fachbegriffe aus einer Startliste hinzufügen" };
+        _starterMenu = new ContextMenuStrip();
+        foreach (var list in Core.GlossaryStarterLists.All)
+            // "&" would be read as a mnemonic and vanish ("Psychiatrie & Psychotherapie").
+            _starterMenu.Items.Add(list.Name.Replace("&", "&&"), null, (_, _) => AddStarterList(list, starterStatus));
+        starter.Click += (_, _) => { Theme.Menu(_starterMenu); _starterMenu.Show(starter, new Point(0, starter.Height)); };
         var glossaryBlock = Block();
         glossaryBlock.Controls.Add(new FieldFrame(_glossary, multiline: true) { Height = 220 });
         glossaryBlock.Controls.Add(_glossaryCount);
+        glossaryBlock.Controls.Add(Row(Wrap("Fachbegriffe als Startpunkt. Lösche, was du nie diktierst.", 2 * RowPadding + 220, small: true), starter));
+        glossaryBlock.Controls.Add(starterStatus);
         var glossaryCard = new Card();
         glossaryCard.AddRow(glossaryBlock);
         dictate.Controls.Add(glossaryCard);
@@ -1512,6 +1522,21 @@ internal sealed partial class SettingsForm : FastShowForm
             && ChoiceDialog.Ask(this, "Vorlage ersetzen?", "Die jetzige Vorlage wird ersetzt.",
                 new[] { "Ersetzen", "Abbrechen" }) != 0) return;
         _template.Text = text.ReplaceLineEndings("\r\n");
+    }
+
+    /// <summary>Mac #472: appends a starter list in one edit, skipping terms already there, within the glossary budget.</summary>
+    private void AddStarterList(Core.GlossaryStarterList list, Label status)
+    {
+        var plan = Core.GlossaryStarterLists.Plan(list.Terms, _glossary.Lines);
+        if (plan.Added.Count > 0)
+        {
+            _glossary.Text = string.Join("\r\n", plan.Updated);
+            _glossary.SelectionStart = _glossary.TextLength;
+            _glossary.ScrollToCaret();
+            Core.Log.Info($"GLOSSARY: Added starter list {list.Id}, {plan.Added.Count} terms ({string.Join(", ", plan.Updated.Where(l => l.Trim().Length > 0).Select(l => l.Trim())).Length} chars total)");
+        }
+        status.Text = Core.GlossaryStarterLists.StatusText(plan.Added.Count, plan.AlreadyThere.Count, plan.DidNotFit.Count);
+        status.Visible = true;
     }
 
     private void UpdateGlossaryCount()
