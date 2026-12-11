@@ -32,6 +32,8 @@ internal sealed partial class SettingsForm : FastShowForm
     /// <summary>The orange note under Modus when Live is chosen but cannot start, with its one-click fix.</summary>
     private readonly TableLayoutPanel _liveWarning;
     private readonly Label _liveWarningText;
+    /// <summary>Diktieren → System-Prompt: says the chosen Gemini model ignores prompt and glossary (audio-only 3.5 Transcribe).</summary>
+    private Label? _dictateAudioOnlyNote;
     private readonly FluentButton _useParakeet;
     // Diktieren → Sprache (OpenAI only) and Erweitert → Genauigkeit (Gemini only), like the Mac.
     private readonly FluentCombo _language, _temperature, _thinking;
@@ -473,6 +475,12 @@ internal sealed partial class SettingsForm : FastShowForm
         var promptHint = Wrap("So soll Gemini transkribieren (gilt nur für Gemini): Füllwörter, Satzzeichen, Formatierung. Namen und Fachwörter gehören "
             + "ins Glossar, nicht hierher. Der Standardtext ist englisch; geschrieben wird trotzdem in der gesprochenen Sprache.", 0);
         dictate.Controls.Add(promptHint);
+        // WHY not in _dictationOnlyHidden: ApplyDictationOnly would show it again; RefreshDictateAudioOnlyNote checks the mode itself.
+        _dictateAudioOnlyNote = Wrap("", 0);
+        ((ThemedLabel)_dictateAudioOnlyNote).Tone = Tone.Caution;
+        _dictateAudioOnlyNote.Visible = false;
+        dictate.Controls.Add(_dictateAudioOnlyNote);
+        RefreshDictateAudioOnlyNote();
         _dictatePrompt = new PromptEditor(Core.Prompts.DefaultTranscriptionSystemPrompt, settings.DictateSystemPrompt, "System-Prompt Diktieren");
         _dictateHistory = new HistoryLink(_dictatePrompt.Box, _history, Core.PromptField.Dictate);
         var dictatePromptCard = PromptCard(_dictatePrompt, _dictateHistory);
@@ -1912,6 +1920,7 @@ internal sealed partial class SettingsForm : FastShowForm
         bool on = DictationOnlyOn;
         foreach (var (card, row) in _dictationOnlyKeyRows) card.SetRowVisible(row, !on);
         foreach (var c in _dictationOnlyHidden) c.Visible = !on;
+        RefreshDictateAudioOnlyNote();
         _dictateAdvanced.Toggle.Visible = !on;
         if (on)
         {

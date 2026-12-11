@@ -22,7 +22,7 @@ public enum TranscribePurpose
 /// written down (R3), including the places where they disagree; it is deliberately NOT tidied.
 /// </summary>
 /// <param name="GlossaryBackstops">Rejected spellings are corrected and glossary names set to their spelling.</param>
-/// <param name="EchoStrip">A glossary list tacked onto the end is cut off (only meaningful with <paramref name="GlossaryBackstops"/>).</param>
+/// <param name="EchoStrip">A glossary list tacked onto the end is cut off (only meaningful with <paramref name="GlossaryBackstops"/>). Off for a model that was not handed the glossary (<see cref="ForGlossarySent"/>).</param>
 /// <param name="SendKeywords">The glossary goes to gpt-transcribe as keywords (Gemini ignores it; nothing is sent on this PC).</param>
 /// <param name="SpeechGate">Silero VAD in front of the cloud upload (Mac: dictation only; this PC never uses it).</param>
 /// <param name="PunctuationFromSettings">The Settings punctuation mode applies (then <see cref="PunctuationModes.Effective"/> keeps it on this PC only); else the model's own.</param>
@@ -45,6 +45,25 @@ public readonly record struct TranscriptionPolicy(bool GlossaryBackstops, bool E
             TranscribePurpose.LivePiece => new(true, true, false, false, true),
             _ => throw new ArgumentOutOfRangeException(nameof(purpose)),
         };
+    }
+
+    /// <summary>
+    /// This policy for a request whose model was (or was not) handed the glossary. A model that never saw it
+    /// (3.5 Transcribe, gpt-transcribe without keywords) cannot echo it, so the end strip is off; spelling fixes stay (Mac R287).
+    /// </summary>
+    public TranscriptionPolicy ForGlossarySent(bool glossarySent) => glossarySent ? this : this with { EchoStrip = false };
+
+    /// <summary>
+    /// The glossary backstops this policy asks for: with <see cref="EchoStrip"/> a glossary list tacked onto the end is cut off,
+    /// then a spelling the user rejected (<c>Claude CLI (not "Cloud CLI")</c>) is corrected and a name written the common way
+    /// is set to the glossary spelling. Without <see cref="GlossaryBackstops"/> the text is returned as is.
+    /// </summary>
+    public string ApplyBackstops(string raw, IReadOnlyList<string> glossary)
+    {
+        if (!GlossaryBackstops) return raw;
+        var stripped = EchoStrip ? TextCleanup.StripTrailingGlossaryEcho(raw, GlossaryPrompt.EchoTerms(glossary)) : raw;
+        var corrected = GlossaryPrompt.CorrectRejectedSpellings(stripped, glossary);
+        return GlossaryPrompt.ApplyTermSpellings(corrected, GlossaryPrompt.EchoTerms(glossary));
     }
 
     /// <summary>The punctuation mode to transcribe with: the stored one where the policy takes it and <paramref name="engine"/> is on this PC, else automatic.</summary>
