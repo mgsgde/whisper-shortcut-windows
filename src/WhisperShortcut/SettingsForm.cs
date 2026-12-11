@@ -132,6 +132,9 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     /// <summary>Raised after the settings were written; the window stays open.</summary>
     public event Action? Saved;
 
+    /// <summary>„Einführung öffnen …“ was clicked (Allgemein → Einführung). The tray opens the tour, which closes this window.</summary>
+    public event Action? WelcomeRequested;
+
     private bool _discard;
 
     public const string General = "Allgemein", AccountsPage = "Konten", DictatePage = "Diktieren", PromptPage = "Dictate Prompt",
@@ -193,7 +196,6 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         var privacy = NewPage(PrivacyPage, "Worauf WhisperShortcut hier zugreifen kann, ob etwas diesen PC verlassen darf und was mit deinen Daten passiert.");
 
         // ================= page: Allgemein =================
-        // --- shortcuts: all in one list, like the Mac's General → Keyboard Shortcuts ---
         // --- "Nur Diktat" (Mac GeneralSettingsTab: the first card). Not a binding: it refuses while busy and restores on off. ---
         _dictationOnly = new ToggleSwitch { Checked = settings.DictationOnlyMode, AccessibleName = Core.DictationOnly.Label };
         var dictationOnlyCard = _dictationOnlyCard = new Card { Margin = new Padding(0, 6, 0, 4) };
@@ -226,6 +228,18 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             ApplyDictationOnly();
         };
 
+        // --- Einführung: after „Nur Diktat“, like the Mac's WelcomeTourSection (besides the tray's „Einführung …“) ---
+        general.Controls.Add(Section("Einführung", subtitle: "Die Einrichtung noch einmal durchgehen: wie das Diktat läuft, "
+            + "Berechtigungen und ein erster Versuch. Deine Einstellungen bleiben, wie sie sind."));
+        var tourButton = new FluentButton("Einführung öffnen …")
+        {
+            MinimumSize = new Size(ButtonWidth, 32), AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = "Einführung öffnen",
+            Margin = new Padding(0, 2, 0, 0),
+        };
+        tourButton.Click += (_, _) => WelcomeRequested?.Invoke();
+        general.Controls.Add(tourButton);
+
+        // --- shortcuts: all in one list, like the Mac's General → Keyboard Shortcuts ---
         general.Controls.Add(Section("Tastenkürzel"));
         general.Controls.Add(Wrap("Globale Tastenkürzel – sie funktionieren in jeder App. Einmal drücken zum Starten, noch einmal zum Beenden. "
             + "Ins Feld klicken und die neue Kombination drücken, z. B. Alt+1; Entf entfernt ein Kürzel. Solange dieses Fenster vorne "
@@ -1428,7 +1442,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     // Mac SectionHeader: an accent symbol before each heading. Segoe Fluent Icons / MDL2 glyphs, by heading text.
     private static readonly Dictionary<string, string> SectionIcons = new()
     {
-        ["Tastenkürzel"] = "\uE765", ["Start"] = "\uE7E8", ["Mikrofon"] = "\uE720", ["Zwischenablage"] = "\uE77F",
+        ["Einführung"] = "\uE7BE", ["Tastenkürzel"] = "\uE765", ["Start"] = "\uE7E8", ["Mikrofon"] = "\uE720", ["Zwischenablage"] = "\uE77F",
         ["Töne"] = "\uE767", ["Modus"] = "\uE8AC", ["Während einer Aufnahme"] = "\uE916", ["Transkriptionsmodell"] = "\uE8D6",
         ["Offline-Modell"] = "\uE896", ["Offline-Sprachmodell"] = "\uE896", ["Satzzeichen"] = "\uE8D2", ["Glossar"] = "\uE82D",
         ["System-Prompt"] = "\uE8BD", ["Modell"] = "\uE950", ["Bildschirminhalt"] = "\uE7F4", ["Schnellanweisungen"] = "\uE945",

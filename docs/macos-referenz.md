@@ -341,6 +341,8 @@ Nicht „angleichen“, ohne Magnus zu fragen:
   trotzdem dekodiert. Grund: Headsets ohne automatische Verstärkung liegen 10–20 dB unter dem Mac-Mikro, leise Sprache
   wurde sonst mitten im Wort geschnitten oder ganz verworfen (`tools/e2e/live-diktat-diagnose-2026-11-05.md`).
   Live-Meetings bleiben bei festen -40 dB wie auf dem Mac.
+- **Dictate Prompt → „Vorlage für neue Texte“** gibt es nur auf Windows: Format für einen Text, der ohne Markierung
+  entsteht (Leer = ohne Vorlage). Bleibt neben „Vorlagen“ (Magnus, 10.12.2026, PR #124).
 - **Nur Diktat:** kein 🌐- und kein Sprachschritt in der Einführung (rechte Strg ist Standard, Parakeet erkennt die Sprache
   selbst); Satzzeichen-Standard nach der Windows-Anzeigesprache; Live immer (keine Hardware-Grenze).
 - **Anrede:** Windows duzt durchgehend, der Mac siezt. Wortlaut sonst aus `Localizable.xcstrings`.
