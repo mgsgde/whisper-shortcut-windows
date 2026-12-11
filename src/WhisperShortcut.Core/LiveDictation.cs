@@ -85,11 +85,11 @@ public enum LiveClipboardEnd
 }
 
 /// <summary>
-/// DIAG (branch diag/live-diktat): how a piece was cut. <paramref name="Reason"/> is "Pause", "Max" or "Stop";
+/// DIAG (branch diag/live-diktat): how a piece was cut. <paramref name="Reason"/> is logged by name;
 /// <paramref name="CutTimestamp"/> is <see cref="Stopwatch.GetTimestamp"/> when the piece left the chunker.
 /// Numbers only, never text.
 /// </summary>
-public sealed record LivePieceInfo(string Reason, long CutTimestamp);
+public sealed record LivePieceInfo(CutReason Reason, long CutTimestamp);
 
 /// <summary>What a live dictation produced.</summary>
 /// <param name="Text">Everything the dictation produced, joined: what the document should now contain.</param>
@@ -152,18 +152,6 @@ public static class LiveDictation
 
     /// <summary>Whether a cut piece goes to the decoder: every sounding piece, and a "silent" one that is only nearly silent.</summary>
     public static bool ShouldDecode(bool silent, float loudestWindowDb) => !silent || loudestWindowDb >= DecodeQuietPieceAboveDb;
-
-    /// <summary>RMS level (dBFS) of the loudest 0.2 s window of a 16-bit mono WAV; -160 when it cannot be read or is empty.</summary>
-    public static float LoudestWindowDb(byte[] wav)
-    {
-        if (!Wav.TryGetPcm16(wav, out var pcm) || pcm.Channels != 1) return -160f;
-        var samples = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(wav.AsSpan(pcm.DataOffset, pcm.DataLength & ~1));
-        var win = Math.Max(1, pcm.SampleRate / 5);
-        float loudest = -160f;
-        for (int i = 0; i < samples.Length; i += win)
-            loudest = Math.Max(loudest, MeetingAudioMixer.RmsDb(samples.Slice(i, Math.Min(win, samples.Length - i))));
-        return loudest;
-    }
 
     /// <summary>Null when Live diktieren may start; otherwise the first thing the user has to fix.</summary>
     public static LiveUnavailable? UnavailableReason(bool duringMeeting, bool speechIsLocal, bool speechInstalled)
@@ -563,15 +551,15 @@ public sealed class LiveDictationSession
 
     /// <summary>
     /// A cut chunk (mid-recording) or the tail chunk (at stop). Silent chunks are skipped, unless their loudest window
-    /// is only just under the pause threshold (<see cref="LiveDictation.ShouldDecode"/>).
+    /// (<paramref name="loudest"/>, the chunker's own measure) is only just under the pause threshold
+    /// (<see cref="LiveDictation.ShouldDecode"/>).
     /// </summary>
-    public void Add(byte[] wav, bool silent, LivePieceInfo? info = null)
+    public void Add(byte[] wav, bool silent, float loudest, LivePieceInfo? info = null)
     {
         if (IsCancelled) return;
         _anyPieceAdded = true;
         if (silent)
         {
-            var loudest = LiveDictation.LoudestWindowDb(wav);
             if (!LiveDictation.ShouldDecode(silent, loudest))
             {
                 Log.Info("LIVE-DICTATE: silent piece skipped");
@@ -627,7 +615,7 @@ public sealed class LiveDictationSession
     /// </summary>
     public async Task<LiveDictationOutcome> FinishAsync(byte[] deliveredWav)
     {
-        if (!_anyPieceAdded) Add(deliveredWav, false, new LivePieceInfo("Stop", Stopwatch.GetTimestamp()));
+        if (!_anyPieceAdded) Add(deliveredWav, false, MeetingChunker.FloorDb, new LivePieceInfo(CutReason.Stop, Stopwatch.GetTimestamp()));
         // The held-back period goes through the same chain as everything else, so a RetryHeld from a
         // window switch can never flush the same text a second time.
         Enqueue(async () =>

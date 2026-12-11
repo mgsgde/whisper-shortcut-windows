@@ -590,8 +590,8 @@ public class LiveDictationTests
     {
         var cursor = new Cursor();
         var s = Session(cursor, new() { ["a"] = "Erstens", ["b"] = "zweitens" }, new() { ["a"] = 80 });
-        s.Add(Wav("a"), false);
-        s.Add(Wav("b"), false);
+        s.Add(Wav("a"), false, 0f);
+        s.Add(Wav("b"), false, 0f);
         var outcome = await s.FinishAsync(Wav("merged"));
         Assert.Equal("Erstens zweitens", cursor.Document);
         Assert.Equal(new LiveDictationOutcome("Erstens zweitens", "", 2, 0), outcome);
@@ -603,8 +603,8 @@ public class LiveDictationTests
         var cursor = new Cursor();
         var s = Session(cursor, new() { ["a"] = "Befund", ["b"] = "unauffällig" });
         cursor.AppInFront = false;
-        s.Add(Wav("a"), false);
-        s.Add(Wav("b"), false);
+        s.Add(Wav("a"), false, 0f);
+        s.Add(Wav("b"), false, 0f);
         await s.DrainAsync();
         Assert.Empty(cursor.Texts);
         Assert.True(s.HasHeldText);
@@ -624,7 +624,7 @@ public class LiveDictationTests
         var s = new LiveDictationSession(
             decode: (_, _) => Task.FromResult("Befund"),
             insert: async _ => { attempts++; return await gate.Task; });
-        s.Add(Wav("a"), false); // first attempt waits on the gate
+        s.Add(Wav("a"), false, 0f); // first attempt waits on the gate
         for (int i = 0; i < 5; i++) s.RetryHeld(); // the app's timer while the window is in front
         gate.SetResult(false);
         await s.DrainAsync();
@@ -637,7 +637,7 @@ public class LiveDictationTests
     {
         var cursor = new Cursor { AppInFront = false };
         var s = Session(cursor, new() { ["a"] = "Diagnose Gonarthrose." });
-        s.Add(Wav("a"), false);
+        s.Add(Wav("a"), false, 0f);
         var outcome = await s.FinishAsync(Wav("merged"));
         Assert.Empty(cursor.Texts);
         Assert.Equal("Diagnose Gonarthrose.", outcome.HeldText);
@@ -659,8 +659,8 @@ public class LiveDictationTests
     {
         var cursor = new Cursor();
         var s = Session(cursor, new() { ["a"] = "Hallo", ["merged"] = "Hallo doppelt" });
-        s.Add(Wav("a"), false);
-        s.Add(Wav("tail"), true);
+        s.Add(Wav("a"), false, 0f);
+        s.Add(Wav("tail"), true, MeetingChunker.FloorDb);
         var outcome = await s.FinishAsync(Wav("merged"));
         Assert.Equal("Hallo", cursor.Document);
         Assert.Equal(1, outcome.Pieces);
@@ -671,7 +671,7 @@ public class LiveDictationTests
     {
         var cursor = new Cursor();
         var s = Session(cursor, new() { ["a"] = "eins", ["c"] = "drei" }, failing: new() { "b" });
-        foreach (var name in new[] { "a", "b", "c" }) s.Add(Wav(name), false);
+        foreach (var name in new[] { "a", "b", "c" }) s.Add(Wav(name), false, 0f);
         var outcome = await s.FinishAsync(Wav("merged"));
         Assert.Equal("eins drei", cursor.Document);
         Assert.Equal(1, outcome.FailedPieces);
@@ -683,8 +683,8 @@ public class LiveDictationTests
     {
         var cursor = new Cursor();
         var s = Session(cursor, new() { ["a"] = "eins", ["b"] = "zwei" }, new() { ["a"] = 80 });
-        s.Add(Wav("a"), false);
-        s.Add(Wav("b"), false);
+        s.Add(Wav("a"), false, 0f);
+        s.Add(Wav("b"), false, 0f);
         s.Cancel();
         Assert.True(s.IsCancelled);
         await Assert.ThrowsAsync<OperationCanceledException>(() => s.FinishAsync(Wav("merged")));
@@ -698,7 +698,7 @@ public class LiveDictationTests
         var s = new LiveDictationSession(
             (wav, ct) => Task.FromResult(Encoding.UTF8.GetString(wav)),
             _ => ++calls == 1 ? throw new InvalidOperationException("boom") : Task.FromResult(true));
-        s.Add(Wav("eins"), false);
+        s.Add(Wav("eins"), false, 0f);
         await s.DrainAsync();
         Assert.True(s.HasHeldText);
         s.RetryHeld();
