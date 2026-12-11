@@ -100,9 +100,9 @@ Lesehilfe: **fehlt** = Windows hat die Funktion, aber nicht diese Änderung (Gr�
 | #453 | Live: gesprochener Doppelpunkt trotz „Doppelgun“ | 4f82ae6 | schon da |  |
 | #454 | Einwilligung Bildschirmkontext schaltet Schalter nicht um | - | bewusst anders | Mac-Dialog, kein Gegenstück |
 | #456 | Standard-Prompts gestrafft | 86e3e07 | schon da |  |
-| #457 | Dictate Prompt: Planungsblock vor dem Einfügen entfernen | 27822b5 (TextCleanup.StripLeakedPlanning) | schon da | Abkürzungs-Fix #538 fehlt noch |
+| #457 | Dictate Prompt: Planungsblock vor dem Einfügen entfernen | 27822b5 (TextCleanup.StripLeakedPlanning) | schon da | Abkürzungs-Fix #538 kam mit PR #80 |
 | #458 | Nutzungslog: keine Testzeilen, Latenz | - | bewusst anders | §8 kein Nutzungslog |
-| #459 | Dictate Prompt: Antworten mit eigenen Anfrage-Labels oder Überlänge nicht einfügen; schlecht erkannte Anweisung ablehnen | ReplyGuards hat nur AnswerSuspiciouslyShort | fehlt | M, hoch (Schutz vor ~11 000 Zeichen Denktext über der Auswahl). Swift: DictatePromptGuards.swift, PromptConversationHistory.swift, SpeechErrorFormatter.swift. Alle Anbieter: Zeile beginnt mit „SELECTED TEXT FROM CLIPBOARD“/„VOICE INSTRUCTION:“ oder Länge > max(2000, 8×(Auswahl+Anweisung)) → wiederholbarer Fehler, nichts eingefügt. Nur lokaler Pfad: Anweisung < 3 Buchstaben oder SRT-Zeitstempel ablehnen; ≤5 Wörter mit ≥0,8 Ähnlichkeit zu genau einer eigenen Schnellanweisung ersetzen. |
+| #459 | Dictate Prompt: Antworten mit eigenen Anfrage-Labels oder Überlänge nicht einfügen; schlecht erkannte Anweisung ablehnen | DictatePromptGuards.cs (PromptReplyGuard, PromptInstructionGuard), DictationPipeline.GuardPromptReply vor RememberPrompt | erledigt (PR #80) | M, hoch (Schutz vor ~11 000 Zeichen Denktext über der Auswahl). Swift: DictatePromptGuards.swift, PromptConversationHistory.swift, SpeechErrorFormatter.swift. Alle Anbieter: Zeile beginnt mit „SELECTED TEXT FROM CLIPBOARD“/„VOICE INSTRUCTION:“ oder Länge > max(2000, 8×(Auswahl+Anweisung)) → wiederholbarer Fehler, nichts eingefügt. Nur lokaler Pfad: Anweisung < 3 Buchstaben oder SRT-Zeitstempel ablehnen; ≤5 Wörter mit ≥0,8 Ähnlichkeit zu genau einer eigenen Schnellanweisung ersetzen. |
 | #460 | Chat legt Termine/Aufgaben ohne Rückfrage an | - | bewusst anders | §8: keine Chat-Dienste |
 | #461 | Screenshot: Hinweis, wenn kein Speicherordner gewählt | - | bewusst anders | Windows speichert Screenshots nie in einen Ordner (nur Zwischenablage) |
 | #462 | Live: Mengenzahlen als Ziffern, GdB-Kleben | 2e0cdd4, 63e3c6e | schon da |  |
@@ -174,7 +174,7 @@ Lesehilfe: **fehlt** = Windows hat die Funktion, aber nicht diese Änderung (Gr�
 | #535 | Chat-Werkzeug-Richtlinien (Freigabe für forget_about_user …) | - | Feature fehlt auf Windows ganz | hängt an Chat-Werkzeugen (#424) |
 | #536 | Refactor: keyOwner | - | n/a (Mac-Tooling/Docs) |  |
 | #537 | Nutzungsdaten speichern: neu an, in der Tour | - | bewusst anders | §8 |
-| #538 | Planungsblock-Entfernung schneidet Antworten nicht an Abkürzungen an | TextCleanup.GluedAnswerStart schneidet an jedem Satzzeichen + Großbuchstabe | fehlt | S. Swift: LeakedThoughtStrip.swift (gluedAnswerStart: Wort davor ≥3 Zeichen, endet klein). „Task: Ship it to the U.S. office“ wird sonst „S. office“. |
+| #538 | Planungsblock-Entfernung schneidet Antworten nicht an Abkürzungen an | TextCleanup.IsGlueWord (Wort davor ≥3 Zeichen, endet klein oder Ziffer), Test in LeakedThoughtStripTests | erledigt (PR #80) | S. Swift: LeakedThoughtStrip.swift (gluedAnswerStart: Wort davor ≥3 Zeichen, endet klein). „Task: Ship it to the U.S. office“ wird sonst „S. office“. |
 | #539 | Refactor: isOwnAppFrontmost | - | n/a (Mac-Tooling/Docs) |  |
 | #540 | Refactor: ConsentToggleRow | - | n/a (Mac-Tooling/Docs) |  |
 | #541 | Refactor: ein Prompt-Startpfad | - | n/a (Mac-Tooling/Docs) |  |

@@ -4,7 +4,7 @@ namespace WhisperShortcut.Core;
 public static class FeedbackLinks
 {
     /// <summary>E-mail address for feedback.</summary>
-    public const string SupportEmail = "mgsgde@gmail.com";
+    public const string SupportEmail = "mail@magnus-goedde.de";
 
     /// <summary>Subject of the feedback mail.</summary>
     public static string EmailSubject(string appVersion) => $"Feedback zu WhisperShortcut ({appVersion})";
