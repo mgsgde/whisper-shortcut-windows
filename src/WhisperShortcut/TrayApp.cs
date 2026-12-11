@@ -1832,7 +1832,10 @@ internal sealed partial class TrayApp : ApplicationContext
         // (focus-steal prevention) stays "active" while the user works elsewhere. The window itself in
         // front counts as "focused" for the settings window; one in the background must not keep the hotkeys off.
         // Only a focused hotkey field turns them off (it records the combination); everywhere else they work.
-        bool recordingHotkeyField = f is { IsDisposed: false, Visible: true } && ClipboardPaster.ForegroundRoot() == f.Handle && f.RecordingHotkey;
+        var tour = _welcomeForm;
+        var front = ClipboardPaster.ForegroundRoot();
+        bool recordingHotkeyField = (f is { IsDisposed: false, Visible: true } && front == f.Handle && f.RecordingHotkey)
+            || (tour is { IsDisposed: false, Visible: true } && front == tour.Handle && tour.RecordingHotkey);
         bool wanted = Core.HotkeyPolicy.WantGlobalHotkeys(recordingHotkeyField, IsIdle);
         // Keys saved during a recording (Saved left them pending) are taken over once it is idle again.
         bool pendingWhileOn = wanted && _globalHotkeysOn && _hotkeyCheckPending && IsIdle;
@@ -1846,7 +1849,7 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             _hotkeys.UnregisterAll();
             _globalHotkeysOn = false;
-            Core.Log.Info("Hotkeys off: hotkey field in the settings window has the focus");
+            Core.Log.Info("Hotkeys off: a hotkey field (settings or tour) has the focus");
         }
     }
 
@@ -1926,9 +1929,11 @@ internal sealed partial class TrayApp : ApplicationContext
         };
         // Re-evaluate the global shortcuts when the tour comes to the front (see SyncGlobalHotkeys).
         form.Activated += (_, _) => _ui.Post(_ => SyncGlobalHotkeys(), null);
+        form.HotkeyFieldFocusChanged += () => { if (_welcomeForm == form) _ui.Post(_ => SyncGlobalHotkeys(), null); };
         form.FormClosed += (_, _) =>
         {
             if (_welcomeForm == form) _welcomeForm = null;
+            _ui.Post(_ => SyncGlobalHotkeys(), null); // closed while a hotkey field had the focus: the hotkeys come back
             if (_settingsAfterTour)
             {
                 _settingsAfterTour = false;

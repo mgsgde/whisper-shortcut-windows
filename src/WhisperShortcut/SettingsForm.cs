@@ -8,7 +8,7 @@ namespace WhisperShortcut;
 /// Allgemein, Konten, Diktieren, Dictate Prompt, Vorlagen, Bildschirmfoto, Claude & KI-Apps, Datenschutz & Berechtigungen, Über; the page on the right as
 /// rounded cards; every edit applies by itself (no Speichern, like the Mac). Light or dark follows Windows. German UI.
 /// </summary>
-internal sealed partial class SettingsForm : FastShowForm
+internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
 {
     private readonly Core.Settings _settings;
     private readonly OfflineEngine _offline;
@@ -2251,7 +2251,7 @@ internal sealed partial class SettingsForm : FastShowForm
     private string? BoxValue(Core.HotkeySlot slot) => BoxOf(slot)?.Value;
 
     /// <summary>The German wording of one conflict; the table knows the owners' names.</summary>
-    private static string KeyProblemText(Core.HotkeyConflict c)
+    internal static string KeyProblemText(Core.HotkeyConflict c)
     {
         var offender = c.Offender;
         bool template = offender.Action == Core.HotkeyAction.Template;
@@ -2263,7 +2263,7 @@ internal sealed partial class SettingsForm : FastShowForm
     }
 
     /// <summary>One field's key to the settings (Mac isEnabled: empty switches a shortcut off and keeps the key as the suggestion).</summary>
-    private static void StoreKey(Core.Settings s, Core.HotkeySlot slot, string box)
+    internal static void StoreKey(Core.Settings s, Core.HotkeySlot slot, string box)
     {
         if (!slot.HasSwitch) { slot.Set(s, Core.HotkeySlots.Normalize(box) ?? ""); return; }
         var (key, on) = StoredKey(box, slot.Get(s));
@@ -2445,13 +2445,6 @@ internal sealed partial class SettingsForm : FastShowForm
         _templateOwnKey.Focus();
     }
 
-    /// <summary>
-    /// Two of Ctrl/Alt/Shift, one of them Ctrl or Alt, or Alt+digit (Mac digits). Ctrl+V or Alt+F as a
-    /// global hotkey would take that key away from every program. Ctrl+Alt without Shift is AltGr on
-    /// German keyboards (Ctrl+Alt+Q would swallow every @). Rule: <see cref="Core.HotkeyText.IsSafe"/>.
-    /// </summary>
-    private static bool IsSafe(Hotkey hotkey) => hotkey.IsSafe;
-
     private void Warn(string text) =>
         MessageBox.Show(this, text, Core.AppIdentity.Current.DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
@@ -2472,128 +2465,11 @@ internal sealed partial class SettingsForm : FastShowForm
     }
 
     /// <summary>A hotkey field has the focus: the global hotkeys are off meanwhile (see TrayApp.SyncGlobalHotkeys).</summary>
-    internal bool RecordingHotkey => ActiveControl is HotkeyBox;
+    public bool RecordingHotkey => ActiveControl is HotkeyBox;
 
     /// <summary>A hotkey field got or lost the focus.</summary>
     internal event Action? HotkeyFieldFocusChanged;
 
-    /// <summary>Text box that records a key combination instead of text.</summary>
-    private sealed class HotkeyBox : TextBox
-    {
-        private readonly bool _allowEmpty;
+    void IHotkeyRecordingHost.HotkeyFieldFocusChanged() => HotkeyFieldFocusChanged?.Invoke();
 
-        public string Value { get; private set; }
-
-        /// <summary>The user recorded or removed a combination (not raised by <see cref="SetValue"/>).</summary>
-        public event Action? ValueChanged;
-
-        /// <param name="allowEmpty">Optional key (Vorlagen): Entf or Backspace removes it, the field then reads „Kein Kürzel“.</param>
-        public HotkeyBox(string stored, bool allowEmpty = false)
-        {
-            _allowEmpty = allowEmpty;
-            Value = stored;
-            Text = Hotkey.Display(stored);
-            ReadOnly = true;
-            ShortcutsEnabled = false;
-            TextAlign = HorizontalAlignment.Center;
-            if (allowEmpty) PlaceholderText = "Kein Kürzel";
-        }
-
-        /// <summary>
-        /// Shows another stored combination ("" = none), e.g. when a different template is selected.
-        /// <paramref name="notify"/>: also raise <see cref="ValueChanged"/> (a value taken over from the settings, not a template switch).
-        /// </summary>
-        public void SetValue(string stored, bool notify = false)
-        {
-            Value = stored;
-            Text = Hotkey.Display(stored);
-            if (notify) ValueChanged?.Invoke();
-        }
-
-        protected override bool IsInputKey(Keys keyData) => true;
-
-        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
-        {
-            // Alt combinations arrive here, not in OnKeyDown.
-            if (Focused && (keyData & Keys.Alt) != 0)
-            {
-                Apply(keyData & Keys.KeyCode, keyData & Keys.Modifiers);
-                return true;
-            }
-            return base.ProcessCmdKey(ref msg, keyData);
-        }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            e.SuppressKeyPress = true;
-            e.Handled = true;
-            if (e.KeyCode == Keys.Tab && e.Modifiers is Keys.None or Keys.Shift)
-            {
-                // Form-wide: the parent is the small field frame, where Tab would go nowhere.
-                FindForm()?.SelectNextControl(this, e.Modifiers == Keys.None, true, true, true);
-                return;
-            }
-            // Ctrl+Tab / Ctrl+PageDown belong to the settings pages, not to a new hotkey.
-            if (e.Modifiers.HasFlag(Keys.Control) && e.KeyCode is Keys.Tab or Keys.Next or Keys.PageUp)
-            {
-                e.SuppressKeyPress = false;
-                e.Handled = false;
-                return;
-            }
-            if (_allowEmpty && e.KeyCode is Keys.Delete or Keys.Back && e.Modifiers == Keys.None)
-            {
-                Value = "";
-                Text = "";
-                ValueChanged?.Invoke();
-                return;
-            }
-            Apply(e.KeyCode, e.Modifiers);
-        }
-
-        protected override void OnKeyUp(KeyEventArgs e)
-        {
-            // Released without a main key: show the stored combination again.
-            if (Text.EndsWith('+')) Text = Hotkey.Display(Value);
-        }
-
-        protected override void OnLeave(EventArgs e)
-        {
-            Text = Hotkey.Display(Value);
-            base.OnLeave(e);
-        }
-
-        // One place for all hotkey fields: the form tells the tray, which re-evaluates the global hotkeys.
-        protected override void OnGotFocus(EventArgs e)
-        {
-            base.OnGotFocus(e);
-            (FindForm() as SettingsForm)?.HotkeyFieldFocusChanged?.Invoke();
-        }
-
-        protected override void OnLostFocus(EventArgs e)
-        {
-            base.OnLostFocus(e);
-            (FindForm() as SettingsForm)?.HotkeyFieldFocusChanged?.Invoke();
-        }
-
-        private void Apply(Keys key, Keys modifiers)
-        {
-            var prefix = (modifiers.HasFlag(Keys.Control) ? "Strg+" : "") + (modifiers.HasFlag(Keys.Alt) ? "Alt+" : "")
-                + (modifiers.HasFlag(Keys.Shift) ? "Umschalt+" : "");
-            if (key is Keys.ControlKey or Keys.Menu or Keys.ShiftKey or Keys.LWin or Keys.RWin or Keys.None)
-            {
-                Text = prefix;
-                return;
-            }
-            var stored = (modifiers.HasFlag(Keys.Control) ? "Ctrl+" : "") + (modifiers.HasFlag(Keys.Alt) ? "Alt+" : "")
-                + (modifiers.HasFlag(Keys.Shift) ? "Shift+" : "") + key;
-            if (!Hotkey.TryParse(stored, out var parsed) || !IsSafe(parsed))
-            {
-                Text = "Bitte Strg+Umschalt+… verwenden";
-                return;
-            }
-            Value = parsed.ToString();
-            Text = parsed.ToDisplayString();
-            ValueChanged?.Invoke();
-        }
-    }
 }
