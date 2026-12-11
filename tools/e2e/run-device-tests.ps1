@@ -308,6 +308,7 @@ namespace WswE2e {
 # ---------------------------------------------------------------- log + task helpers
 
 $script:Results = @()
+$script:StartErrors = [ordered]@{}
 $script:ReportFile = $null
 $script:Notepad = $null
 $script:NotepadHwnd = [IntPtr]::Zero
@@ -606,6 +607,11 @@ function Write-Report {
       $o.Add('```')
     }
   }
+  foreach ($k in $script:StartErrors.Keys) {
+    $o.Add(''); $o.Add("## Fehler beim Start ($k)"); $o.Add(''); $o.Add('```')
+    foreach ($l in $script:StartErrors[$k]) { $o.Add($l) }
+    $o.Add('```')
+  }
   [IO.File]::WriteAllText($script:ReportFile, ($o -join "`r`n"), $Utf8NoBom)
   Write-Host "Bericht: $($script:ReportFile)"
 }
@@ -700,23 +706,30 @@ try {
       [void](Invoke-TestTask 'start' $settingsObj)
       $script:TestStarted = $true
       $sw = [Diagnostics.Stopwatch]::StartNew()
-      $sawStart = $false; $sawWatch = $false; $sawVad = $false
-      while ($sw.Elapsed.TotalSeconds -lt 120 -and -not $sawVad) {
+      $sawStart = $false; $sawWatch = $false; $sawReady = $false; $startErrs = @()
+      while ($sw.Elapsed.TotalSeconds -lt 120 -and -not $sawReady) {
         $lines = (Read-LogLines $n0).Lines
         $i0 = -1
         for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match ' INFO Start ') { $i0 = $i } }
         if ($i0 -ge 0) {
           $sawStart = $true
+          $startErrs = @()
           for ($i = $i0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -match 'TEST-MIC: watching') { $sawWatch = $true }
-            if ($sawWatch -and $lines[$i] -match 'SPEECH-GATE: Silero VAD ready') { $sawVad = $true }
+            if ($sawWatch -and $lines[$i] -match 'SPEECH-GATE: Silero VAD ready|Chat window built in advance') { $sawReady = $true }
+            if ($lines[$i] -match ' ERROR ') { $startErrs += [string]$lines[$i] }
           }
         }
-        if (-not $sawVad) { Start-Sleep -Milliseconds 500 }
+        if (-not $sawReady) { Start-Sleep -Milliseconds 500 }
       }
+      foreach ($se in $startErrs) {
+        $seT = $se; if ($seT.Length -gt 300) { $seT = $seT.Substring(0, 300) }
+        Write-Host "WARN Start-Fehler: $seT"
+      }
+      if ($startErrs.Count -gt 0) { $script:StartErrors[$pn] = @($startErrs | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0, 300) } else { $_ } }) }
       if (-not $sawStart) { $profileOk = $false; $setupMsg = 'Testkopie hat nicht gestartet (keine "Start"-Zeile im Dev-Log)' }
       elseif (-not $sawWatch) { $profileOk = $false; $setupMsg = 'Dieser Build hat kein Testmikrofon (TEST-MIC: watching fehlt)' }
-      elseif (-not $sawVad) { $profileOk = $false; $setupMsg = 'Silero VAD wurde nicht bereit (120 s)' }
+      elseif (-not $sawReady) { $profileOk = $false; $setupMsg = 'Testkopie wurde nicht bereit (120 s)' }
     }
     catch { $profileOk = $false; $setupMsg = $_.Exception.Message }
 
