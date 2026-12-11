@@ -56,13 +56,13 @@ public class SettingsAdvisorTests
         using var s = new McpStack();
         s.Settings.AutoPaste = true;
         s.Host.AutoStartEnabled = null;
-        s.Settings.Dictate = s.Settings.Dictate with { Engine = Engine.Gemini, Gemini = "gemini-3.8-flash", OpenAi = "gpt-4o-mini-transcribe" };
+        s.Settings.Dictate = s.Settings.Dictate with { Engine = Engine.Gemini, Gemini = "gemini-3.5-flash-lite", OpenAi = "gpt-4o-mini-transcribe" };
         var f = Assert.Single(Candidates(s));
         Assert.Equal("dictation.transcription_model", f.Id);
         Assert.Equal(FindingPriority.Optional, f.Priority);
         var dflt = GeminiModels.Transcription.Single(m => m.Id == Settings.DefaultTranscriptionModel).Name;
         Assert.Equal(dflt, f.Recommended);
-        Assert.Equal("Gemini 3.8 Flash", f.Current);
+        Assert.Equal("Gemini 3.5 Flash-Lite", f.Current);
         Assert.Equal($"Empfohlen ist {dflt}.", f.Benefit);
         Assert.Equal(Settings.DefaultTranscriptionModel, f.Fix.Value!.GetValue<string>());
     }
@@ -85,7 +85,7 @@ public class SettingsAdvisorTests
     {
         using var s = new McpStack();
         s.Settings.AutoPaste = false;
-        s.Settings.Dictate = s.Settings.Dictate with { Gemini = "gemini-3.8-flash" };
+        s.Settings.Dictate = s.Settings.Dictate with { Gemini = "gemini-3.5-flash-lite" };
         s.Settings.DictateSystemPrompt = "Wenn ich Text markiere, formuliere ihn um.";
         var order = Ids(SettingsAdvisor.Review(s.Catalog, s.Settings, new ImproveState(null)).Findings);
         // recommended (table order) before optional
@@ -105,7 +105,7 @@ public class SettingsAdvisorTests
         s.Settings.AutoPaste = true;
         s.Host.AutoStartEnabled = null;
         var state = new ImproveState(null);
-        s.Settings.Dictate = s.Settings.Dictate with { Gemini = "gemini-3.8-flash" };
+        s.Settings.Dictate = s.Settings.Dictate with { Gemini = "gemini-3.1-flash-lite" };
 
         var first = SettingsAdvisor.Review(s.Catalog, s.Settings, state);
         Assert.Equal(new[] { "dictation.transcription_model" }, Ids(first.Findings));
@@ -124,7 +124,7 @@ public class SettingsAdvisorTests
         s.Settings.AutoPaste = true;
         s.Host.AutoStartEnabled = null;
         var state = new ImproveState(null);
-        s.Settings.Dictate = s.Settings.Dictate with { Gemini = "gemini-3.8-flash" };
+        s.Settings.Dictate = s.Settings.Dictate with { Gemini = "gemini-3.5-flash-lite" };
         Assert.Single(SettingsAdvisor.FindingsWithoutSideEffects(s.Catalog, s.Settings, state));
         Assert.Single(SettingsAdvisor.FindingsWithoutSideEffects(s.Catalog, s.Settings, state));
     }
