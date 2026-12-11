@@ -479,14 +479,18 @@ public static class TextCleanup
     /// of nothing, e.g. "sabaki.dance" for a silent tail). Unchanged otherwise, and when the duration
     /// or the glossary is unknown.
     /// </summary>
-    public static string DiscardGlossaryEcho(string text, double audioSeconds, IReadOnlyList<string> glossaryTerms)
+    public static string DiscardGlossaryEcho(string text, double audioSeconds, IReadOnlyList<string> glossaryTerms) =>
+        DiscardGlossaryEcho(text, audioSeconds, GlossaryIndex.FromTerms(glossaryTerms));
+
+    /// <inheritdoc cref="DiscardGlossaryEcho(string, double, IReadOnlyList{string})"/>
+    public static string DiscardGlossaryEcho(string text, double audioSeconds, GlossaryIndex glossary)
     {
         var trimmed = text.Trim();
-        if (trimmed.Length == 0 || glossaryTerms.Count == 0) return text;
+        if (trimmed.Length == 0 || glossary.Terms.Count == 0) return text;
 
         // Two or more different terms and nothing else is a list read off the prompt, however long
         // the recording ("Goedde ramipril." for 2 s of silence passes the length floor below).
-        if (IsPureGlossaryList(trimmed, glossaryTerms))
+        if (IsPureGlossaryList(trimmed, glossary))
         {
             Log.Error($"Discarding glossary-echo transcript ({trimmed.Length} chars, a list of glossary terms only)");
             return "";
@@ -498,14 +502,13 @@ public static class TextCleanup
         var minPlausible = audioSeconds * 3.0;
         if (!(trimmed.Length < minPlausible)) return text;
 
-        var folded = new HashSet<string>(glossaryTerms.SelectMany(EchoWords), StringComparer.Ordinal);
         var words = EchoWords(trimmed).ToList();
         // Mac 63ded84b (#261): connectors ("und", "and", ...) are neutral, but at least one real term must remain.
-        if (words.Count == 0 || !words.All(w => folded.Contains(w) || EchoConnectors.Contains(w))
-            || !words.Any(folded.Contains)) return text;
+        if (words.Count == 0 || !words.All(w => glossary.HasWord(w) || EchoConnectors.Contains(w))
+            || !words.Any(glossary.HasWord)) return text;
         // Stricter than Mac: with a connector inside, "Ramipril und Goedde" (two terms) is ordinary speech;
         // only a list of 3+ distinct terms counts as an echo.
-        if (words.Any(EchoConnectors.Contains) && DistinctTermCount(words, glossaryTerms) < MinTermsWithConnectors) return text;
+        if (words.Any(EchoConnectors.Contains) && DistinctTermCount(words, glossary) < MinTermsWithConnectors) return text;
 
         Log.Error($"Discarding glossary-echo transcript ({trimmed.Length} chars from {audioSeconds:F1}s audio, min plausible {minPlausible:F0}, all words are glossary terms)");
         return "";
@@ -517,16 +520,16 @@ public static class TextCleanup
     /// makes it speech. Connector words ("und", "and", "mit", ...) between terms are neutral (Mac 63ded84b,
     /// #261: "Claude Code, MCP und Bachata." is an echo); a text of connectors only is not a list.
     /// </summary>
-    public static bool IsPureGlossaryList(string text, IReadOnlyList<string> glossaryTerms)
-    {
-        var termIndexByWord = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var t = 0; t < glossaryTerms.Count; t++)
-            foreach (var w in EchoWords(glossaryTerms[t])) termIndexByWord.TryAdd(w, t);
+    public static bool IsPureGlossaryList(string text, IReadOnlyList<string> glossaryTerms) =>
+        IsPureGlossaryList(text, GlossaryIndex.FromTerms(glossaryTerms));
 
+    /// <inheritdoc cref="IsPureGlossaryList(string, IReadOnlyList{string})"/>
+    public static bool IsPureGlossaryList(string text, GlossaryIndex glossary)
+    {
         var distinct = new HashSet<int>();
         foreach (var w in EchoWords(text))
         {
-            if (termIndexByWord.TryGetValue(w, out var idx)) { distinct.Add(idx); continue; }
+            if (glossary.TermOfWord(w) is { } idx) { distinct.Add(idx); continue; }
             if (EchoConnectors.Contains(w)) continue;
             return false;
         }
@@ -537,13 +540,8 @@ public static class TextCleanup
 
     private const int MinTermsWithConnectors = 3;
 
-    private static int DistinctTermCount(IEnumerable<string> words, IReadOnlyList<string> glossaryTerms)
-    {
-        var termIndexByWord = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var t = 0; t < glossaryTerms.Count; t++)
-            foreach (var w in EchoWords(glossaryTerms[t])) termIndexByWord.TryAdd(w, t);
-        return words.Where(termIndexByWord.ContainsKey).Select(w => termIndexByWord[w]).Distinct().Count();
-    }
+    private static int DistinctTermCount(IEnumerable<string> words, GlossaryIndex glossary) =>
+        words.Select(glossary.TermOfWord).Where(i => i != null).Distinct().Count();
 
     /// <summary>
     /// Strips a glossary list the model appended after an otherwise correct dictation (Mac b64a814b, #436).
@@ -557,12 +555,16 @@ public static class TextCleanup
     /// pairs, so a keywords-order echo with one wrap-around goes); a single term only when the run is exactly
     /// that one term and the head has 5+ words.
     /// </summary>
-    public static string StripTrailingGlossaryEcho(string text, IReadOnlyList<string> glossaryTerms)
+    public static string StripTrailingGlossaryEcho(string text, IReadOnlyList<string> glossaryTerms) =>
+        StripTrailingGlossaryEcho(text, GlossaryIndex.FromTerms(glossaryTerms));
+
+    /// <inheritdoc cref="StripTrailingGlossaryEcho(string, IReadOnlyList{string})"/>
+    public static string StripTrailingGlossaryEcho(string text, GlossaryIndex glossary)
     {
-        if (glossaryTerms.Count == 0 || text.Length == 0) return text;
+        if (glossary.Terms.Count == 0 || text.Length == 0) return text;
 
         var tokens = EchoTokens(text);
-        var run = TrailingTermRun(tokens.Select(t => t.Folded).ToList(), glossaryTerms);
+        var run = TrailingTermRun(tokens.Select(t => t.Folded).ToList(), glossary);
         if (run.Count == 0) return text;
 
         var runWordCount = run.Sum(m => m.WordCount);
@@ -574,7 +576,7 @@ public static class TextCleanup
 
         var distinct = run.Select(m => m.Index).Distinct().Count();
         var singleTermEcho = run.Count == 1
-            && runWordCount == EchoWords(glossaryTerms[run[0].Index]).Count()
+            && runWordCount == glossary.WordCountOfTerm(run[0].Index)
             && runStartWord >= MinHeadWordsForSingleTermEcho;
         if (!((distinct >= 2 && IsGlossaryOrdered(run.Select(m => m.Index).ToList())) || singleTermEcho))
             return text;
@@ -608,42 +610,26 @@ public static class TextCleanup
         return tokens;
     }
 
-    // Folded term words -> first glossary index; the first entry wins when two terms fold alike.
-    private static (Dictionary<string, int> ByWords, int MaxWords) GlossaryTermLookup(IReadOnlyList<string> glossaryTerms)
-    {
-        var byWords = new Dictionary<string, int>(StringComparer.Ordinal);
-        var maxWords = 0;
-        for (var t = 0; t < glossaryTerms.Count; t++)
-        {
-            var words = EchoWords(glossaryTerms[t]).ToList();
-            if (words.Count == 0) continue;
-            byWords.TryAdd(string.Join(' ', words), t);
-            maxWords = Math.Max(maxWords, words.Count);
-        }
-        return (byWords, maxWords);
-    }
-
     // Longest glossary term ending at word `end` (inclusive).
-    private static EchoMatch? LongestTermEndingAt(int end, IReadOnlyList<string> words, Dictionary<string, int> lookup, int maxWords)
+    private static EchoMatch? LongestTermEndingAt(int end, IReadOnlyList<string> words, GlossaryIndex glossary)
     {
         EchoMatch? best = null;
-        for (var count = 1; count <= Math.Min(maxWords, end + 1); count++)
-            if (lookup.TryGetValue(string.Join(' ', words.Skip(end - count + 1).Take(count)), out var idx))
+        for (var count = 1; count <= Math.Min(glossary.MaxPhraseWords, end + 1); count++)
+            if (glossary.TryTermOfPhrase(string.Join(' ', words.Skip(end - count + 1).Take(count)), out var idx))
                 best = new EchoMatch(idx, count);
         return best;
     }
 
     // Suffix of longest terms ending at the last word; stops at the first word that ends no term
     // (connectors are not skipped). Indices in text order.
-    private static List<EchoMatch> TrailingTermRun(IReadOnlyList<string> words, IReadOnlyList<string> glossaryTerms)
+    private static List<EchoMatch> TrailingTermRun(IReadOnlyList<string> words, GlossaryIndex glossary)
     {
         var matches = new List<EchoMatch>();
-        var (lookup, maxWords) = GlossaryTermLookup(glossaryTerms);
-        if (words.Count == 0 || maxWords == 0) return matches;
+        if (words.Count == 0 || glossary.MaxPhraseWords == 0) return matches;
         var end = words.Count - 1;
         while (end >= 0)
         {
-            var match = LongestTermEndingAt(end, words, lookup, maxWords);
+            var match = LongestTermEndingAt(end, words, glossary);
             if (match is null) break;
             matches.Add(match.Value);
             end -= match.Value.WordCount;
@@ -756,7 +742,7 @@ public static class TextCleanup
 
     // Words split on anything that is not a letter or digit, folded like the glossary parse.
     // NFC first so a decomposed "o" + umlaut stays one letter.
-    private static IEnumerable<string> EchoWords(string s)
+    internal static IEnumerable<string> EchoWords(string s)
     {
         var sb = new StringBuilder();
         foreach (var c in s.Normalize(NormalizationForm.FormC))

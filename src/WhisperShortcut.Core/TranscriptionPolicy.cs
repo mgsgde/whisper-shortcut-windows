@@ -58,13 +58,12 @@ public readonly record struct TranscriptionPolicy(bool GlossaryBackstops, bool E
     /// then a spelling the user rejected (<c>Claude CLI (not "Cloud CLI")</c>) is corrected and a name written the common way
     /// is set to the glossary spelling. Without <see cref="GlossaryBackstops"/> the text is returned as is.
     /// </summary>
-    public string ApplyBackstops(string raw, IReadOnlyList<string> glossary)
-    {
-        if (!GlossaryBackstops) return raw;
-        var stripped = EchoStrip ? TextCleanup.StripTrailingGlossaryEcho(raw, GlossaryPrompt.EchoTerms(glossary)) : raw;
-        var corrected = GlossaryPrompt.CorrectRejectedSpellings(stripped, glossary);
-        return GlossaryPrompt.ApplyTermSpellings(corrected, GlossaryPrompt.EchoTerms(glossary));
-    }
+    public string ApplyBackstops(string raw, GlossaryIndex glossary) =>
+        GlossaryBackstops ? Core.GlossaryBackstops.Apply(raw, glossary, EchoStrip) : raw;
+
+    /// <inheritdoc cref="ApplyBackstops(string, GlossaryIndex)"/>
+    public string ApplyBackstops(string raw, IReadOnlyList<string> glossary) =>
+        GlossaryBackstops ? ApplyBackstops(raw, new GlossaryIndex(glossary.ToList())) : raw;
 
     /// <summary>The punctuation mode to transcribe with: the stored one where the policy takes it and <paramref name="engine"/> is on this PC, else automatic.</summary>
     public PunctuationMode Punctuation(PunctuationMode stored, Engine engine) =>

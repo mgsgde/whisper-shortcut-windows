@@ -1552,10 +1552,15 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             var speech = _engines.Speech(step);
             policy = policy.ForGlossarySent(speech.SendsGlossary(policy.SendKeywords));
-            raw = await Core.OnlineTranscription.TranscribeAsync(speech, wav, _settings.Glossary.ToList(), policy, ct);
+            raw = await Core.OnlineTranscription.TranscribeAsync(speech, wav, _settings.Glossary, policy, ct, CurrentGlossary());
         }
-        return policy.ApplyBackstops(raw, _settings.Glossary.ToList());
+        return policy.ApplyBackstops(raw, CurrentGlossary());
     }
+
+    // One index per glossary list: Settings.Glossary is copy-on-write, so a term added during a run is seen by the
+    // next call (the text that comes back from the recognizer is checked against the glossary as it is then).
+    private readonly Core.GlossaryIndexCache _glossaryIndex = new();
+    private Core.GlossaryIndex CurrentGlossary() => _glossaryIndex.For(_settings.Glossary);
 
     private static EngineStep StepFor(Core.TranscribePurpose purpose) =>
         purpose == Core.TranscribePurpose.MeetingChunk ? EngineStep.Meeting : EngineStep.Dictation;
@@ -1574,7 +1579,7 @@ internal sealed partial class TrayApp : ApplicationContext
     /// <summary>The glossary backstops the purpose's policy asks for, on text that was not transcribed here (a live piece, the test sentence).</summary>
     private string Backstops(Core.TranscribePurpose purpose, string raw)
     {
-        return Core.TranscriptionPolicy.For(purpose, SpeechEngineFor(purpose)).ApplyBackstops(raw, _settings.Glossary.ToList());
+        return Core.TranscriptionPolicy.For(purpose, SpeechEngineFor(purpose)).ApplyBackstops(raw, CurrentGlossary());
     }
 
     /// <summary>

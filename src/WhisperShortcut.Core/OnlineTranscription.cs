@@ -12,11 +12,12 @@ public static class OnlineTranscription
     /// request, a long quiet head or tail is cut off (the energy gate above stays first).
     /// </summary>
     public static Task<string> TranscribeAsync(ISpeechProvider speech, byte[] wav, IReadOnlyList<string> glossary,
-        TranscriptionPolicy policy, CancellationToken ct)
+        TranscriptionPolicy policy, CancellationToken ct, GlossaryIndex? glossaryIndex = null)
     {
         // Mac R287: a model that was not handed the glossary cannot echo it; its glossary-only answer is real speech.
         var echoCheck = speech.SendsGlossary(policy.SendKeywords);
-        var echoTerms = GlossaryPrompt.EchoTerms(glossary);
+        // One index for the whole take: what the model is given and what the echo gate compares with.
+        glossaryIndex ??= new GlossaryIndex(glossary.ToList());
         return ChunkedTranscription.TranscribeAsync(
             speech.SplitForUpload(wav),
             async (piece, c) =>
@@ -36,7 +37,7 @@ public static class OnlineTranscription
                 var text = await speech.TranscribeAsync(chunk, glossary, policy.SendKeywords, c);
                 if (!echoCheck
                     || text.Trim().Length == 0
-                    || TextCleanup.DiscardGlossaryEcho(text, Wav.DurationSeconds(chunk), echoTerms).Length > 0)
+                    || TextCleanup.DiscardGlossaryEcho(text, Wav.DurationSeconds(chunk), glossaryIndex).Length > 0)
                     return text;
                 Log.Info("Dictate: glossary echo discarded, asking again without the glossary");
                 return await speech.TranscribeAsync(chunk, Array.Empty<string>(), c);
