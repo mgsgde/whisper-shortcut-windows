@@ -15,7 +15,7 @@ namespace WhisperShortcut;
 /// </summary>
 internal sealed class MeetingAudioCapture : IDisposable
 {
-    private const int TargetRate = 16000;
+    private const int TargetRate = Core.CaptureFormat.SampleRate;
     private const int NoEndpointHResult = unchecked((int)0x80070490); // E_NOTFOUND: no audio endpoint
 
     private readonly string? _microphone;
@@ -24,8 +24,7 @@ internal sealed class MeetingAudioCapture : IDisposable
     private readonly SystemAudioBuffer _system = new(TargetRate);
     private readonly object _gate = new();
 
-    private WaveInEvent? _waveIn;
-    private TaskCompletionSource? _micStopped;
+    private MicCapture? _mic;
     private WasapiLoopbackCapture? _loopback;
     private StreamResampler? _resampler;
     private int _loopbackChannels;
@@ -63,7 +62,7 @@ internal sealed class MeetingAudioCapture : IDisposable
     /// <summary>Peak of the last mixed buffer, 0..1. Read from the UI thread, hence volatile.</summary>
     public float Level => _level;
 
-    /// <summary>Raised (on a background thread) when the microphone stops with a device error.</summary>
+    /// <summary>Raised (on a background thread) when the microphone is lost: a device error, a stop nobody asked for, or no audio for 3 s. Never for a stop via <see cref="Stop"/>.</summary>
     public event Action? DeviceLost;
 
     /// <summary>
@@ -75,39 +74,6 @@ internal sealed class MeetingAudioCapture : IDisposable
         _stopped = false;
         _rebuild = SystemAudioRebuild.Idle;
         _loopbackDied = false;
-        _micStopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        // NAudio's WaveInEvent captures SynchronizationContext.Current in its constructor and posts
-        // RecordingStopped to it. Stop() blocks the UI thread on _micStopped, so with the UI context the
-        // handler could only run after the 2 s wait timed out. Create it without a context so the handler
-        // runs on the capture thread.
-        WaveInEvent waveIn;
-        var previousContext = SynchronizationContext.Current;
-        SynchronizationContext.SetSynchronizationContext(null);
-        try
-        {
-            waveIn = new WaveInEvent
-            {
-                DeviceNumber = Microphones.DeviceNumber(_microphone),
-                WaveFormat = new WaveFormat(TargetRate, 16, 1),
-                BufferMilliseconds = 50,
-            };
-        }
-        finally
-        {
-            SynchronizationContext.SetSynchronizationContext(previousContext);
-        }
-        waveIn.DataAvailable += OnMicData;
-        waveIn.RecordingStopped += (_, e) =>
-        {
-            _micStopped?.TrySetResult();
-            if (e.Exception != null && !_stopped)
-            {
-                Log.Error($"Meeting: microphone stopped by device error ({e.Exception.GetType().Name})");
-                DeviceLost?.Invoke();
-            }
-        };
-        _waveIn = waveIn;
-
         // Notifications before the first loopback, so a device change during start is not missed.
         // The loopback goes first so the mixer already has system audio when the first mic buffer arrives.
         // _restarting makes a stop that lands during this start count as a failed start (retried below)
@@ -135,12 +101,12 @@ internal sealed class MeetingAudioCapture : IDisposable
 
         try
         {
-            waveIn.StartRecording();
+            var mic = MicCapture.Open(_microphone, 50, OnMicData);
+            _mic = mic;
+            mic.Lost += OnMicLost;
         }
         catch (Exception e)
         {
-            waveIn.Dispose();
-            _waveIn = null;
             lock (_gate)
             {
                 _stopped = true;
@@ -148,6 +114,7 @@ internal sealed class MeetingAudioCapture : IDisposable
             }
             StopNotifications();
             StopLoopback();
+            if (e is MicrophoneUnavailableException) throw;
             throw new MicrophoneUnavailableException(e);
         }
     }
@@ -161,22 +128,24 @@ internal sealed class MeetingAudioCapture : IDisposable
             _stopped = true;
             _rebuildGeneration++; // drops a rebuild that is waiting or about to start
         }
+        var mic = _mic;
+        _mic = null;
+        // Before anything slow: a stop the user asked for is never a lost device.
+        mic?.BeginUserStop();
         StopNotifications();
         StopLoopback();
-        var waveIn = _waveIn;
-        _waveIn = null;
-        if (waveIn != null)
+        if (mic != null)
         {
             try
             {
-                waveIn.StopRecording();
-                _micStopped?.Task.Wait(2000);
+                mic.Stop();
+                mic.Stopped.Wait(2000);
             }
             catch (Exception e)
             {
                 Log.Warn($"Meeting: stopping the microphone failed ({e.GetType().Name})");
             }
-            waveIn.Dispose();
+            mic.Dispose();
         }
         _level = 0;
         _system.Clear();
@@ -540,12 +509,20 @@ internal sealed class MeetingAudioCapture : IDisposable
         }
     }
 
-    private void OnMicData(object? sender, WaveInEventArgs e)
+    private void OnMicLost()
     {
-        var count = e.BytesRecorded / 2;
+        // MicCapture never reports a stop the user asked for; this also covers a stop racing the report.
+        if (_stopped) return;
+        Log.Error("Meeting: microphone lost, ending the meeting");
+        DeviceLost?.Invoke();
+    }
+
+    private void OnMicData(byte[] buffer, int bytes)
+    {
+        var count = bytes / 2;
         if (count == 0) return;
         var samples = new short[count];
-        Buffer.BlockCopy(e.Buffer, 0, samples, 0, count * 2);
+        Buffer.BlockCopy(buffer, 0, samples, 0, count * 2);
 
         if (_systemActive)
         {
@@ -554,13 +531,7 @@ internal sealed class MeetingAudioCapture : IDisposable
             MeetingAudioMixer.MixInto(samples, system);
         }
 
-        var peak = 0;
-        foreach (var s in samples)
-        {
-            var a = Math.Abs((int)s);
-            if (a > peak) peak = a;
-        }
-        _level = peak / 32768f;
+        _level = Pcm16.Peak(samples) / 32768f;
         _onSamples(samples);
     }
 }
