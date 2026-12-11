@@ -57,6 +57,16 @@ public sealed class WelcomeWindowTests : IDisposable
         });
     }
 
+    /// <summary>Mac RealKeyTryItCopy.freeInstruction: the single key first (Fn there, right Ctrl here), then the shortcut.</summary>
+    [Fact]
+    public void TryInstruction_NamesTheKeyTheUserWillPress()
+    {
+        Assert.StartsWith("Drück die rechte Strg-Taste, sprich einen Satz", WelcomeForm.TryInstruction(rightCtrl: true, capsLock: true, "Alt+D1"));
+        Assert.Contains("gleichzeitig, sprich einen Satz und drück die Tasten dann noch einmal", WelcomeForm.TryInstruction(rightCtrl: false, capsLock: false, "Alt+D1"));
+        Assert.Contains("„Diktieren“", WelcomeForm.TryInstruction(rightCtrl: false, capsLock: false, ""));
+        Assert.StartsWith("Drück die Feststelltaste, sprich einen Satz", WelcomeForm.TryInstruction(rightCtrl: false, capsLock: true, "Alt+D1"));
+    }
+
     /// <summary>The first screen offers both ways to use the app and starts on "Nur Diktat" (Mac WelcomeModeChoiceStep, prefilled).</summary>
     [Fact]
     public void Intro_ShowsBothCards_NurDiktatSelected()
