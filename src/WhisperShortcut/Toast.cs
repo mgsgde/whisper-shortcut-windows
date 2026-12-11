@@ -1,5 +1,4 @@
 using System.Drawing.Drawing2D;
-using System.Drawing.Text;
 
 namespace WhisperShortcut;
 
@@ -13,7 +12,7 @@ namespace WhisperShortcut;
 /// popups. A click elsewhere on the card closes it. Never takes focus, so a paste in the user's window is not disturbed.
 /// One notice at a time: a new one replaces the one on screen.
 /// </summary>
-internal sealed class Toast : OverlayForm
+internal sealed class Toast : LayeredCard
 {
     /// <summary>Mac notificationDuration: success and info.</summary>
     public static readonly TimeSpan InfoShown = TimeSpan.FromSeconds(3);
@@ -28,18 +27,9 @@ internal sealed class Toast : OverlayForm
     /// <summary>After the pointer leaves the card, it stays at least this long (time to read the last line).</summary>
     public static readonly TimeSpan HoverGrace = TimeSpan.FromSeconds(2);
 
-    private static readonly string BodyFace =
-        FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+    private static readonly string BodyFace = Pick("Segoe UI Variable Text", "Segoe UI");
 
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 33 };
-    private readonly StringFormat _line = new(StringFormat.GenericTypographic)
-    {
-        Trimming = StringTrimming.EllipsisCharacter,
-        FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip,
-    };
-    private readonly StringFormat _wrap = new(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisWord };
     private Font? _titleFont, _bodyFont, _buttonFont;
-    private int _fontDpi;
 
     private string _title = "", _text = "";
     private string? _actionLabel;
@@ -50,28 +40,21 @@ internal sealed class Toast : OverlayForm
 
     /// <summary>Mac: every error popup ends with „Problem melden …“ (PopupNotificationWindow.reportProblemClicked).</summary>
     public const string ReportLabel = "Problem melden …";
-    private DateTime _appearStart;
-    private DateTime? _until, _fadeStart;
+    private DateTime? _until;
     private Point _basePos;
     // Hit areas in client coordinates, set while painting.
     private RectangleF _actionRect, _reportRect, _closeRect;
     private enum Hot { None, Action, Report, Close }
     private Hot _hot;
-    // The last frame drawn showed the card at rest: until it fades, nothing on it moves (hover redraws itself).
-    private bool _settled;
 
     /// <summary>Screen bounds of the recording overlay while it is visible (the notice then sits above it), else null.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Func<Rectangle?>? AvoidBounds { get; set; }
 
-    public Toast() : base(layered: true, clickThrough: false)
+    public Toast() : base(clickThrough: false, measureTrailingSpaces: false)
     {
         AccessibleRole = AccessibleRole.Alert;
-        _timer.Tick += (_, _) => OnTick();
     }
-
-    protected override void OnPaint(PaintEventArgs e) { }
-    protected override void OnPaintBackground(PaintEventArgs e) { }
 
     private static bool Hc => SystemInformation.HighContrast;
 
@@ -101,7 +84,7 @@ internal sealed class Toast : OverlayForm
         _onAction = onAction;
         _onReport = kind == ToolTipIcon.Error ? onReport : null;
         _actionLabel = onAction == null ? null : string.IsNullOrWhiteSpace(actionLabel) ? "Öffnen" : actionLabel;
-        _fadeStart = null;
+        FadeStart = null;
         _hot = Hot.None;
         var life = Lifetime(kind, onAction != null);
         _until = life == null ? null : DateTime.UtcNow + life.Value;
@@ -109,7 +92,7 @@ internal sealed class Toast : OverlayForm
 
         using var probe = LayeredWindow.NewBitmap(1, 1);
         using var pg = Graphics.FromImage(probe);
-        Configure(pg);
+        ConfigureText(pg);
         float s = S;
         int m = (int)Math.Ceiling(ShadowMargin * s);
         var card = CardSize(pg);
@@ -126,11 +109,10 @@ internal sealed class Toast : OverlayForm
         };
         if (!Visible)
         {
-            _appearStart = DateTime.UtcNow;
+            AppearStart = DateTime.UtcNow;
             Show();
         }
-        _settled = false;
-        _timer.Start();
+        StartFrames();
         Redraw();
     }
 
@@ -156,28 +138,16 @@ internal sealed class Toast : OverlayForm
 
     public void Dismiss()
     {
-        _timer.Stop();
-        _fadeStart = null;
+        StopFrames();
+        FadeStart = null;
         if (Visible) Hide();
     }
 
-    private void EnsureFonts()
+    protected override void BuildFonts()
     {
-        if (_titleFont != null && _fontDpi == DeviceDpi) return;
-        _titleFont?.Dispose();
-        _bodyFont?.Dispose();
-        _buttonFont?.Dispose();
-        _fontDpi = DeviceDpi;
-        _titleFont = new Font("Segoe UI Semibold", 14.5f * S, FontStyle.Regular, GraphicsUnit.Pixel);
-        _bodyFont = new Font(BodyFace, 12.5f * S, FontStyle.Regular, GraphicsUnit.Pixel);
-        _buttonFont = new Font("Segoe UI Semibold", 12.5f * S, FontStyle.Regular, GraphicsUnit.Pixel);
-    }
-
-    private static void Configure(Graphics g)
-    {
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        _titleFont = NewFont("Segoe UI Semibold", 14.5f);
+        _bodyFont = NewFont(BodyFace, 12.5f);
+        _buttonFont = NewFont("Segoe UI Semibold", 12.5f);
     }
 
     /// <summary>True when the title opens with a symbol or emoji („❌ Ungültiger Schlüssel“), not a letter or digit.</summary>
@@ -195,7 +165,7 @@ internal sealed class Toast : OverlayForm
     private float BodyHeight(Graphics g)
     {
         float line = _bodyFont!.GetHeight(g);
-        float h = g.MeasureString(_text, _bodyFont, new SizeF(BodyWidth, 2000), _wrap).Height;
+        float h = g.MeasureString(_text, _bodyFont, new SizeF(BodyWidth, 2000), Wrap).Height;
         return Math.Min(h, line * MaxLines);
     }
 
@@ -209,30 +179,27 @@ internal sealed class Toast : OverlayForm
     /// <summary>For the UI tests: one animation frame, as the 33 ms timer runs it.</summary>
     internal void TickForTests() => OnTick();
 
-    private void OnTick()
+    protected override void OnTick()
     {
         var now = DateTime.UtcNow;
         // The pointer on the card holds it, even mid-fade (better than the Mac, whose popup leaves while you read it).
+        // Cancelling a fade needs no repaint flag: frames are never "settled" while a fade runs.
         if (_until is { } held && Bounds.Contains(Cursor.Position))
         {
             if (held < now + HoverGrace) _until = now + HoverGrace;
-            if (_fadeStart != null) { _fadeStart = null; _settled = false; }
+            FadeStart = null;
         }
-        if (_fadeStart == null && _until is { } until && now >= until) _fadeStart = now;
-        if (_fadeStart != null && (now - _fadeStart.Value).TotalSeconds >= FadeOut)
+        if (FadeStart == null && _until is { } until && now >= until) FadeStart = now;
+        if (FadeFinished(now, FadeOut))
         {
             Dismiss();
             return;
         }
         // WHY: a warning stays 30 s and an error with an action until it is used; repainting the card (shadow, text)
         // 30 times a second for that long only took CPU from the transcription. One frame at rest, then until the fade.
-        bool animating = _fadeStart != null || (now - _appearStart).TotalSeconds < FadeIn;
-        if (!animating && _settled) return;
-        _settled = !animating;
+        if (SkipFrame(animating: FadeStart != null || Appearing(now, FadeIn))) return;
         Redraw();
     }
-
-    private static float Ease(float t) => 1 - MathF.Pow(1 - Math.Clamp(t, 0f, 1f), 3);
 
     private void Redraw()
     {
@@ -240,19 +207,18 @@ internal sealed class Toast : OverlayForm
         EnsureFonts();
         float s = S;
         var now = DateTime.UtcNow;
-        float appear = Ease((float)(now - _appearStart).TotalSeconds / FadeIn);
-        float fade = _fadeStart == null ? 1f : 1f - Ease((float)(now - _fadeStart.Value).TotalSeconds / FadeOut);
+        var (appear, fade) = FadeParts(now, FadeIn, FadeOut);
 
         using var bmp = LayeredWindow.NewBitmap(Width, Height);
         using (var g = Graphics.FromImage(bmp))
         {
-            Configure(g);
+            ConfigureText(g);
             float m = ShadowMargin * s;
             PaintCard(g, new RectangleF(m, m, Width - 2 * m, Height - 2 * m), s);
         }
         // Rises from below, like the Mac popup.
         int slide = (int)((1 - appear) * 14 * s);
-        LayeredWindow.Update(Handle, bmp, new Point(_basePos.X, _basePos.Y + slide), (byte)Math.Clamp(255 * appear * fade, 0, 255));
+        LayeredWindow.Update(Handle, bmp, new Point(_basePos.X, _basePos.Y + slide), AlphaOf(appear, fade));
     }
 
     private Color Tone => Hc ? SystemColors.WindowText : _kind switch
@@ -293,10 +259,10 @@ internal sealed class Toast : OverlayForm
 
         float textX = card.X + (Pad + IconWidth) * s;
         using (var brush = new SolidBrush(primary))
-            g.DrawString(_title, _titleFont!, brush, new RectangleF(textX, y, card.Right - textX - (Pad + CloseSize) * s, 22 * s), _line);
+            g.DrawString(_title, _titleFont!, brush, new RectangleF(textX, y, card.Right - textX - (Pad + CloseSize) * s, 22 * s), Line);
         float bodyH = BodyHeight(g);
         using (var brush = new SolidBrush(secondary))
-            g.DrawString(_text, _bodyFont!, brush, new RectangleF(textX, y + 24 * s, BodyWidth, bodyH + 2 * s), _wrap);
+            g.DrawString(_text, _bodyFont!, brush, new RectangleF(textX, y + 24 * s, BodyWidth, bodyH + 2 * s), Wrap);
 
         // ✕ in the top right corner.
         _closeRect = new RectangleF(card.Right - (Pad / 2 + CloseSize) * s, card.Y + Pad / 2 * s, CloseSize * s, CloseSize * s);
@@ -307,18 +273,16 @@ internal sealed class Toast : OverlayForm
         }
         using (var cross = new Pen(_hot == Hot.Close ? primary : secondary, 1.6f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
         {
-            float cx = _closeRect.X + _closeRect.Width / 2, cy = _closeRect.Y + _closeRect.Height / 2, k = 4.2f * s;
-            g.DrawLine(cross, cx - k, cy - k, cx + k, cy + k);
-            g.DrawLine(cross, cx + k, cy - k, cx - k, cy + k);
+            OverlayGlyphs.Cross(g, cross, _closeRect.X + _closeRect.Width / 2, _closeRect.Y + _closeRect.Height / 2, 4.2f * s);
         }
 
         // The action as a real button under the text (Mac: Retry, Top up, Sign in …), then „Problem melden …“.
         _actionRect = _reportRect = RectangleF.Empty;
         float buttonX = textX, buttonY = y + 24 * s + bodyH + ButtonGap * s;
-        using var centred = new StringFormat(_line) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using var centred = new StringFormat(Line) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         if (_actionLabel != null)
         {
-            var labelSize = g.MeasureString(_actionLabel, _buttonFont!, PointF.Empty, _line);
+            var labelSize = g.MeasureString(_actionLabel, _buttonFont!, PointF.Empty, Line);
             float w = Math.Min(labelSize.Width + 28 * s, card.Right - buttonX - Pad * s);
             _actionRect = new RectangleF(buttonX, buttonY, w, ButtonH * s);
             using var path = Theme.Rounded(_actionRect, 6 * s);
@@ -331,7 +295,7 @@ internal sealed class Toast : OverlayForm
         if (_onReport != null)
         {
             // Secondary: an outlined button, so the action (Erneut versuchen …) stays the obvious one.
-            var labelSize = g.MeasureString(ReportLabel, _buttonFont!, PointF.Empty, _line);
+            var labelSize = g.MeasureString(ReportLabel, _buttonFont!, PointF.Empty, Line);
             float w = Math.Min(labelSize.Width + 28 * s, card.Right - buttonX - Pad * s);
             _reportRect = new RectangleF(buttonX, buttonY, w, ButtonH * s);
             using var path = Theme.Rounded(_reportRect, 6 * s);
@@ -358,16 +322,14 @@ internal sealed class Toast : OverlayForm
         switch (_kind)
         {
             case ToolTipIcon.Error:
-                g.DrawLine(mark, c.X - 3.6f * s, c.Y - 3.6f * s, c.X + 3.6f * s, c.Y + 3.6f * s);
-                g.DrawLine(mark, c.X + 3.6f * s, c.Y - 3.6f * s, c.X - 3.6f * s, c.Y + 3.6f * s);
+                OverlayGlyphs.Cross(g, mark, c.X, c.Y, 3.6f * s);
                 break;
             case ToolTipIcon.Warning:
                 g.DrawLine(mark, c.X, c.Y - 5f * s, c.X, c.Y + 1.2f * s);
                 g.FillEllipse(dot, c.X - d, c.Y + 4.4f * s - d, d * 2, d * 2);
                 break;
             default:
-                g.DrawLine(mark, c.X, c.Y - 0.8f * s, c.X, c.Y + 4.6f * s);
-                g.FillEllipse(dot, c.X - d, c.Y - 4.8f * s - d, d * 2, d * 2);
+                OverlayGlyphs.InfoMark(g, mark, dot, c, s, -0.8f, 4.6f);
                 break;
         }
     }
@@ -400,19 +362,5 @@ internal sealed class Toast : OverlayForm
         var action = HitTest(e.Location) switch { Hot.Action => _onAction, Hot.Report => _onReport, _ => null };
         Dismiss();
         action?.Invoke();
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            _timer.Dispose();
-            _titleFont?.Dispose();
-            _bodyFont?.Dispose();
-            _buttonFont?.Dispose();
-            _line.Dispose();
-            _wrap.Dispose();
-        }
-        base.Dispose(disposing);
     }
 }
