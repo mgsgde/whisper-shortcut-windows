@@ -143,4 +143,18 @@ public class DictationFidelityCheckTests
         Assert.DoesNotContain("psoas", words);
         Assert.DoesNotContain("label", words);
     }
+
+    [Fact]
+    public void GermanNumberCompound_AndItsDigits_AreTheSameNumber()
+    {
+        Assert.Empty(Check("Patient ist 21 Jahre alt.", "Patient ist einundzwanzig Jahre alt."));
+        Assert.Empty(Check("Patient ist einundzwanzig Jahre alt.", "Patient ist 21 Jahre alt."));
+        Assert.Empty(Check("Dosis 12 mg", "Dosis zwoelf mg"));
+        Assert.Empty(Check("Dosis zwölf mg", "Dosis 12 mg"));
+        Assert.Empty(Check("Rotation 140 Grad", "Rotation hundertvierzig Grad"));
+        // English words keep their own table.
+        Assert.Empty(Check("Pain 5 days", "Pain five days"));
+        // A different number is still flagged.
+        Assert.Contains("22", Check("Patient ist 22 Jahre alt.", "Patient ist einundzwanzig Jahre alt."));
+    }
 }
