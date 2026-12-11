@@ -105,12 +105,12 @@ public class DictationPipelineTests
         bool noNewText = false, Func<bool>? late = null) =>
         new(kind, wav ?? Loud, seconds, selection, retry, template, noNewText, quick, shot, late);
 
-    private static void AssertStop(TakeResult r, string title, string text, bool errorSound)
+    private static void AssertStop(TakeResult r, string title, string text, bool errorSound, Severity icon = Severity.Info)
     {
         Assert.Equal("", r.Text);
         var stop = Assert.IsType<Presentation>(r.Stop);
         Assert.Equal(PresentationKind.Toast, stop.Kind);
-        Assert.Equal(Severity.Info, stop.Icon);
+        Assert.Equal(icon, stop.Icon);
         Assert.Equal(title, stop.Title);
         Assert.Equal(text, stop.Text);
         Assert.Equal(errorSound, stop.ErrorSound);
@@ -158,7 +158,7 @@ public class DictationPipelineTests
     {
         var host = new FakeHost { Transcript = (_, _) => "korrigiere" };
         var r = await Run(host, Input(RecordingKindName.Prompt));
-        AssertStop(r, UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, true);
+        AssertStop(r, UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, true, Severity.Warning);
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public class DictationPipelineTests
         host.Transcript = (_, _) => "Äh.";
         AssertStop(await Run(host, Input(RecordingKindName.Prompt, selection: "Text")), UserCopy.NoSpeechTitle, NoInstruction, false);
         host.Transcript = (_, _) => "mach das freundlicher";
-        AssertStop(await Run(host, Input(RecordingKindName.Prompt)), UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, true);
+        AssertStop(await Run(host, Input(RecordingKindName.Prompt)), UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, true, Severity.Warning);
         Assert.Equal(0, host.Text.Calls);
     }
 

@@ -112,7 +112,7 @@ public sealed class DictationPipeline(IPipelineHost host)
         Presentation.Notice(UserCopy.NoSpeechTitle, NoInstructionText, Severity.Info));
 
     private static TakeResult NothingSelected() => TakeResult.Stopped(
-        Presentation.Notice(UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, Severity.Info) with { ErrorSound = true });
+        Presentation.Notice(UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, Severity.Warning) with { ErrorSound = true });
 
     /// <summary>One run's state: its input and the words its reply was found to add.</summary>
     private sealed class Run(IPipelineHost host, TakeInput input, IProgress<string> progress)
