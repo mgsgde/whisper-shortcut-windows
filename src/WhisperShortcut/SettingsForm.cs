@@ -74,6 +74,9 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private readonly FluentButton _templateRemove;
     private readonly Card _templateEditor;
     private readonly Label _templateEmpty;
+    private readonly Card _templateKeyCard;
+    private readonly Label _templateSelectionHint;
+    private readonly FieldFrame _templateFormatFrame;
     private readonly TextBox _templateName;
     private readonly TextBox _templateInstructions;
     private readonly HotkeyBox _templateOwnKey;
@@ -185,9 +188,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         var dictate = NewPage(DictatePage, "Taste drücken, sprechen, noch einmal drücken: Der Text steht dort, wo der Cursor blinkt.");
         var prompt = NewPage(PromptPage, "Text markieren, Kürzel drücken und sagen, was damit passieren soll („freundlicher“, "
             + "„ins Englische“), noch einmal drücken. Ohne Markierung schreibt das Modell einen neuen Text nach der Vorlage.");
-        var templatesPage = NewPage(TemplatesPage, "Direkt in ein festes Format diktieren, z. B. eine Behandlungsdokumentation mit "
-            + "Anamnese, Befund und Therapie: Kürzel drücken, wie gewohnt sprechen, noch einmal drücken. Ist beim Drücken Text markiert, "
-            + "bringt die Vorlage die Markierung in das Format.");
+        var templatesPage = NewPage(TemplatesPage, null);
         var screenshotPage = NewPage(ScreenshotPage, null);
         var privacy = NewPage(PrivacyPage, "Worauf WhisperShortcut hier zugreifen kann, ob etwas diesen PC verlassen darf und was mit deinen Daten passiert.");
 
@@ -628,11 +629,21 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         // ================= page: Vorlagen (dictation templates) =================
         _templates = (settings.Templates ?? new()).Select(t => t.Clone()).ToList();
         _templateKey = KeyBox(Core.HotkeyAction.TemplatePicker, "Tastenkürzel Vorlage");
-        templatesPage.Controls.Add(KeyCard(_templateKey, "Wendet die zuletzt benutzte Vorlage an. Ins Feld klicken und die Kombination "
-            + "drücken, z. B. Strg+Umschalt+V. Entf entfernt das Kürzel."));
+        // Mac TemplatesSettingsTab: the heading first, then the key (only once a template exists), then the templates.
+        templatesPage.Controls.Add(Section("Vorlagen", first: true, subtitle: "Diktiere direkt in ein festes Format, etwa eine Behandlungsnotiz."));
+        _templateKeyCard = KeyCard(_templateKey, "Wendet die zuletzt benutzte Vorlage an. Ins Feld klicken und die Kombination "
+            + "drücken, z. B. Strg+Umschalt+V. Entf entfernt das Kürzel.");
+        // Mac step chips under the key: „{Taste} drücken › Sprechen › {Taste} erneut drücken“ (UpdateTemplateState fills them).
+        var stepsBlock = Block();
+        stepsBlock.Padding = new Padding(RowPadding, 10, RowPadding, 12);
+        _templateSteps = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0), AccessibleName = "So geht's" };
+        stepsBlock.Controls.Add(_templateSteps);
+        _templateKeyCard.AddRow(stepsBlock);
+        templatesPage.Controls.Add(_templateKeyCard);
+        // Was the page intro: the Mac's line under the key („Ist Text markiert, …“), in what Windows does.
+        _templateSelectionHint = Wrap("Ist beim Drücken Text markiert, bringt die Vorlage die Markierung in das Format.", 0, small: true);
+        templatesPage.Controls.Add(_templateSelectionHint);
         _templateKey.ValueChanged += UpdateTemplateState;
-
-        templatesPage.Controls.Add(Section("Vorlagen"));
         _templateChoice = new FluentCombo { AccessibleName = "Vorlage auswählen" };
         var templateAdd = new FluentButton("Vorlage hinzufügen");
         _templateRemove = new FluentButton("Löschen");
@@ -640,9 +651,11 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         _templateRemove.Click += (_, _) => RemoveTemplate();
         _templateChoice.SelectedIndexChanged += (_, _) => { if (!_loadingTemplate) LoadTemplate(); };
         var listBlock = Block();
-        listBlock.Controls.Add(Row(_templateChoice, templateAdd, _templateRemove));
-        _templateEmpty = Wrap("Noch keine Vorlage. „Vorlage hinzufügen“ legt eine an.", 2 * RowPadding, small: true);
+        // Empty (Mac): the example sentence above „Vorlage hinzufügen“; with templates the list row alone.
+        _templateEmpty = Wrap("Zum Beispiel eine Behandlungsnotiz: Du sprichst wie gewohnt, und die Notiz kommt mit Anamnese, Befund "
+            + "und Therapie zurück.", 2 * RowPadding, small: true);
         listBlock.Controls.Add(_templateEmpty);
+        listBlock.Controls.Add(Row(_templateChoice, templateAdd, _templateRemove));
         var listCard = new Card();
         listCard.AddRow(listBlock);
         templatesPage.Controls.Add(listCard);
@@ -670,7 +683,18 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         formatBlock.Controls.Add(new ThemedLabel { Text = "Format", AutoSize = true, Margin = new Padding(0, 0, 0, 4) });
         formatBlock.Controls.Add(Wrap("Was gesagt wird, wird wie gewohnt erkannt und dann in dieses Format gebracht. Nur diese Anweisungen gelten: "
             + "nicht die Anweisungen, die Vorlage für neue Texte oder die Schnellanweisungen von Dictate Prompt.", 2 * RowPadding, small: true));
-        formatBlock.Controls.Add(new FieldFrame(_templateInstructions, multiline: true) { Height = 240 });
+        _templateFormatFrame = new FieldFrame(_templateInstructions, multiline: true) { Height = 140 };
+        formatBlock.Controls.Add(_templateFormatFrame);
+        _templateInstructions.TextChanged += (_, _) => FitTemplateFormat();
+        // Only a new width changes the line count; reacting to the height the frame just gave it would re-enter mid-layout.
+        int formatWidth = 0;
+        _templateInstructions.SizeChanged += (_, _) =>
+        {
+            if (_templateInstructions.Width == formatWidth) return;
+            formatWidth = _templateInstructions.Width;
+            FitTemplateFormat();
+        };
+        _templateInstructions.HandleCreated += (_, _) => FitTemplateFormat();
         var formatFooter = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
         formatFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         formatFooter.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -679,9 +703,20 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         formatFooter.Controls.Add(example, 1, 0);
         formatBlock.Controls.Add(formatFooter);
         _templateEditor.AddRow(formatBlock);
-        _templateEditor.AddRow(SettingRow("Eigenes Kürzel (optional)", "Startet genau diese Vorlage, z. B. über eine Taste am Diktiermikrofon. "
+        // Mac: the own key is folded away (open once it is set); a click opens the row, the row is the unchanged SettingRow.
+        _templateOwnKeyRow = SettingRow("Eigenes Kürzel (optional)", "Startet genau diese Vorlage, z. B. über eine Taste am Diktiermikrofon. "
             + "Meist reicht das Kürzel oben. Entf entfernt es.",
-            new FieldFrame(_templateOwnKey) { Width = KeyWidth, Dock = DockStyle.None }, KeyWidth, out _));
+            new FieldFrame(_templateOwnKey) { Width = KeyWidth, Dock = DockStyle.None }, KeyWidth, out _);
+        _templateOwnKeyFold = Block();
+        var openOwnKey = new LinkLabel { Text = "▸ Eigenes Kürzel (optional)", AutoSize = true, Margin = new Padding(0), AccessibleName = "Eigenes Kürzel der Vorlage zeigen" };
+        openOwnKey.LinkClicked += (_, _) =>
+        {
+            ShowTemplateOwnKey(true);
+            _templateOwnKey.Focus();
+        };
+        _templateOwnKeyFold.Controls.Add(openOwnKey);
+        _templateEditor.AddRow(_templateOwnKeyFold);
+        _templateEditor.AddRow(_templateOwnKeyRow);
         templatesPage.Controls.Add(_templateEditor);
         FillTemplateChoice(Math.Max(0, _templates.FindIndex(t => t.Id == settings.LastTemplateId)));
 
@@ -2393,14 +2428,22 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         bool any = t != null;
         _templateEditor.Visible = any;
         _templateEmpty.Visible = !any;
-        _templateChoice.Enabled = any;
-        _templateRemove.Enabled = any;
+        _templateChoice.Visible = _templateRemove.Visible = any;
+        _templateKeyCard.Visible = _templateSelectionHint.Visible = any;
         _loadingTemplate = true;
         _templateName.Text = t?.Name ?? "";
         _templateInstructions.Text = (t?.Instructions ?? "").ReplaceLineEndings("\r\n");
         _templateOwnKey.SetValue(t?.Hotkey ?? "");
         _loadingTemplate = false;
+        ShowTemplateOwnKey(!string.IsNullOrEmpty(t?.Hotkey));
         UpdateTemplateState();
+    }
+
+    /// <summary>The own key row, or the „▸ Eigenes Kürzel (optional)“ line that opens it.</summary>
+    private void ShowTemplateOwnKey(bool open)
+    {
+        _templateEditor.SetRowVisible(_templateOwnKeyFold, !open);
+        _templateEditor.SetRowVisible(_templateOwnKeyRow, open);
     }
 
     /// <summary>A field of the selected template changed: keep it in the working copy, refresh the list entry.</summary>
@@ -2424,6 +2467,9 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     }
 
     /// <summary>One line under the format box: what is missing, or which key starts this template.</summary>
+    private FlowLayoutPanel _templateSteps = null!;
+    private TableLayoutPanel _templateOwnKeyRow = null!, _templateOwnKeyFold = null!;
+
     private void UpdateTemplateState()
     {
         var t = CurrentTemplate;
@@ -2434,7 +2480,43 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
                 ? $"Startet mit {own.ToDisplayString()}" + (hasPicker ? $", als zuletzt benutzte auch mit {picker.ToDisplayString()}" : "")
             : hasPicker ? $"Startet als zuletzt benutzte Vorlage mit {picker.ToDisplayString()}"
             : "Noch ohne Kürzel: oben das Kürzel für Vorlagen festlegen oder unten ein eigenes.";
+
+        // Mac TemplatesSettingsTab step chips; without a key the generic words.
+        string key = hasPicker ? picker.ToDisplayString() : "";
+        var steps = hasPicker
+            ? new[] { $"{key} drücken", "Sprechen", $"{key} erneut drücken" }
+            : new[] { "Taste drücken", "Sprechen", "Erneut drücken" };
+        _templateSteps.SuspendLayout();
+        foreach (Control c in _templateSteps.Controls.Cast<Control>().ToList()) c.Dispose();
+        for (int i = 0; i < steps.Length; i++)
+        {
+            if (i > 0)
+                _templateSteps.Controls.Add(new ThemedLabel { Text = "›", Tone = Tone.Secondary, AutoSize = true, Margin = new Padding(6, 1, 6, 0), AccessibleRole = AccessibleRole.None });
+            _templateSteps.Controls.Add(new Pill(steps[i], Tone.Secondary) { Margin = new Padding(0, 2, 0, 0) });
+        }
+        _templateSteps.ResumeLayout();
     }
+
+    /// <summary>The format box is as tall as its text (at least 140, at most 480 at 96 dpi; beyond that it scrolls).</summary>
+    private void FitTemplateFormat()
+    {
+        var box = _templateInstructions;
+        if (!box.IsHandleCreated) return;
+        int lines = box.TextLength == 0 ? 1 : box.GetLineFromCharIndex(box.TextLength) + 1;
+        // One empty line below the text, plus the frame's padding and the box's own inner margin.
+        int wanted = (lines + 1) * box.Font.Height + _templateFormatFrame.Padding.Vertical + LogicalToDeviceUnits(14);
+        int height = Math.Clamp(wanted, LogicalToDeviceUnits(140), LogicalToDeviceUnits(480));
+        if (_fittingTemplateFormat || _templateFormatFrame.Height == height) return;
+        _fittingTemplateFormat = true;
+        try
+        {
+            _templateFormatFrame.Height = height;
+            _templateFormatFrame.PerformLayout(); // the text box fills the frame again
+        }
+        finally { _fittingTemplateFormat = false; }
+    }
+
+    private bool _fittingTemplateFormat;
 
     private void AddTemplate()
     {
@@ -2446,7 +2528,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private void RemoveTemplate()
     {
         if (CurrentTemplate is not { } t) return;
-        if (ChoiceDialog.Ask(this, "Vorlage löschen?", $"„{t.DisplayName}“ wird gelöscht.",
+        if (ChoiceDialog.Ask(this, $"„{t.DisplayName}“ löschen?", "Die Vorlage wird gelöscht.",
                 new[] { "Löschen", "Abbrechen" }, danger: true) != 0) return;
         int index = _templateChoice.SelectedIndex;
         _templates.RemoveAt(index);
