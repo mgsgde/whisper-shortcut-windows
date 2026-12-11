@@ -24,13 +24,15 @@ internal sealed class ClipboardPaster
 
     private readonly IntPtr _owner;
 
-    // The restore that is still waiting: the user's original clipboard, the sequence number our text got,
-    // and the token that cancels it. A second paste inside the 3 s must not take our own text for
-    // the user's clipboard, so it reuses this original and replaces the older restore.
-    private ClipboardSnapshot? _pendingOriginal;
-    private uint _pendingSequence;
-    private CancellationTokenSource? _pendingRestore;
-    private bool _pendingClears;
+    /// <summary>
+    /// The restore that is still waiting: the user's original clipboard, the sequence number our text got, whether it
+    /// is emptied instead of restored, and the token that cancels it. One record, so no site can clear only part of it.
+    /// </summary>
+    private sealed record PendingRestore(ClipboardSnapshot? Original, uint Sequence, bool Clears, CancellationTokenSource Cts);
+
+    // A second paste inside the 3 s must not take our own text for the user's clipboard, so it reuses the
+    // original of this one and replaces the older restore.
+    private PendingRestore? _pending;
 
     // Sequence number after our last clipboard write (text or restore): a change to it is not a copy.
     private uint _lastOwnWriteSequence;
@@ -158,24 +160,12 @@ internal sealed class ClipboardPaster
             return WriteText(text) ? Core.PasteOutcome.ClipboardOnlyElevatedTarget : Core.PasteOutcome.Failed;
         }
 
-        ClipboardSnapshot? original;
-        if (_pendingRestore != null && GetClipboardSequenceNumber() == _pendingSequence)
-        {
-            // Still our earlier text on the clipboard: the user's own is the one saved back then.
-            original = _pendingOriginal;
-        }
-        else
-        {
-            original = TrySnapshot();
-        }
+        var original = UsersClipboard(out _); // still our earlier text on top: the one saved back then
         if (!WriteText(text)) return Core.PasteOutcome.Failed;
         uint ourSequence = GetClipboardSequenceNumber();
-        _pendingRestore?.Cancel(); // only the latest paste restores
+        _pending?.Cts.Cancel(); // only the latest paste restores
         var restore = new CancellationTokenSource();
-        _pendingRestore = restore;
-        _pendingOriginal = original;
-        _pendingSequence = ourSequence;
-        _pendingClears = afterPaste == Core.ClipboardAfterPaste.Clear;
+        _pending = new PendingRestore(original, ourSequence, afterPaste == Core.ClipboardAfterPaste.Clear, restore);
 
         try { await Task.Delay(Core.ClipboardPasteGuard.PrePasteDelay, ct); }
         catch (OperationCanceledException)
@@ -187,7 +177,7 @@ internal sealed class ClipboardPaster
                 else Clear();
             }
             restore.Cancel();
-            if (_pendingRestore == restore) { _pendingRestore = null; _pendingOriginal = null; }
+            if (_pending?.Cts == restore) _pending = null;
             restore.Dispose();
             throw;
         }
@@ -197,7 +187,7 @@ internal sealed class ClipboardPaster
         if (!Core.ClipboardPasteGuard.PasteAllowed(ourSequence, currentSequence, text, current))
         {
             Core.Log.Info("Paste: clipboard changed before Ctrl+V, not pasting");
-            if (_pendingRestore == restore) { _pendingRestore = null; _pendingOriginal = null; }
+            if (_pending?.Cts == restore) _pending = null;
             restore.Dispose();
             return Core.PasteOutcome.ClipboardOnlyClipboardChanged;
         }
@@ -213,9 +203,7 @@ internal sealed class ClipboardPaster
         else
         {
             // No restore wanted: the user's old text stays gone, and a later paste must not bring it back.
-            _pendingRestore = null;
-            _pendingOriginal = null;
-            _pendingClears = false;
+            _pending = null;
             restore.Dispose();
         }
         return Core.PasteOutcome.Pasted;
@@ -227,25 +215,17 @@ internal sealed class ClipboardPaster
     /// </summary>
     public void FlushPendingRestore()
     {
-        var self = _pendingRestore;
-        if (self == null) return;
-        var previous = _pendingOriginal;
-        var sequence = _pendingSequence;
-        var clears = _pendingClears;
-        if (Core.ClipboardPasteGuard.RestoreAllowed(sequence, GetClipboardSequenceNumber()))
+        var pending = _pending;
+        if (pending == null) return;
+        if (Core.ClipboardPasteGuard.RestoreAllowed(pending.Sequence, GetClipboardSequenceNumber()))
         {
-            if (clears)
+            if (pending.Clears)
                 Core.Log.Info(Clear() ? "Paste: cleared clipboard on quit" : "Paste: clearing the clipboard on quit failed");
-            else if (previous != null)
-                Core.Log.Info(Restore(previous) ? "Paste: restored previous clipboard on quit" : "Paste: restore on quit failed");
+            else if (pending.Original != null)
+                Core.Log.Info(Restore(pending.Original) ? "Paste: restored previous clipboard on quit" : "Paste: restore on quit failed");
         }
-        self.Cancel(); // the delayed task must not do it again
-        if (_pendingRestore == self)
-        {
-            _pendingRestore = null;
-            _pendingOriginal = null;
-            _pendingClears = false;
-        }
+        pending.Cts.Cancel(); // the delayed task must not do it again
+        if (_pending?.Cts == pending.Cts) _pending = null;
     }
 
     /// <summary>Puts text on the clipboard without pasting (tray menu: "Letzten Text kopieren").</summary>
@@ -267,12 +247,9 @@ internal sealed class ClipboardPaster
     {
         _liveGeneration++;
         CancelLateWatch();
-        ClipboardSnapshot? original = _pendingRestore != null && GetClipboardSequenceNumber() == _pendingSequence
-            ? _pendingOriginal
-            : TrySnapshot();
-        _pendingRestore?.Cancel();
-        _pendingRestore = null;
-        _pendingOriginal = null;
+        var original = UsersClipboard(out _);
+        _pending?.Cts.Cancel();
+        _pending = null;
         _liveOriginal = restoreClipboard ? original : null;
     }
 
@@ -383,8 +360,7 @@ internal sealed class ClipboardPaster
         finally
         {
             CloseClipboard();
-            // Read after CloseClipboard so the number is the one our write ended on.
-            if (ok) _lastOwnWriteSequence = GetClipboardSequenceNumber();
+            CommitOwnWrite(ok);
         }
     }
 
@@ -540,8 +516,6 @@ internal sealed class ClipboardPaster
             await Task.Delay(Core.ClipboardPasteGuard.RestoreDelay);
             if (GetClipboardSequenceNumber() != ours) return;
             if (Clear()) Core.Log.Info("LIVE-DICTATE: cleared clipboard after last piece");
-            // Our own clear is no late copy: move the watch's baseline along.
-            _lateWatch.Rebaseline(GetClipboardSequenceNumber());
         }
         catch (Exception e)
         {
@@ -562,8 +536,8 @@ internal sealed class ClipboardPaster
                 return;
             }
             Core.Log.Info(Clear() ? "Paste: cleared clipboard after pasting" : "Paste: clearing the clipboard failed");
-            _lateWatch.Rebaseline(GetClipboardSequenceNumber());
-            _pendingOriginal = null; // nothing of ours is left on the clipboard to stand in for the user's
+            // Nothing of ours is left on the clipboard to stand in for the user's; the restore itself stays pending until the finally.
+            if (_pending?.Cts == self) _pending = _pending with { Original = null };
         }
         catch (Exception e)
         {
@@ -571,7 +545,7 @@ internal sealed class ClipboardPaster
         }
         finally
         {
-            if (_pendingRestore == self) _pendingRestore = null;
+            if (_pending?.Cts == self) _pending = null;
             self.Dispose();
         }
     }
@@ -589,12 +563,14 @@ internal sealed class ClipboardPaster
                 return;
             }
             Core.Log.Info(Restore(previous) ? "Paste: restored previous clipboard" : "Paste: restore failed");
-            // Our own restore is no late copy: move the watch's baseline along.
-            _lateWatch.Rebaseline(GetClipboardSequenceNumber());
+        }
+        catch (Exception e)
+        {
+            Core.Log.Warn($"Paste: restoring the clipboard failed ({e.GetType().Name})");
         }
         finally
         {
-            if (_pendingRestore == self) _pendingRestore = null;
+            if (_pending?.Cts == self) _pending = null;
             self.Dispose();
         }
     }
@@ -621,16 +597,8 @@ internal sealed class ClipboardPaster
         }
 
         // A paste restore still waiting means the clipboard holds our own pasted text: the user's is the saved one.
-        ClipboardSnapshot? previous;
-        if (_pendingRestore != null && GetClipboardSequenceNumber() == _pendingSequence)
-        {
-            previous = _pendingOriginal;
-            Core.Log.Info("Copy: paste restore still pending, using the saved clipboard as the user's");
-        }
-        else
-        {
-            previous = TrySnapshot();
-        }
+        var previous = UsersClipboard(out bool fromPending);
+        if (fromPending) Core.Log.Info("Copy: paste restore still pending, using the saved clipboard as the user's");
         uint before = GetClipboardSequenceNumber();
         SendChord(0x43); // C
 
@@ -734,8 +702,7 @@ internal sealed class ClipboardPaster
     private async Task<(byte[] Data, bool IsPng)?> CaptureSnipCoreAsync(Func<bool> launch, Func<bool> snipUiRunning, CancellationToken ct)
     {
         // A paste restore still waiting: the clipboard holds our pasted text, the user's is the saved one.
-        ClipboardSnapshot? previous = _pendingRestore != null && GetClipboardSequenceNumber() == _pendingSequence
-            ? _pendingOriginal : TrySnapshot();
+        var previous = UsersClipboard(out _);
         uint before = GetClipboardSequenceNumber();
         if (!launch()) return null;
 
@@ -799,9 +766,21 @@ internal sealed class ClipboardPaster
         bool ok;
         try { ok = EmptyClipboard(); }
         finally { CloseClipboard(); }
-        // Our own clear is no user copy: read after CloseClipboard so the number is the one our write ended on.
-        if (ok) _lastOwnWriteSequence = GetClipboardSequenceNumber();
-        return ok;
+        return CommitOwnWrite(ok);
+    }
+
+    /// <summary>
+    /// The one place an own clipboard write is booked, so none forgets half of it: the sequence it ended on is no user
+    /// copy (<see cref="_lastOwnWriteSequence"/>) and no late copy of a running recording (the watch measures from here).
+    /// Read after CloseClipboard so the number is the one our write ended on. Only <see cref="PutImage"/> stays outside.
+    /// </summary>
+    private bool CommitOwnWrite(bool ok)
+    {
+        if (!ok) return false;
+        uint sequence = GetClipboardSequenceNumber();
+        _lastOwnWriteSequence = sequence;
+        _lateWatch.Rebaseline(sequence);
+        return true;
     }
 
     // ---- keyboard ----
@@ -916,6 +895,16 @@ internal sealed class ClipboardPaster
     }
 
     /// <summary>
+    /// The user's own clipboard: the one saved by a paste restore that is still waiting while our text is still on
+    /// top (sequence matches), else a fresh snapshot. <paramref name="fromPending"/> tells which.
+    /// </summary>
+    private ClipboardSnapshot? UsersClipboard(out bool fromPending)
+    {
+        fromPending = _pending != null && GetClipboardSequenceNumber() == _pending.Sequence;
+        return fromPending ? _pending!.Original : TrySnapshot();
+    }
+
+    /// <summary>
     /// Copies the memory formats ClipboardFormats.ToSnapshot keeps. Null when the clipboard is empty or
     /// cannot be opened (nothing to bring back). Above 64 MB only the text is kept. The log names format
     /// ids and sizes, never content.
@@ -965,10 +954,7 @@ internal sealed class ClipboardPaster
     /// </summary>
     private bool Restore(ClipboardSnapshot snap)
     {
-        bool ok = RestoreCore(snap);
-        // Read after CloseClipboard so the number is the one our write ended on.
-        if (ok) _lastOwnWriteSequence = GetClipboardSequenceNumber();
-        return ok;
+        return CommitOwnWrite(RestoreCore(snap));
     }
 
     private bool RestoreCore(ClipboardSnapshot snap)
@@ -1060,10 +1046,7 @@ internal sealed class ClipboardPaster
 
     private bool WriteText(string text)
     {
-        bool ok = WriteTextCore(text);
-        // Read after CloseClipboard so the number is the one our write ended on.
-        if (ok) _lastOwnWriteSequence = GetClipboardSequenceNumber();
-        return ok;
+        return CommitOwnWrite(WriteTextCore(text));
     }
 
     private bool WriteTextCore(string text)
