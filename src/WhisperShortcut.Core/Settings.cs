@@ -463,6 +463,21 @@ public sealed partial class Settings
         }
     }
 
+    /// <summary>
+    /// „Zurücksetzen“ (Mac: „API keys are preserved“): writes a fresh settings file at the same place that carries only
+    /// the API keys (a key Windows could not decrypt stays as its blob). Runs after <see cref="AppData.ResetKeepingKeysAndModels"/>
+    /// deleted the folder, so it bypasses the <see cref="AppData.ResetDone"/> stop in <see cref="Save"/>.
+    /// </summary>
+    internal void SaveKeysOnly()
+    {
+        var fresh = new Settings(_path, _protector)
+        {
+            _apiKey = _apiKey, _openAiKey = _openAiKey,
+            _retainedApiKeyBlob = _retainedApiKeyBlob, _retainedOpenAiKeyBlob = _retainedOpenAiKeyBlob,
+        };
+        fresh.SaveCore();
+    }
+
     private void SaveCore()
     {
         var dir = Path.GetDirectoryName(_path);

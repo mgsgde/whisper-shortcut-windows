@@ -1169,8 +1169,9 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             dataFolder, ButtonWidth, out _));
         dataCard.AddRow(SettingRow("Offline-Modelle und Protokoll", "Die geladenen Modelle (Unterordner Offline) und das Protokoll. "
             + "Das Protokoll hilft bei Fehlermeldungen und enthält keine diktierten Texte und keinen Schlüssel.", logButtons, ButtonWidth + 104, out _));
-        dataCard.AddRow(SettingRow("App zurücksetzen", "Löscht alles, auch den API-Schlüssel, das Glossar und die Offline-Modelle. "
-            + "Danach beendet sich WhisperShortcut und startet beim nächsten Mal wie neu installiert.", reset, ButtonWidth, out _));
+        dataCard.AddRow(SettingRow("App zurücksetzen", "Löscht alle Einstellungen, das Glossar, die Anweisungen und das Protokoll. "
+            + "API-Schlüssel und Offline-Modelle bleiben. Danach beendet sich WhisperShortcut und beginnt beim nächsten Start mit der Einführung.",
+            reset, ButtonWidth, out _));
         dataCard.AddRow(SettingRow("WhisperShortcut deinstallieren", "Entfernt die App ganz: Start mit Windows, Startmenü, Einstellungen, Schlüssel, "
             + "Glossar, Offline-Modelle und den Eintrag in Claude. Vorher fragt ein eigenes Fenster noch einmal nach.", uninstall, ButtonWidth, out _));
         page.Controls.Add(dataCard);
@@ -1214,19 +1215,19 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
 
     private void ResetApp()
     {
-        if (ChoiceDialog.Ask(this, "App zurücksetzen und beenden?",
-            "Gelöscht werden alle Einstellungen, der API-Schlüssel, das Glossar, die Schnellanweisungen, die Vorlage und die "
-            + "eigenen Anweisungen mit ihren früheren Fassungen"
-            + (Core.AppIdentity.Current.IsDev ? " und das Protokoll (die gemeinsamen Offline-Modelle bleiben)" : ", die geladenen Offline-Modelle und das Protokoll")
-            + ". Der Start mit Windows wird abgeschaltet.\n\n"
-            + "Danach beendet sich WhisperShortcut. Beim nächsten Start ist es wie neu installiert. Das lässt sich nicht rückgängig machen.",
-            new[] { "Zurücksetzen", "Abbrechen" }, danger: true) != 0) return;
+        // Mac „Reset app to default?“: everything goes except the API keys (and, there as here, the downloaded models).
+        if (ChoiceDialog.Ask(this, "App auf Standard zurücksetzen?",
+            "Gelöscht werden alle Einstellungen, das Glossar, die Schnellanweisungen, die Vorlagen, die eigenen Anweisungen mit "
+            + "ihren früheren Fassungen und das Protokoll. Der Start mit Windows wird abgeschaltet. API-Schlüssel und geladene "
+            + "Offline-Modelle bleiben erhalten.\n\n"
+            + "Danach beendet sich WhisperShortcut. Beim nächsten Start beginnt es mit der Einführung. Das lässt sich nicht rückgängig machen.",
+            new[] { "Zurücksetzen und beenden", "Abbrechen" }, danger: true) != 0) return;
         Core.Log.Info("Settings: reset app");
         StopMicTest();
         // The language model server and the speech model keep files open that the reset has to delete.
         _offline.Dispose();
         AutoStart.Disable();
-        try { Core.AppData.Reset(); }
+        try { Core.AppData.ResetKeepingKeysAndModels(_settings); }
         catch (Exception e)
         {
             Warn(Core.UserCopy.TechnicalFallback(
