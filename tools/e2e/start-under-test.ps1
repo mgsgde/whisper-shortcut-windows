@@ -90,6 +90,7 @@ function Read-State {
 function Write-State($s) { [IO.File]::WriteAllText($StateFile, ($s | ConvertTo-Json -Depth 5), $Utf8NoBom) }
 
 $req = $null
+$first = $false
 try {
   Log '--- Start ---'
   if (-not (Test-Path -LiteralPath $RequestFile)) { throw 'request.json fehlt' }
@@ -199,6 +200,12 @@ try {
 catch {
   $m = $_.Exception.Message
   Log "FEHLER: $m"
+  if ($first) {
+    # Diese Sitzung wurde von diesem Aufruf angelegt: verwerfen, sonst scheitert jeder Folgelauf am alten Stand.
+    if ($state -and $state.settingsBackup) { Remove-Item -LiteralPath $state.settingsBackup -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
+    Log 'Sitzung nach fehlgeschlagenem Start verworfen'
+  }
   try { Write-Answer $req $false $m $null } catch { Log "Antwort nicht schreibbar: $($_.Exception.Message)" }
   exit 1
 }
