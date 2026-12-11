@@ -60,6 +60,10 @@ internal sealed class WelcomeForm : FastShowForm
     private readonly ThemedLabel _tryStatus;
     private readonly TextBox _tryText;
     private readonly ThemedLabel _trySubtitle;
+    private readonly LinkLabel _tryByClick;
+
+    /// <summary>„Lieber per Klick testen“ was clicked: start or stop a dictation as the tray's „Diktieren“ does.</summary>
+    public event Action? TryDictateRequested;
     private readonly Card _trySentenceCard;
     private readonly ThemedLabel _trySentence, _trySpokenHint;
 
@@ -289,6 +293,14 @@ internal sealed class WelcomeForm : FastShowForm
         tryBlock.Controls.Add(new FieldFrame(_tryText, multiline: true) { Height = 130 });
         tryCard.AddRow(tryBlock);
         tryIt.Controls.Add(tryCard);
+        // Mac RealKeyTryIt: „Taste funktioniert nicht? Lieber per Klick testen“. A shortcut taken by another program (or a
+        // keyboard without a right Ctrl) otherwise leaves this step with nothing to try.
+        var byClick = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
+        byClick.Controls.Add(new ThemedLabel { Text = "Taste funktioniert nicht?", Font = Theme.Small, Tone = Tone.Secondary, AutoSize = true, Margin = new Padding(0) });
+        _tryByClick = new LinkLabel { AutoSize = true, Font = Theme.Small, Margin = new Padding(4, 0, 0, 0) };
+        _tryByClick.LinkClicked += (_, _) => TryDictateRequested?.Invoke();
+        byClick.Controls.Add(_tryByClick);
+        tryIt.Controls.Add(byClick);
         tryIt.Controls.Add(Wrap("Du kannst diesen Schritt auch überspringen.", 0, small: true, top: 8));
         ResetTry();
 
@@ -785,8 +797,14 @@ internal sealed class WelcomeForm : FastShowForm
         }
     }
 
+    private void SetTryListening(bool on)
+    {
+        _tryByClick.Text = on ? "Diktat beenden" : "Lieber per Klick testen";
+    }
+
     private void ResetTry()
     {
+        SetTryListening(false);
         _tryText.Text = "";
         SetStatus(_tryStatus, "Wartet auf dein Diktat …", Tone.Secondary);
     }
@@ -796,13 +814,15 @@ internal sealed class WelcomeForm : FastShowForm
     {
         if (!TakesTryResult) return;
         _tryText.Text = "";
-        SetStatus(_tryStatus, "Hört zu … drück das Kürzel noch einmal, wenn du fertig bist.", Tone.Accent);
+        SetTryListening(true);
+        SetStatus(_tryStatus, "Hört zu … drück das Kürzel noch einmal oder klick auf „Diktat beenden“, wenn du fertig bist.", Tone.Accent);
     }
 
     /// <summary>The dictation of „Ausprobieren“ is done (Mac OnboardingTryItPanel: „Es funktioniert“).</summary>
     public void ShowTryResult(string text)
     {
         if (IsDisposed) return;
+        SetTryListening(false);
         _tryText.Text = text.Length > 0 ? text.ReplaceLineEndings("\r\n") : "(keine Sprache erkannt)";
         SetStatus(_tryStatus, text.Length > 0 ? "✓ Es funktioniert. Der Text liegt auch in der Zwischenablage." : "Nichts verstanden. Versuch es noch einmal.",
             text.Length > 0 ? Tone.Good : Tone.Caution);
