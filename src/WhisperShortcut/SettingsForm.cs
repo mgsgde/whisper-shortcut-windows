@@ -189,7 +189,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             + "Anamnese, Befund und Therapie: Kürzel drücken, wie gewohnt sprechen, noch einmal drücken. Ist beim Drücken Text markiert, "
             + "bringt die Vorlage die Markierung in das Format.");
         var screenshotPage = NewPage(ScreenshotPage, null);
-        var privacy = NewPage(PrivacyPage, "Ob etwas diesen PC verlassen darf und worauf WhisperShortcut hier zugreifen kann.");
+        var privacy = NewPage(PrivacyPage, "Worauf WhisperShortcut hier zugreifen kann, ob etwas diesen PC verlassen darf und was mit deinen Daten passiert.");
 
         // ================= page: Allgemein =================
         // --- shortcuts: all in one list, like the Mac's General → Keyboard Shortcuts ---
@@ -707,7 +707,18 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         screenshotPage.Controls.Add(shotHowCard);
 
         // ================= page: Datenschutz & Berechtigungen =================
-        privacy.Controls.Add(Section("Offline-Modus", first: true));
+        // Mac order (PrivacyPermissionsTab): permissions, offline mode, the privacy promise last.
+        privacy.Controls.Add(Section("Berechtigungen", first: true, subtitle: "Worauf WhisperShortcut auf diesem PC zugreift."));
+        var micPrivacy = new FluentButton("Windows-Einstellungen öffnen") { MinimumSize = new Size(ButtonWidth + 100, 32), AccessibleName = "Mikrofon-Datenschutz in Windows öffnen" };
+        micPrivacy.Click += (_, _) => OpenLocal("ms-settings:privacy-microphone");
+        var permissionsCard = new Card();
+        var micRow = SettingRow("Mikrofon", "Nimmt auf, was du für Diktieren und Dictate Prompt sagst. Ist der Zugriff "
+            + "gesperrt, unter Datenschutz → Mikrofon „Desktop-Apps den Zugriff erlauben“ einschalten.", micPrivacy, ButtonWidth + 100, out _);
+        TitleBadge(micRow, new Pill("Erforderlich")); // Mac PermissionsOverview: name + „Erforderlich“ capsule
+        permissionsCard.AddRow(micRow);
+        privacy.Controls.Add(permissionsCard);
+
+        // Mac OfflineModeSection: a card of its own (no section heading), the switch in its head, the ✓ lines while on.
         _onlineMode = new OptionButton("Online") { Checked = !settings.OfflineMode, AccessibleName = "Arbeitsweise Online" };
         _offlineMode = new OptionButton("Offline auf diesem PC") { Checked = settings.OfflineMode, AccessibleName = "Arbeitsweise Offline auf diesem PC" };
         // Each option sits in its own card row, so the automatic radio grouping (same parent) does not apply.
@@ -717,11 +728,22 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         var offlineSwitch = new ToggleSwitch { Checked = settings.OfflineMode, AccessibleName = "Offline-Modus" };
         offlineSwitch.CheckedChanged += (_, _) => (offlineSwitch.Checked ? _offlineMode : _onlineMode).Checked = true;
         _offlineMode.CheckedChanged += (_, _) => offlineSwitch.Checked = _offlineMode.Checked;
-        var modeCard = new Card();
+        var modeCard = new Card { Margin = new Padding(0, 28, 0, 4) };
         modeCard.AddRow(SettingRow("Offline-Modus", "Alles läuft auf diesem PC: Diktat und Dictate Prompt nutzen die Modelle auf "
             + "diesem PC, keine Anfrage verlässt den Rechner, egal was sonst eingestellt ist. Gebaut für Diktate mit Patientendaten, bei "
             + "denen „die Aufnahme verlässt dieses Gerät nie“ gelten muss. Die Modelle werden einmal geladen (Diktieren, Dictate Prompt).",
             offlineSwitch, ToggleWidth, out _));
+        var offlineBullets = Block();
+        offlineBullets.Padding = new Padding(RowPadding, 10, RowPadding, 12);
+        foreach (var bullet in Core.PrivacyCopy.OfflineBullets) offlineBullets.Controls.Add(PrivacyPromise.CheckRow(bullet, Fit, 2 * RowPadding, small: true));
+        modeCard.AddRow(offlineBullets);
+        void ShowOfflineBullets()
+        {
+            modeCard.SetRowVisible(offlineBullets, offlineSwitch.Checked);
+            modeCard.Highlighted = offlineSwitch.Checked;
+        }
+        offlineSwitch.CheckedChanged += (_, _) => { ShowOfflineBullets(); FitHints(); };
+        ShowOfflineBullets();
         privacy.Controls.Add(modeCard);
         _offlineState = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Margin = new Padding(0, 4, 0, 4) };
         Fit(_offlineState, 0);
@@ -739,13 +761,9 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         _geminiKey.Box.TextChanged += (_, _) => RefreshPickers();
         _openAiKey.Box.TextChanged += (_, _) => RefreshPickers();
 
-        privacy.Controls.Add(Section("Berechtigungen", subtitle: "Worauf WhisperShortcut auf diesem PC zugreift."));
-        var micPrivacy = new FluentButton("Windows-Einstellungen öffnen") { MinimumSize = new Size(ButtonWidth + 100, 32), AccessibleName = "Mikrofon-Datenschutz in Windows öffnen" };
-        micPrivacy.Click += (_, _) => OpenLocal("ms-settings:privacy-microphone");
-        var permissionsCard = new Card();
-        permissionsCard.AddRow(SettingRow("Mikrofon (erforderlich)", "Nimmt auf, was du für Diktieren und Dictate Prompt sagst. Ist der Zugriff "
-            + "gesperrt, unter Datenschutz → Mikrofon „Desktop-Apps den Zugriff erlauben“ einschalten.", micPrivacy, ButtonWidth + 100, out _));
-        privacy.Controls.Add(permissionsCard);
+        // Mac PrivacyPermissionsTab „Privacy“ (PrivacyCopy): what the app does and does not do with your data.
+        privacy.Controls.Add(Section(Core.PrivacyCopy.SectionTitle, subtitle: Core.PrivacyCopy.SectionSubtitle));
+        privacy.Controls.Add(PrivacyPromise.Build(Fit, OpenWeb));
 
         // ================= page: Vorlesen (SettingsForm.ReadAloud.cs) =================
         BuildReadAloudPage();
@@ -1380,7 +1398,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         ["Offline-Modell"] = "\uE896", ["Offline-Sprachmodell"] = "\uE896", ["Satzzeichen"] = "\uE8D2", ["Glossar"] = "\uE82D",
         ["System-Prompt"] = "\uE8BD", ["Modell"] = "\uE950", ["Bildschirminhalt"] = "\uE7F4", ["Schnellanweisungen"] = "\uE945",
         ["Vorlage für neue Texte"] = "\uE8A5", ["Vorlagen"] = "\uE8A5", ["So geht's"] = "\uE897", ["Offline-Modus"] = "\uE839",
-        ["Berechtigungen"] = "\uEA18", ["Einführung"] = "\uE734", ["Daten & Zurücksetzen"] = "\uE7B8",
+        ["Berechtigungen"] = "\uEA18", ["Datenschutz"] = "\uE72E", ["Einführung"] = "\uE734", ["Daten & Zurücksetzen"] = "\uE7B8",
         ["Hilfe und Entwickler"] = "\uE897", ["Lizenz"] = "\uE8A5", ["Verbindung"] = "\uE71B", ["Was KI-Apps dürfen"] = "\uE72E",
         ["Mit Claude verbinden"] = "\uE8F2", ["Änderungen durch KI-Apps"] = "\uE81C",
         ["Google-API-Schlüssel"] = "\uE8D7", ["OpenAI-API-Schlüssel"] = "\uE8D7",
@@ -1490,6 +1508,20 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             row.Controls.Add(right, 1, 0);
         }
         return row;
+    }
+
+    /// <summary>Puts <paramref name="badge"/> right of a <see cref="SettingRow"/>'s title (Mac: name + capsule badge).</summary>
+    private static void TitleBadge(TableLayoutPanel row, Control badge)
+    {
+        var text = (FlowLayoutPanel)row.GetControlFromPosition(0, 0)!;
+        var title = text.Controls[0];
+        var line = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        text.Controls.Remove(title);
+        line.Controls.Add(title);
+        badge.Margin = new Padding(8, 2, 0, 0);
+        line.Controls.Add(badge);
+        text.Controls.Add(line);
+        text.Controls.SetChildIndex(line, 0);
     }
 
     /// <summary>An option (online/offline) with its explanation below, as one card row.</summary>
