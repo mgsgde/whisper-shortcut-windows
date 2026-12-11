@@ -53,28 +53,15 @@ internal sealed partial class SettingsForm
         BuildCommandsSection(page);
 
         // --- how to use ---
-        page.Controls.Add(Section("So geht's"));
-        var keyShown = new ThemedLabel { AutoSize = true, Font = Theme.Strong, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) };
-        void ShowKey() => keyShown.Text = Hotkey.TryParse(_chatKey.Value, out var k) ? k.ToDisplayString() : "Nicht festgelegt";
-        _chatKey.ValueChanged += ShowKey;
-        ShowKey();
-        var changeKey = new LinkLabel { Text = "Ändern …", AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = "Kürzel für den Chat ändern" };
-        changeKey.LinkClicked += (_, _) => { ShowPage(General); _chatKey.Focus(); };
-        var keyLine = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        keyLine.Controls.Add(keyShown);
-        keyLine.Controls.Add(changeKey);
-        var howCard = new Card();
-        howCard.AddRow(SettingRow("Tastenkürzel", null, keyLine, ComboWidth, out _));
-        var how = Block();
-        how.Controls.Add(Wrap("Öffne das Chatfenster mit dem Tastenkürzel oder dem Eintrag „Chat“ im Menü des Symbols unten rechts.", 2 * RowPadding));
-        how.Controls.Add(Wrap("Tippe / im Chat, um die Befehle zu sehen. Dateien hängst du mit /attach an, Bilder auch mit Strg+V, den "
-            + "Bildschirm mit /screenshot. /think stellt die Denktiefe für den Chat ein.", 2 * RowPadding));
-        how.Controls.Add(Wrap("Mit /meeting startest du ein Live-Meeting; der Chat, aus dem es startet, kennt das Transkript, und du kannst "
-            + "jederzeit dazu fragen. Meetings richtest du unter Einstellungen → Meetings ein.", 2 * RowPadding));
-        how.Controls.Add(Wrap("Die Chats bleiben auf diesem PC gespeichert, links in der Liste. Im Offline-Modus antwortet das Sprachmodell "
-            + "auf diesem PC, ohne Internet.", 2 * RowPadding, small: true));
-        howCard.AddRow(how);
-        page.Controls.Add(howCard);
+        AddHowTo(page, _chatKey, "Kürzel für den Chat ändern", new[]
+        {
+            "Öffne das Chatfenster mit dem Tastenkürzel oder dem Eintrag „Chat“ im Menü des Symbols unten rechts.",
+            "Tippe / im Chat, um die Befehle zu sehen. Dateien hängst du mit /attach an, Bilder auch mit Strg+V, den "
+                + "Bildschirm mit /screenshot. /think stellt die Denktiefe für den Chat ein.",
+            "Mit /meeting startest du ein Live-Meeting; der Chat, aus dem es startet, kennt das Transkript, und du kannst "
+                + "jederzeit dazu fragen. Meetings richtest du unter Einstellungen → Meetings ein.",
+        }, "Die Chats bleiben auf diesem PC gespeichert, links in der Liste. Im Offline-Modus antwortet das Sprachmodell "
+            + "auf diesem PC, ohne Internet.");
 
         // --- Erweitert: window behaviour ---
         _chatCloseOnFocusLoss = new ToggleSwitch { Checked = _settings.ChatCloseOnFocusLoss, AccessibleName = "Chat schließen, wenn außerhalb geklickt wird" };

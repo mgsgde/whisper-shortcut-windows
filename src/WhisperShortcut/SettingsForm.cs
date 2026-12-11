@@ -180,9 +180,9 @@ internal sealed partial class SettingsForm : FastShowForm
         var general = NewPage(General, null);
         var accounts = NewPage(AccountsPage, "Verbinde mindestens einen Anbieter. Diktieren und Dictate Prompt wählen dann ein Modell "
             + "der hier verbundenen Anbieter. Offline-Modelle brauchen nichts davon.");
-        var dictate = NewPage(DictatePage, "Taste drücken, sprechen, noch einmal drücken: Der Text steht dort, wo der Cursor blinkt.");
-        var prompt = NewPage(PromptPage, "Text markieren, Kürzel drücken und sagen, was damit passieren soll („freundlicher“, "
-            + "„ins Englische“), noch einmal drücken. Ohne Markierung schreibt das Modell einen neuen Text nach der Vorlage.");
+        // Diktieren and Dictate Prompt: no page intro (Mac); the steps are in „So geht's“ at the end of each page.
+        var dictate = NewPage(DictatePage, null);
+        var prompt = NewPage(PromptPage, null);
         var templatesPage = NewPage(TemplatesPage, "Direkt in ein festes Format diktieren, z. B. eine Behandlungsdokumentation mit "
             + "Anamnese, Befund und Therapie: Kürzel drücken, wie gewohnt sprechen, noch einmal drücken. Ist beim Drücken Text markiert, "
             + "bringt die Vorlage die Markierung in das Format.");
@@ -486,6 +486,14 @@ internal sealed partial class SettingsForm : FastShowForm
         tuningCard.AddRow(SettingRow("Denkaufwand", "Mehr Denkaufwand hilft bei schwierigem Ton, Akzenten und ungewöhnlichem Vokabular, "
             + "kostet aber Zeit: bei Flash-Lite fast nichts, bei Pro etwa das Doppelte. Nur Flash-Lite kann „Minimal“; die anderen "
             + "Gemini-Modelle werden auf „Niedrig“ angehoben.", _thinking, ComboWidth, out _));
+        AddHowTo(dictate, _dictateKey, "Kürzel für Diktieren ändern", new[]
+        {
+            "1. Drück dein Tastenkürzel",
+            "2. Sprich deinen Text",
+            "3. Zum Beenden das Tastenkürzel erneut drücken",
+            "4. Der Text erscheint dort, wo der Cursor steht. Ist „Automatisch einfügen“ aus, liegt er in der Zwischenablage.",
+        });
+
         _dictateAdvanced = AddAdvanced(dictate,
             Section("Genauigkeit", subtitle: "Wie frei das Modell vom Gehörten abweichen darf und wie lange es vorher nachdenken darf. "
                 + "Gilt nur für Gemini; OpenAI und Parakeet nehmen diese Werte nicht.", first: true), tuningCard);
@@ -607,6 +615,15 @@ internal sealed partial class SettingsForm : FastShowForm
         _promptHistory = new HistoryLink(_promptPrompt.Box, _history, Core.PromptField.PromptMode);
         prompt.Controls.Add(PromptCard(_promptPrompt, _promptHistory));
 
+        AddHowTo(prompt, _promptKey, "Kürzel für Dictate Prompt ändern", new[]
+        {
+            "1. Text markieren",
+            "2. Drück dein Tastenkürzel",
+            "3. Sprich deine Anweisung, etwa „freundlicher“ oder „ins Englische“",
+            "4. Zum Beenden das Tastenkürzel erneut drücken",
+            "5. Der geänderte Text ersetzt die Markierung. Ist „Automatisch einfügen“ aus, liegt er in der Zwischenablage.",
+        }, "Ohne Markierung schreibt das Modell einen neuen Text nach der „Vorlage für neue Texte“.");
+
         // ================= page: Vorlagen (dictation templates) =================
         _templates = (settings.Templates ?? new()).Select(t => t.Clone()).ToList();
         _templateKey = KeyBox(Core.HotkeyAction.TemplatePicker, "Tastenkürzel Vorlage");
@@ -668,25 +685,11 @@ internal sealed partial class SettingsForm : FastShowForm
         FillTemplateChoice(Math.Max(0, _templates.FindIndex(t => t.Id == settings.LastTemplateId)));
 
         // ================= page: Bildschirmfoto (Mac: How it works; saving to a folder does not exist on Windows) =================
-        screenshotPage.Controls.Add(Section("So geht's", first: true));
-        var shotKeyShown = new ThemedLabel { AutoSize = true, Font = Theme.Strong, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) };
-        void ShowShotKey() => shotKeyShown.Text = Hotkey.TryParse(_screenshotKey.Value, out var k) ? k.ToDisplayString() : "Nicht festgelegt";
-        _screenshotKey.ValueChanged += ShowShotKey;
-        ShowShotKey();
-        var changeShotKey = new LinkLabel { Text = "Ändern …", AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = "Kürzel für Bildschirmfoto ändern" };
-        changeShotKey.LinkClicked += (_, _) => { ShowPage(General); _screenshotKey.Focus(); };
-        var shotKeyLine = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        shotKeyLine.Controls.Add(shotKeyShown);
-        shotKeyLine.Controls.Add(changeShotKey);
-        var shotHowCard = new Card();
-        shotHowCard.AddRow(SettingRow("Tastenkürzel", null, shotKeyLine, ComboWidth, out _));
-        var shotHow = Block();
-        shotHow.Controls.Add(Wrap("Kürzel drücken und einen Bereich aufziehen. Das Bild landet in der Zwischenablage und lässt sich überall "
-            + "mit Strg+V einfügen.", 2 * RowPadding));
-        shotHow.Controls.Add(Wrap("Ist unter Dictate Prompt „Bildschirmfoto mitschicken“ an, geht es außerdem einmal mit der nächsten "
-            + "Anweisung oder Vorlage an das Sprachmodell.", 2 * RowPadding));
-        shotHowCard.AddRow(shotHow);
-        screenshotPage.Controls.Add(shotHowCard);
+        AddHowTo(screenshotPage, _screenshotKey, "Kürzel für Bildschirmfoto ändern", new[]
+        {
+            "Kürzel drücken und einen Bereich aufziehen. Das Bild landet in der Zwischenablage und lässt sich überall mit Strg+V einfügen.",
+            "Ist unter Dictate Prompt „Bildschirmfoto mitschicken“ an, geht es außerdem einmal mit der nächsten Anweisung oder Vorlage an das Sprachmodell.",
+        }, first: true);
 
         // ================= page: Datenschutz & Berechtigungen =================
         privacy.Controls.Add(Section("Offline-Modus", first: true));
@@ -1472,6 +1475,45 @@ internal sealed partial class SettingsForm : FastShowForm
             row.Controls.Add(right, 1, 0);
         }
         return row;
+    }
+
+    /// <summary>
+    /// Mac „So geht's“ (SectionHeader + ShortcutHintRow + callout text): the heading, the line „⌨ Tastenkürzel: Alt+3  Ändern …“
+    /// and the steps as plain secondary text, no card. <paramref name="note"/> is a smaller last line.
+    /// </summary>
+    private void AddHowTo(TableLayoutPanel page, HotkeyBox key, string changeName, IEnumerable<string> lines, string? note = null, bool first = false)
+    {
+        page.Controls.Add(Section("So geht's", first));
+        var keyLine = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 8) };
+        keyLine.Controls.Add(new ThemedLabel { Text = "\uE765", Font = Theme.Icons, Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 8, 0), AccessibleRole = AccessibleRole.None });
+        keyLine.Controls.Add(new ThemedLabel { Text = "Tastenkürzel:", Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) });
+        var shown = new ThemedLabel { AutoSize = true, Font = Theme.Strong, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) };
+        void ShowKey()
+        {
+            bool set = Hotkey.TryParse(key.Value, out var k);
+            shown.Text = set ? k.ToDisplayString() : "Nicht festgelegt";
+            shown.Font = set ? Theme.Strong : Theme.Body;
+            shown.Tone = set ? Tone.Primary : Tone.Secondary;
+        }
+        key.ValueChanged += ShowKey;
+        ShowKey();
+        keyLine.Controls.Add(shown);
+        var change = new LinkLabel { Text = "Ändern …", AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = changeName };
+        change.LinkClicked += (_, _) => { ShowPage(General); key.Focus(); };
+        keyLine.Controls.Add(change);
+        page.Controls.Add(keyLine);
+        foreach (var line in lines)
+        {
+            var text = Wrap(line, 0);
+            text.Margin = new Padding(0, 0, 0, 6);
+            page.Controls.Add(text);
+        }
+        if (note != null)
+        {
+            var small = Wrap(note, 0, small: true);
+            small.Margin = new Padding(0, 4, 0, 6);
+            page.Controls.Add(small);
+        }
     }
 
     /// <summary>An option (online/offline) with its explanation below, as one card row.</summary>

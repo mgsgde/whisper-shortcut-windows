@@ -113,26 +113,13 @@ internal sealed partial class SettingsForm
         page.Controls.Add(PlainPromptCard(_readAloudPrompt));
 
         // --- how to use ---
-        page.Controls.Add(Section("So geht's"));
-        var keyShown = new ThemedLabel { AutoSize = true, Font = Theme.Strong, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) };
-        void ShowKey() => keyShown.Text = Hotkey.TryParse(_readAloudKey.Value, out var k) ? k.ToDisplayString() : "Nicht festgelegt";
-        _readAloudKey.ValueChanged += ShowKey;
-        ShowKey();
-        var changeKey = new LinkLabel { Text = "Ändern …", AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = "Kürzel für Vorlesen ändern" };
-        changeKey.LinkClicked += (_, _) => { ShowPage(General); _readAloudKey.Focus(); };
-        var keyLine = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        keyLine.Controls.Add(keyShown);
-        keyLine.Controls.Add(changeKey);
-        var howCard = new Card();
-        howCard.AddRow(SettingRow("Tastenkürzel", null, keyLine, ComboWidth, out _));
-        var how = Block();
-        how.Controls.Add(Wrap("Markiere einen beliebigen Text mit Maus oder Tastatur und drück dann das Tastenkürzel für Vorlesen.", 2 * RowPadding));
-        how.Controls.Add(Wrap("Drück das Tastenkürzel noch einmal, um die Wiedergabe zu beenden. Unten in der Leiste kannst du anhalten, "
-            + "10 Sekunden springen und das Tempo ändern.", 2 * RowPadding));
-        how.Controls.Add(Wrap("Cloud-Stimmen brauchen einen API-Schlüssel (Einstellungen → Konten). Die Windows-Stimmen auf diesem PC brauchen "
-            + "keinen und werden im Offline-Modus automatisch gewählt.", 2 * RowPadding, small: true));
-        howCard.AddRow(how);
-        page.Controls.Add(howCard);
+        AddHowTo(page, _readAloudKey, "Kürzel für Vorlesen ändern", new[]
+        {
+            "Markiere einen beliebigen Text mit Maus oder Tastatur und drück dann das Tastenkürzel für Vorlesen.",
+            "Drück das Tastenkürzel noch einmal, um die Wiedergabe zu beenden. Unten in der Leiste kannst du anhalten, "
+                + "10 Sekunden springen und das Tempo ändern.",
+        }, "Cloud-Stimmen brauchen einen API-Schlüssel (Einstellungen → Konten). Die Windows-Stimmen auf diesem PC brauchen "
+            + "keinen und werden im Offline-Modus automatisch gewählt.");
     }
 
     private Core.TtsProvider ReadAloudProvider => Core.ReadAloud.ModelById(SelectedModel(_readAloudModel)).Provider;
