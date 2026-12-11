@@ -56,8 +56,8 @@ internal sealed class RecordingOverlay : LayeredCard
     private static readonly string SemiboldFace = Pick("Segoe UI Variable Text Semibold", "Segoe UI Semibold");
     private static readonly string IconFace = Pick("Segoe Fluent Icons", "Segoe MDL2 Assets");
 
-    private readonly float[] _levels = new float[Bars];
-    private readonly float[] _shown = new float[Bars];
+    // Mac .animation(.easeOut(duration: 0.1)) on the bar heights: 0.55 of the way per frame.
+    private readonly Core.LevelHistory _bars = new(Bars, TicksPerBar, 0.55f);
 
     // Mac sizes 10/11/12 pt; one pixel more on Windows, where Segoe at 11 px reads smaller than SF at 11 pt.
     private Font? _label, _labelRegular, _row, _small, _icon;
@@ -79,7 +79,6 @@ internal sealed class RecordingOverlay : LayeredCard
     private DateTime _phaseStart;
     private DateTime _doneUntil;
     private bool _doneNeutral;
-    private int _tick;
     private readonly Core.LevelMeter _meter = new(0.82f);
     private IReadOnlyList<string> _quick = Array.Empty<string>();
     private readonly List<RectangleF> _rowRects = new();
@@ -137,8 +136,7 @@ internal sealed class RecordingOverlay : LayeredCard
         _peakSoFar = peakSoFar;
         _limit = limit;
         _started = DateTime.UtcNow;
-        Array.Clear(_levels);
-        Array.Clear(_shown);
+        _bars.Reset();
         _meter.Reset();
         Present();
     }
@@ -360,14 +358,7 @@ internal sealed class RecordingOverlay : LayeredCard
         if (_phase == Phase.Recording && _level != null)
         {
             // Mac pushLevel: the bars are a short history, newest on the right.
-            float v = _meter.Feed(_level());
-            if (++_tick % TicksPerBar == 0)
-            {
-                Array.Copy(_levels, 1, _levels, 0, Bars - 1);
-                _levels[Bars - 1] = v;
-            }
-            // Mac .animation(.easeOut(duration: 0.1)) on the bar heights.
-            for (int i = 0; i < Bars; i++) _shown[i] += (_levels[i] - _shown[i]) * 0.55f;
+            _bars.Tick(_meter.Feed(_level()));
         }
         // The warning or the near-limit countdown changes the label's width: resize around it.
         if (_phase is Phase.Recording && FadeStart == null && LayoutKey() != _laidOutFor)
@@ -712,7 +703,7 @@ internal sealed class RecordingOverlay : LayeredCard
         using var brush = new SolidBrush(White(255));
         for (int i = 0; i < Bars; i++)
         {
-            float h = minH + Math.Clamp(_shown[i], 0f, 1f) * (maxH - minH);
+            float h = minH + Math.Clamp(_bars.Shown[i], 0f, 1f) * (maxH - minH);
             using var path = RoundedBar(x + i * (barW + gap), cy - h / 2, barW, h);
             g.FillPath(brush, path);
         }

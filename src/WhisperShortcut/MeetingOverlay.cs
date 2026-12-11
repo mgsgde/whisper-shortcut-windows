@@ -23,7 +23,8 @@ internal sealed class MeetingOverlay : DraggableCard
     private static readonly TimeSpan SilentAfter = TimeSpan.FromSeconds(5);
 
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 50 };
-    private readonly float[] _levels = new float[Bars];
+    // Bars move every 100 ms: a quieter meter than the dictation pill, it stays on screen for an hour.
+    private readonly Core.LevelHistory _bars = new(Bars, 2, 1f);
     private readonly Font _titleFont = new("Segoe UI Semibold", 10f);
     private readonly Font _textFont = new("Segoe UI", 9f);
 
@@ -31,7 +32,6 @@ internal sealed class MeetingOverlay : DraggableCard
     private DateTime _started;
     private Func<float>? _level;
     private readonly Core.LevelMeter _meter = new(0.8f);
-    private int _levelHead;
     private int _tick;
     private string _status = "";
     private bool _statusWarn;
@@ -60,7 +60,7 @@ internal sealed class MeetingOverlay : DraggableCard
         _started = startedUtc;
         _level = level;
         _meter.Reset();
-        Array.Clear(_levels);
+        _bars.Reset();
         Present();
     }
 
@@ -107,13 +107,7 @@ internal sealed class MeetingOverlay : DraggableCard
         _tick++;
         if (_phase == Phase.Recording && _level != null)
         {
-            float smoothed = _meter.Feed(_level());
-            // Bars move every 100 ms: a quieter meter than the dictation pill, it stays on screen for an hour.
-            if (_tick % 2 == 0)
-            {
-                _levels[_levelHead] = smoothed;
-                _levelHead = (_levelHead + 1) % Bars;
-            }
+            _bars.Tick(_meter.Feed(_level()));
         }
         Invalidate();
     }
@@ -194,7 +188,7 @@ internal sealed class MeetingOverlay : DraggableCard
         using var brush = new SolidBrush(Color.FromArgb(200, 255, 255, 255));
         for (int i = 0; i < Bars; i++)
         {
-            float v = _levels[(_levelHead + i) % Bars];
+            float v = _bars.Shown[i];
             float h = Math.Max(minH, v * maxH);
             g.FillRectangle(brush, x + i * (barW + gap), centerY - h / 2, barW, h);
         }
