@@ -1,6 +1,5 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
-using Microsoft.Win32;
 
 namespace WhisperShortcut;
 
@@ -124,7 +123,6 @@ internal sealed class RecordingOverlay : OverlayForm
         AccessibleName = Core.UserCopy.OverlayAccessibleName;
         AccessibleRole = AccessibleRole.StatusBar;
         _timer.Tick += (_, _) => OnTick();
-        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
 
     protected override void OnPaint(PaintEventArgs e) { }
@@ -321,16 +319,7 @@ internal sealed class RecordingOverlay : OverlayForm
     private string LayoutKey() => $"{_phase}|{_card}|{StatusLabel().Text}|{_quick.Count}|{_screenshot}|{DeviceDpi}";
 
     // A monitor was plugged in, unplugged or rearranged: place the pill again without restarting its fade.
-    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
-    {
-        if (IsDisposed || !Visible) return;
-        try
-        {
-            if (InvokeRequired) BeginInvoke(() => { if (!IsDisposed && Visible) Present(placementOnly: true); });
-            else Present(placementOnly: true);
-        }
-        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException) { }
-    }
+    protected override void OnDisplayChanged() => Present(placementOnly: true);
 
     private void Present(bool placementOnly = false)
     {
@@ -849,7 +838,6 @@ internal sealed class RecordingOverlay : OverlayForm
     {
         if (disposing)
         {
-            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             _timer.Dispose();
             _cardCache?.Dispose();
             foreach (var f in new[] { _label, _labelRegular, _row, _small, _icon }) f?.Dispose();

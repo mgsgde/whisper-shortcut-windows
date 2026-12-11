@@ -114,13 +114,7 @@ internal sealed class Toast : OverlayForm
         int m = (int)Math.Ceiling(ShadowMargin * s);
         var card = CardSize(pg);
         var size = new Size((int)Math.Ceiling(card.Width) + 2 * m, (int)Math.Ceiling(card.Height) + 2 * m);
-        var screen = Screen.FromHandle(NativeMethods.GetForegroundWindow());
-        var area = screen.WorkingArea;
-        // Bottom centre (Mac "Center bottom"), above the recording overlay when it is on this screen.
-        int cardBottom = area.Bottom - (int)(BottomMargin * s);
-        if (AvoidBounds?.Invoke() is { } overlay && area.IntersectsWith(overlay))
-            cardBottom = Math.Min(cardBottom, overlay.Top - (int)(OverlayGap * s));
-        _basePos = new Point(area.Left + (area.Width - size.Width) / 2, cardBottom - (int)Math.Ceiling(card.Height) - m);
+        _basePos = PlaceFor(size, (int)Math.Ceiling(card.Height), m);
         if (Size != size || Location != _basePos) SetBounds(_basePos.X, _basePos.Y, size.Width, size.Height);
         AccessibleName = title;
         AccessibleDescription = (_actionLabel, _onReport) switch
@@ -137,6 +131,26 @@ internal sealed class Toast : OverlayForm
         }
         _settled = false;
         _timer.Start();
+        Redraw();
+    }
+
+    /// <summary>Bottom centre (Mac "Center bottom") of the screen the user works on, above the recording overlay when it is on this screen.</summary>
+    private Point PlaceFor(Size size, int cardHeight, int shadowMargin)
+    {
+        float s = S;
+        var area = Screen.FromHandle(NativeMethods.GetForegroundWindow()).WorkingArea;
+        int cardBottom = area.Bottom - (int)(BottomMargin * s);
+        if (AvoidBounds?.Invoke() is { } overlay && area.IntersectsWith(overlay))
+            cardBottom = Math.Min(cardBottom, overlay.Top - (int)(OverlayGap * s));
+        return new Point(area.Left + (area.Width - size.Width) / 2, cardBottom - cardHeight - shadowMargin);
+    }
+
+    // A notice can outlive a monitor change (a warning stays 30 s): place it the way Present does, without restarting the fade.
+    protected override void OnDisplayChanged()
+    {
+        int m = (int)Math.Ceiling(ShadowMargin * S);
+        _basePos = PlaceFor(Size, Height - 2 * m, m);
+        if (Location != _basePos) SetBounds(_basePos.X, _basePos.Y, Width, Height);
         Redraw();
     }
 
