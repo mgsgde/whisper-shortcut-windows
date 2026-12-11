@@ -9,42 +9,45 @@ namespace WhisperShortcut.Tests;
 /// </summary>
 public class TranscriptionPolicyTests
 {
-    // purpose, engine, glossary backstops, echo strip, keywords, speech gate, punctuation from settings
-    public static TheoryData<TranscribePurpose, Engine, bool, bool, bool, bool, bool> Table => new()
+    // Columns of TranscriptionPolicy: glossary backstops, echo strip, keywords, speech gate, punctuation from settings,
+    // offline finish, keeps edge breaks, shape, plausibility gate, refusal gate
+    public static TheoryData<TranscribePurpose, Engine, TranscriptionPolicy> Table => new()
     {
-        { TranscribePurpose.Dictation, Engine.Local, true, true, false, false, true },
-        { TranscribePurpose.Dictation, Engine.Gemini, true, true, true, true, true },
-        { TranscribePurpose.Dictation, Engine.OpenAI, true, true, true, true, true },
+        { TranscribePurpose.Dictation, Engine.Local, new TranscriptionPolicy(true, true, false, false, true, true, false, DictationShape.PeriodInAutomatic, true, true) },
+        { TranscribePurpose.Dictation, Engine.Gemini, new TranscriptionPolicy(true, true, true, true, true, true, false, DictationShape.PeriodInAutomatic, true, true) },
+        { TranscribePurpose.Dictation, Engine.OpenAI, new TranscriptionPolicy(true, true, true, true, true, true, false, DictationShape.PeriodInAutomatic, true, true) },
 
-        { TranscribePurpose.Instruction, Engine.Local, false, false, false, false, false },
-        { TranscribePurpose.Instruction, Engine.Gemini, false, false, true, false, false },
-        { TranscribePurpose.Instruction, Engine.OpenAI, false, false, true, false, false },
+        { TranscribePurpose.Instruction, Engine.Local, new TranscriptionPolicy(false, false, false, false, false, false, false, DictationShape.None, false, false) },
+        { TranscribePurpose.Instruction, Engine.Gemini, new TranscriptionPolicy(false, false, true, false, false, false, false, DictationShape.None, false, false) },
+        { TranscribePurpose.Instruction, Engine.OpenAI, new TranscriptionPolicy(false, false, true, false, false, false, false, DictationShape.None, false, false) },
 
-        { TranscribePurpose.TemplateBody, Engine.Local, true, false, false, false, false },
-        { TranscribePurpose.TemplateBody, Engine.Gemini, true, true, true, false, false },
-        { TranscribePurpose.TemplateBody, Engine.OpenAI, true, true, true, false, false },
+        { TranscribePurpose.TemplateBody, Engine.Local, new TranscriptionPolicy(true, false, false, false, false, false, false, DictationShape.None, false, true) },
+        { TranscribePurpose.TemplateBody, Engine.Gemini, new TranscriptionPolicy(true, true, true, false, false, false, false, DictationShape.None, false, true) },
+        { TranscribePurpose.TemplateBody, Engine.OpenAI, new TranscriptionPolicy(true, true, true, false, false, false, false, DictationShape.None, false, true) },
 
-        { TranscribePurpose.QuickActionTranscript, Engine.Local, true, false, false, false, false },
-        { TranscribePurpose.QuickActionTranscript, Engine.Gemini, true, true, true, false, false },
-        { TranscribePurpose.QuickActionTranscript, Engine.OpenAI, true, true, true, false, false },
+        { TranscribePurpose.QuickActionTranscript, Engine.Local, new TranscriptionPolicy(true, false, false, false, false, false, false, DictationShape.None, false, false) },
+        { TranscribePurpose.QuickActionTranscript, Engine.Gemini, new TranscriptionPolicy(true, true, true, false, false, false, false, DictationShape.None, false, false) },
+        { TranscribePurpose.QuickActionTranscript, Engine.OpenAI, new TranscriptionPolicy(true, true, true, false, false, false, false, DictationShape.None, false, false) },
 
-        { TranscribePurpose.MeetingChunk, Engine.Local, true, true, false, false, false },
-        { TranscribePurpose.MeetingChunk, Engine.Gemini, true, true, false, false, false },
-        { TranscribePurpose.MeetingChunk, Engine.OpenAI, true, true, false, false, false },
+        { TranscribePurpose.MeetingChunk, Engine.Local, new TranscriptionPolicy(true, true, false, false, false, false, false, DictationShape.PeriodAlways, true, true) },
+        { TranscribePurpose.MeetingChunk, Engine.Gemini, new TranscriptionPolicy(true, true, false, false, false, false, false, DictationShape.PeriodAlways, true, true) },
+        { TranscribePurpose.MeetingChunk, Engine.OpenAI, new TranscriptionPolicy(true, true, false, false, false, false, false, DictationShape.PeriodAlways, true, true) },
 
         // Live diktieren decodes on this PC only; the engine argument does not matter.
-        { TranscribePurpose.LivePiece, Engine.Local, true, true, false, false, true },
-        { TranscribePurpose.LivePiece, Engine.Gemini, true, true, false, false, true },
-        { TranscribePurpose.LivePiece, Engine.OpenAI, true, true, false, false, true },
+        { TranscribePurpose.LivePiece, Engine.Local, new TranscriptionPolicy(true, true, false, false, true, true, true, DictationShape.None, false, false) },
+        { TranscribePurpose.LivePiece, Engine.Gemini, new TranscriptionPolicy(true, true, false, false, true, true, true, DictationShape.None, false, false) },
+        { TranscribePurpose.LivePiece, Engine.OpenAI, new TranscriptionPolicy(true, true, false, false, true, true, true, DictationShape.None, false, false) },
+
+        // The whole-file decode after failed pieces: this PC only, automatic punctuation, no finisher, no gates.
+        { TranscribePurpose.LiveFallback, Engine.Local, new TranscriptionPolicy(true, true, false, false, false, false, false, DictationShape.PeriodAlways, false, false) },
+        { TranscribePurpose.LiveFallback, Engine.Gemini, new TranscriptionPolicy(true, true, false, false, false, false, false, DictationShape.PeriodAlways, false, false) },
+        { TranscribePurpose.LiveFallback, Engine.OpenAI, new TranscriptionPolicy(true, true, false, false, false, false, false, DictationShape.PeriodAlways, false, false) },
     };
 
     [Theory]
     [MemberData(nameof(Table))]
-    public void For_IsTodaysBehaviour(TranscribePurpose purpose, Engine engine, bool backstops, bool echoStrip, bool keywords, bool gate, bool punctuation)
-    {
-        var p = TranscriptionPolicy.For(purpose, engine);
-        Assert.Equal(new TranscriptionPolicy(backstops, echoStrip, keywords, gate, punctuation), p);
-    }
+    public void For_IsTodaysBehaviour(TranscribePurpose purpose, Engine engine, TranscriptionPolicy expected) =>
+        Assert.Equal(expected, TranscriptionPolicy.For(purpose, engine));
 
     [Fact]
     public void Table_CoversEveryPurposeAndEngine()
@@ -62,7 +65,7 @@ public class TranscriptionPolicyTests
         Assert.Equal(PunctuationMode.SpokenOnly, dictation.Punctuation(PunctuationMode.SpokenOnly, Engine.Local));
         Assert.Equal(PunctuationMode.Automatic, TranscriptionPolicy.For(TranscribePurpose.Dictation, Engine.Gemini).Punctuation(PunctuationMode.SpokenOnly, Engine.Gemini));
         Assert.Equal(PunctuationMode.SpokenOnly, TranscriptionPolicy.For(TranscribePurpose.LivePiece, Engine.Local).Punctuation(PunctuationMode.SpokenOnly, Engine.Local));
-        foreach (var purpose in new[] { TranscribePurpose.Instruction, TranscribePurpose.TemplateBody, TranscribePurpose.QuickActionTranscript, TranscribePurpose.MeetingChunk })
+        foreach (var purpose in new[] { TranscribePurpose.Instruction, TranscribePurpose.TemplateBody, TranscribePurpose.QuickActionTranscript, TranscribePurpose.MeetingChunk, TranscribePurpose.LiveFallback })
             Assert.Equal(PunctuationMode.Automatic, TranscriptionPolicy.For(purpose, Engine.Local).Punctuation(PunctuationMode.SpokenOnly, Engine.Local));
     }
 

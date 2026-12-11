@@ -53,9 +53,14 @@ public interface IPipelineHost
     /// <summary>Longest recording the Dictate Prompt request takes inline, in seconds.</summary>
     double PromptInlineLimitSeconds { get; }
 
-    Task<string> TranscribeAsync(TranscribePurpose purpose, byte[] wav, CancellationToken ct);
-    PunctuationMode PunctuationFor(TranscribePurpose purpose);
-    string Backstops(TranscribePurpose purpose, string raw);
+    /// <summary>What <see cref="TranscriptChain"/> needs for the purpose now: engine, punctuation mode, glossary.</summary>
+    TranscriptContext ContextFor(TranscribePurpose purpose, double audioSeconds);
+
+    /// <summary>The glossary as it is now (a term can be added while a recording is being recognized).</summary>
+    GlossaryIndex CurrentGlossary { get; }
+
+    /// <summary>The recognizer's text for the recording, as it wrote it: <see cref="TranscriptChain"/> finishes it.</summary>
+    Task<string> RecognizeAsync(TranscribePurpose purpose, byte[] wav, TranscriptContext ctx, CancellationToken ct);
 
     /// <summary>The text provider of prompts, templates and quick instructions; reports "loading" through <paramref name="progress"/> while the local model is not up.</summary>
     ITextProvider PromptProvider(IProgress<string> progress);
@@ -123,15 +128,12 @@ public sealed class DictationPipeline(IPipelineHost host)
 
         public async Task<TakeResult> DictateAsync(CancellationToken ct)
         {
-            var seconds = input.Seconds;
-            var punctuation = host.PunctuationFor(TranscribePurpose.Dictation);
-            string raw = host.FakeGemini
-                ? host.Backstops(TranscribePurpose.Dictation, "das ist ein test diktat aus der virtuellen maschine")
-                : await host.TranscribeAsync(TranscribePurpose.Dictation, input.Wav, ct);
-            string text = TextCleanup.DiscardImplausible(
-                TextCleanup.ForDictation(raw, addTrailingPeriod: punctuation == PunctuationMode.Automatic, audioSeconds: seconds), seconds);
-            // A chatbot answer ("please provide the audio") or our own instruction is no dictation.
-            if (TextCleanup.LooksLikeRefusal(text)) text = "";
+            var ctx = host.ContextFor(TranscribePurpose.Dictation, input.Seconds);
+            var punctuation = ctx.Punctuation;
+            // The test sentence is typed text, not decoded here: no offline steps, even when the engine setting is this PC.
+            var (text, raw) = host.FakeGemini
+                ? TranscriptChain.Run("das ist ein test diktat aus der virtuellen maschine", ctx with { Engine = Engine.Gemini })
+                : await TranscribeAsync(TranscribePurpose.Dictation, ct);
             Log.Info($"Dictate: {raw.Length} chars raw, {text.Length} chars after cleanup, punctuation {punctuation}");
             return text.Length == 0 ? TakeResult.Stopped(NoSpeech().Stop!, raw) : Done(text, raw);
         }
@@ -180,10 +182,10 @@ public sealed class DictationPipeline(IPipelineHost host)
             string instruction = "";
             bool instructionKnown = true;
             if (selection == null)
-                instruction = await host.TranscribeAsync(TranscribePurpose.Instruction, wav, ct);
+                instruction = (await TranscribeAsync(TranscribePurpose.Instruction, ct)).Text;
             else
             {
-                try { instruction = await host.TranscribeAsync(TranscribePurpose.Instruction, wav, ct); }
+                try { instruction = (await TranscribeAsync(TranscribePurpose.Instruction, ct)).Text; }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
@@ -233,7 +235,6 @@ public sealed class DictationPipeline(IPipelineHost host)
             string transcript = wav.Length == 0 || seconds < 1.0 ? ""
                 : await TranscribeBodyAsync(TranscribePurpose.TemplateBody, ct);
             transcript = transcript.Trim();
-            if (TextCleanup.LooksLikeRefusal(transcript)) transcript = "";
             Log.Info($"Template: transcript {transcript.Length} chars, selection {selection?.Length ?? 0} chars");
             if (transcript.Length == 0 && !TemplatePrompt.AcceptsEmptyTranscript(selection)) return NoSpeech();
 
@@ -266,7 +267,7 @@ public sealed class DictationPipeline(IPipelineHost host)
         {
             var selection = input.Selection;
             progress.Report(UserCopy.Transcribing);
-            string instruction = (await host.TranscribeAsync(TranscribePurpose.Instruction, input.Wav, ct)).Trim();
+            string instruction = (await TranscribeAsync(TranscribePurpose.Instruction, ct)).Text.Trim();
             Log.Info($"Prompt via transcript ({host.TextEngine}): instruction {instruction.Length} chars");
             // "Mhm." is the same as nothing heard: do not send it on, and do not paste.
             if (instruction.Length == 0 || FillerOnlyInstruction.Refuses(instruction))
@@ -375,7 +376,18 @@ public sealed class DictationPipeline(IPipelineHost host)
 
         /// <summary>The transcript a template or quick instruction works on (test mode: a fixed sentence, no recognizer).</summary>
         private async Task<string> TranscribeBodyAsync(TranscribePurpose purpose, CancellationToken ct) =>
-            host.FakeGemini ? "Patient klagt über Kopfschmerzen seit drei Tagen" : await host.TranscribeAsync(purpose, input.Wav, ct);
+            host.FakeGemini ? "Patient klagt über Kopfschmerzen seit drei Tagen" : (await TranscribeAsync(purpose, ct)).Text;
+
+        /// <summary>
+        /// The recording recognized and finished by <see cref="TranscriptChain"/> for the purpose. The context is taken before the
+        /// recognition (engine, punctuation mode); the glossary is read after it, so a term added meanwhile counts.
+        /// </summary>
+        private async Task<TranscriptResult> TranscribeAsync(TranscribePurpose purpose, CancellationToken ct)
+        {
+            var ctx = host.ContextFor(purpose, input.Seconds);
+            var recognized = await host.RecognizeAsync(purpose, input.Wav, ctx, ct);
+            return TranscriptChain.Run(recognized, ctx with { Glossary = host.CurrentGlossary });
+        }
 
         private void ThrowIfLateCopy(string what)
         {

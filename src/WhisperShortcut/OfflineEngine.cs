@@ -211,6 +211,18 @@ internal sealed class OfflineEngine : IDisposable
     }
 
     /// <summary>
+    /// The one Parakeet decode: with "Only when spoken" the text keeps the model's marks only where the token timings show
+    /// speech time behind them (<see cref="TranscribeSpokenMarksAsync"/>) and is timed whatever the timings said; otherwise
+    /// the plain text (<see cref="TranscribeAsync(byte[], CancellationToken)"/>). <c>TimedMarks</c> tells the finisher which it got.
+    /// </summary>
+    public async Task<(string Text, bool TimedMarks)> DecodeAsync(byte[] wav, Core.PunctuationMode mode, CancellationToken ct)
+    {
+        if (mode != Core.PunctuationMode.SpokenOnly) return (await TranscribeAsync(wav, ct), false);
+        var (text, _) = await TranscribeSpokenMarksAsync(wav, ct);
+        return (text, true);
+    }
+
+    /// <summary>
     /// Speech to text for "Only when spoken" punctuation: the text with the marks Parakeet guessed removed
     /// by token timing. Timed is false when no usable timings came back; the text is then
     /// <see cref="Core.ParakeetPunctuationTiming.FallbackWithoutTiming"/> (commas, "?" and "!" stay).
