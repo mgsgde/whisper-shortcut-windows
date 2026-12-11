@@ -68,9 +68,17 @@ public class DictationPipelineTests
         public ScreenshotImage? AudioImage;
         public string? AudioSystem;
         public List<(string? Selection, string Instruction, string Response)> Remembered = new();
+        public bool OfflineMode { get; set; }
+        public bool SileroNoSpeech;
+        public int GateCalls;
+        public int AudioCalls;
+        public int TranscribeCalls;
+
+        public Task<bool> HearsNoSpeechAsync(byte[] wav, CancellationToken ct) { GateCalls++; return Task.FromResult(SileroNoSpeech); }
 
         public Task<string> TranscribeAsync(TranscribePurpose purpose, byte[] wav, CancellationToken ct)
         {
+            TranscribeCalls++;
             ct.ThrowIfCancellationRequested();
             return Task.FromResult(Transcript(purpose, ct));
         }
@@ -80,6 +88,7 @@ public class DictationPipelineTests
         public Task<string> PromptWithAudioAsync(byte[] wav, string? selection, string systemPrompt, ScreenshotImage? image,
             IReadOnlyList<PromptTurn>? history, CancellationToken ct)
         {
+            AudioCalls++;
             AudioImage = image; AudioSystem = systemPrompt;
             return Task.FromResult(AudioReply);
         }
@@ -260,5 +269,89 @@ public class DictationPipelineTests
         using var late = new CancellationTokenSource();
         var host2 = new FakeHost { Transcript = (_, _) => { late.Cancel(); return "hallo"; } };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Run(host2, Input(RecordingKindName.Dictate), late.Token));
+    }
+
+    // Mac #611: Silero speech gate in Dictate Prompt.
+    private static void AssertGateStop(TakeResult r, FakeHost host)
+    {
+        AssertStop(r, UserCopy.NoSpeechTitle, UserCopy.NoSpeechText, false);
+        Assert.Equal(0, host.AudioCalls);
+        Assert.Equal(0, host.Text.Calls);
+        Assert.Equal(0, host.TranscribeCalls);
+        Assert.Equal(1, host.GateCalls);
+    }
+
+    [Fact]
+    public async Task PromptGate_NoSpeech_WithSelection_StopsBeforeAnyModelCall()
+    {
+        var host = new FakeHost { SileroNoSpeech = true, Transcript = (_, _) => "" };
+        AssertGateStop(await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt")), host);
+    }
+
+    [Fact]
+    public async Task PromptGate_NoSpeech_WithoutSelection_StopsBeforeAnyModelCall()
+    {
+        var host = new FakeHost { SileroNoSpeech = true, Transcript = (_, _) => "" };
+        AssertGateStop(await Run(host, Input(RecordingKindName.Prompt)), host);
+    }
+
+    [Fact]
+    public async Task PromptGate_NoSpeech_OnTheTranscriptPath_Stops()
+    {
+        var host = new FakeHost { TextEngine = Engine.OpenAI, SileroNoSpeech = true, Transcript = (_, _) => "" };
+        AssertGateStop(await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt")), host);
+    }
+
+    [Fact]
+    public async Task PromptGate_LocalEngine_NeverAsksTheGate()
+    {
+        var host = new FakeHost { TextEngine = Engine.Local, SileroNoSpeech = true, Transcript = (_, _) => "mach das kürzer" };
+        await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt"));
+        Assert.Equal(0, host.GateCalls);
+        Assert.Equal(1, host.Text.Calls);
+    }
+
+    [Fact]
+    public async Task PromptGate_OfflineMode_NeverAsksTheGate()
+    {
+        var host = new FakeHost { OfflineMode = true, SileroNoSpeech = true, Transcript = (_, _) => "mach das kürzer" };
+        await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt"));
+        Assert.Equal(0, host.GateCalls);
+    }
+
+    [Fact]
+    public async Task PromptGate_QuickAction_NeverAsksTheGate()
+    {
+        var host = new FakeHost { SileroNoSpeech = true };
+        await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt", quick: "Kürzer"));
+        Assert.Equal(0, host.GateCalls);
+        Assert.Equal(1, host.Text.Calls);
+    }
+
+    [Fact]
+    public async Task PromptGate_Template_NeverAsksTheGate()
+    {
+        var host = new FakeHost { SileroNoSpeech = true };
+        var t = new DictationTemplate { Name = "Befund", Instructions = "Formatiere." };
+        await Run(host, Input(RecordingKindName.Template, template: t));
+        Assert.Equal(0, host.GateCalls);
+    }
+
+    [Fact]
+    public async Task PromptGate_Silence_IsStoppedByTheLevelCheckFirst()
+    {
+        var host = new FakeHost { SileroNoSpeech = true };
+        AssertStop(await Run(host, Input(RecordingKindName.Prompt, Silence, selection: "Text")), UserCopy.NoSpeechTitle, NoInstruction, false);
+        Assert.Equal(0, host.GateCalls);
+    }
+
+    [Fact]
+    public async Task PromptGate_Speech_GoesOn()
+    {
+        var host = new FakeHost { SileroNoSpeech = false, Transcript = (_, _) => "mach das kürzer" };
+        var r = await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt"));
+        Assert.Null(r.Stop);
+        Assert.Equal(1, host.GateCalls);
+        Assert.Equal(1, host.AudioCalls);
     }
 }

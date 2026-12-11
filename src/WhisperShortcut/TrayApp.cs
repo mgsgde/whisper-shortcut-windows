@@ -147,7 +147,7 @@ internal sealed partial class TrayApp : ApplicationContext
         _engines = new EngineSet(_settings, new LocalEngines(_offline), _gemini, _openAi);
         _pipeline = new Core.DictationPipeline(new PipelineHost(this));
         _offline.Prewarm();
-        PrepareSpeechGate();
+        if (!_fakeGemini) _offline.ConfigureSpeechGate(() => _settings.OfflineMode); // Silero loads on first cloud use, not now (Mac R240)
 
         _hotkeys = new HotkeyService();
         _rightCtrl = new Core.RightCtrlDictationToggle(new RightCtrlBridge(this), () => Environment.TickCount64);
@@ -962,6 +962,15 @@ internal sealed partial class TrayApp : ApplicationContext
         if (profile.CopiesSelection) take.StartSelectionCopy();
         // Loading the language model takes seconds to half a minute; do it while the user speaks.
         if (profile.UsesTextEngine && _settings.EffectiveTextEngine == Core.Engine.Local) _offline.PrewarmLlm();
+        // Silero loads while the user speaks, so the first Dictate Prompt that reaches the cloud is gated too (Mac #611).
+        // Fully local or offline never downloads it (Mac R288).
+        if (kind == Core.RecordingKindName.Prompt && !_fakeGemini
+            && Core.PromptSpeechGate.PressLoadsGate(_settings.EffectiveTextEngine, _settings.EffectiveSpeechEngine, _settings.OfflineMode))
+            Core.SpeechActivityGate.Prepare();
+        // Same for plain cloud dictation (Windows addition): nothing waits on it, Apply stays non-blocking.
+        if (kind == Core.RecordingKindName.Dictate && !_fakeGemini
+            && Core.SpeechActivityGate.DictationPressLoads(_settings.EffectiveSpeechEngine, _settings.OfflineMode))
+            Core.SpeechActivityGate.Prepare();
         // TLS to Gemini/OpenAI while the user speaks: the first request after Stop skips the handshake.
         PrewarmCloudConnections(profile);
 
@@ -1988,7 +1997,6 @@ internal sealed partial class TrayApp : ApplicationContext
         if (_settings.OfflineMode && (fromSettingsWindow || d.OfflineModeChanged)) _promptMemory.Clear();
         RefreshStatus(); // key may have been added: tooltip "Bereit" instead of "Kein API-Schlüssel"
         _offline.Prewarm(); // offline mode or the engine may just have been switched to this PC
-        PrepareSpeechGate(); // ... or away from it
         DropScreenshotIfNotAllowed(); // a local text engine must not get a held screenshot later
         _mcp.SyncOfflineMode();
         AfterOfflineMaybeChanged();
