@@ -46,7 +46,7 @@ internal sealed partial class SettingsForm
         var tiles = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), AccessibleName = name, AccessibleRole = AccessibleRole.Grouping };
         var more = new FlowLayoutPanel { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.TopDown, Margin = new Padding(0, 4, 0, 0), Visible = false };
         var toggle = new LinkLabel { AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
-        var description = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(0, 8, 0, 0) };
+        var description = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(0, 8, 0, 0), UseMnemonic = false }; // „Datenschutz & Berechtigungen“ keeps its &
         Fit(description, 2 * RowPadding);
         var block = Block();
         block.Controls.Add(tiles);
