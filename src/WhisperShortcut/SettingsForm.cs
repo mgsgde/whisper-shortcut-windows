@@ -389,7 +389,8 @@ internal sealed partial class SettingsForm : FastShowForm
         var starter = new FluentButton("Fachbegriffe hinzufügen ▾") { AccessibleName = "Fachbegriffe aus einer Startliste hinzufügen" };
         _starterMenu = new ContextMenuStrip();
         foreach (var list in Core.GlossaryStarterLists.All)
-            _starterMenu.Items.Add(list.Name, null, (_, _) => AddStarterList(list, starterStatus));
+            // "&" would be read as a mnemonic and vanish ("Psychiatrie & Psychotherapie").
+            _starterMenu.Items.Add(list.Name.Replace("&", "&&"), null, (_, _) => AddStarterList(list, starterStatus));
         starter.Click += (_, _) => { Theme.Menu(_starterMenu); _starterMenu.Show(starter, new Point(0, starter.Height)); };
         var glossaryBlock = Block();
         glossaryBlock.Controls.Add(new FieldFrame(_glossary, multiline: true) { Height = 220 });
