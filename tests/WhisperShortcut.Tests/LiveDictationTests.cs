@@ -251,7 +251,7 @@ public class LiveDictationTests
     public void Standalone_fillers_are_dropped_real_words_stay()
     {
         Assert.Equal("", LiveDictation.FinishPiece("Mm-hmm", Auto));
-        Assert.Equal("was ist das", LiveDictation.FinishPiece("Hmm, was ist das", Auto));
+        Assert.Equal("Was ist das", LiveDictation.FinishPiece("Hmm, was ist das", Auto)); // the filler opened the sentence (W28)
         Assert.Equal("", LiveDictation.FinishPiece("Hmmm", Auto));
         Assert.Equal("Basistherapie.", LiveDictation.FinishPiece("Basistherapie ähm Punkt", Spoken));
         Assert.Equal("Um zehn Uhr", LiveDictation.FinishPiece("Um zehn Uhr", Auto));

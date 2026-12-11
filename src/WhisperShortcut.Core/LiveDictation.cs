@@ -203,12 +203,6 @@ public static class LiveDictation
     public static string FinishPiece(string text, PunctuationMode mode, bool timedMarks = false) =>
         OfflineTranscriptFinisher.Finish(text, mode, timedMarks, keepsEdgeBreaks: true);
 
-    // "hmm" is two or more m's; "hm" is the single one. Longer forms come first so a word boundary
-    // still decides, and "ähm" is not eaten as "äh". TextCleanup.RemovingFillers uses this same
-    // pattern for cloud transcripts (Mac #507); this method stays the live-piece behaviour.
-    internal static readonly System.Text.RegularExpressions.Regex FillerRegex = new(
-        @"[ \t]*\b(?:mm-hmm|mmhmm|m-hm|mhm|hm{2,}|hm|ähm|äh|öhm|ehm)\b[,.;]?[ \t]*",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled);
     /// <summary>
     /// The character before the caret in <paramref name="text"/> (a control's text, as WM_GETTEXT returns it) at
     /// <paramref name="caretIndex"/>. Unknown for an index outside the text; start of text at 0. With
