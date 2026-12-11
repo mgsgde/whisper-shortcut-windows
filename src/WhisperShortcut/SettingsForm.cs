@@ -1019,6 +1019,10 @@ internal sealed partial class SettingsForm : FastShowForm
             _updateButton = new FluentButton("Suchen");
             _updateStatus = new ThemedLabel();
             _autoUpdate = new ToggleSwitch { Checked = _settings.AutoUpdateCheck };
+            // The "updateChannel" binding reads this combo when the window loads; left null it threw in OnLoad,
+            // so the Dev window never finished loading and saved no change.
+            _updateChannel = new FluentCombo();
+            FillChoices(_updateChannel, Core.Choices.UpdateChannel, _settings.UpdateChannel);
             var note = new ThemedLabel
             {
                 Text = "Die Dev-Version wird über die Aufgabenplanung aktualisiert (tools/dev).",
