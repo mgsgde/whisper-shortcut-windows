@@ -10,19 +10,13 @@ namespace WhisperShortcut;
 /// dragged elsewhere when it is in the way of a shared screen.
 /// It never takes focus (WS_EX_NOACTIVATE, MA_NOACTIVATE): the user is typing into the meeting app.
 /// </summary>
-internal sealed class MeetingOverlay : OverlayForm
+internal sealed class MeetingOverlay : DraggableCard
 {
     private enum Phase { Hidden, Recording, Finishing }
 
-    private static readonly Color Back = Color.FromArgb(30, 30, 30);
-    private static readonly Color Border = Color.FromArgb(62, 62, 62);
-    private static readonly Color Primary = Color.White;
     private static readonly Color Secondary = Color.FromArgb(205, 205, 205);
-    private static readonly Color Muted = Color.FromArgb(150, 150, 150);
     private static readonly Color Red = Color.FromArgb(255, 69, 58);
     private static readonly Color Amber = Color.FromArgb(255, 176, 32);
-    private static readonly Color ButtonBack = Color.FromArgb(58, 58, 58);
-    private static readonly Color ButtonHover = Color.FromArgb(80, 80, 80);
 
     private const int Bars = 12;
     // Under 1 % peak after 5 s: a muted or blocked microphone, not a quiet room (same bar as the dictation pill).
@@ -43,31 +37,18 @@ internal sealed class MeetingOverlay : OverlayForm
     private bool _statusWarn;
     private RectangleF _button;
     private bool _buttonHover;
-    // Dragging: where the mouse went down, and whether it moved far enough to be a drag rather than a click.
-    private Point? _dragFrom;
-    private Point _dragOrigin;
-    private Point? _userLocation;
 
     /// <summary>The "Beenden" button was clicked.</summary>
     public event Action? StopClicked;
 
-    public MeetingOverlay() : base(layered: false, clickThrough: false)
+    public MeetingOverlay()
     {
-        BackColor = Back;
-        DoubleBuffered = true;
-        Opacity = 0.97;
         AccessibleName = "Meeting-Aufnahme";
         _timer.Tick += (_, _) => OnTick();
     }
 
     // The card is visible: run Present again so a display change puts it back on a screen.
     protected override void OnDisplayChanged() => Present();
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        ApplyRoundedBorder(Border);
-    }
 
     // ---------------- API for MeetingController ----------------
 
@@ -113,18 +94,9 @@ internal sealed class MeetingOverlay : OverlayForm
     private void Present()
     {
         var size = new Size((int)(320 * S), (int)(60 * S));
-        Point location;
-        if (_userLocation is { } placed && Screen.AllScreens.Any(s => s.WorkingArea.Contains(new Rectangle(placed, size))))
-        {
-            location = placed;
-        }
-        else
-        {
-            // Bottom right of the main screen, just above the tray where the meeting was started.
-            var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.AllScreens[0].WorkingArea;
-            location = new Point(area.Right - size.Width - (int)(16 * S), area.Bottom - size.Height - (int)(16 * S));
-        }
-        if (Size != size || Location != location) SetBounds(location.X, location.Y, size.Width, size.Height);
+        // Bottom right of the main screen, just above the tray where the meeting was started.
+        var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.AllScreens[0].WorkingArea;
+        Place(size, new Point(area.Right - size.Width - (int)(16 * S), area.Bottom - size.Height - (int)(16 * S)));
         if (!Visible) Show();
         _timer.Start();
         Invalidate();
@@ -163,15 +135,10 @@ internal sealed class MeetingOverlay : OverlayForm
         if (_phase == Phase.Recording)
         {
             const string label = "Beenden";
-            var labelSize = TextRenderer.MeasureText(g, label, _textFont, Size.Empty, TextFormatFlags.NoPadding);
+            var labelSize = MeasureLabel(g, label, _textFont);
             float bw = labelSize.Width + 20 * s, bh = 24 * s;
             _button = new RectangleF(right - bw, (Height - bh) / 2f, bw, bh);
-            using (var fill = new SolidBrush(_buttonHover ? ButtonHover : ButtonBack))
-            using (var path = Theme.Rounded(_button, 6 * s))
-                g.FillPath(fill, path);
-            TextRenderer.DrawText(g, label, _textFont,
-                new Point((int)(_button.X + (bw - labelSize.Width) / 2f), (int)(_button.Y + (bh - labelSize.Height) / 2f)),
-                Primary, TextFormatFlags.NoPadding);
+            DrawPillButton(g, _button, label, _textFont, labelSize, _buttonHover, s);
             right = _button.X - 12 * s;
         }
         else
@@ -209,12 +176,7 @@ internal sealed class MeetingOverlay : OverlayForm
     {
         if (_phase == Phase.Finishing)
         {
-            float r = 6.5f * s;
-            using var track = new Pen(Color.FromArgb(70, Amber), 2.2f * s);
-            using var arc = new Pen(Amber, 2.2f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            var box = new RectangleF(c.X - r, c.Y - r, r * 2, r * 2);
-            g.DrawEllipse(track, box);
-            g.DrawArc(arc, box, _tick * 18 % 360, 100);
+            DrawSpinner(g, c, s, Amber, _tick, degreesPerTick: 18);
             return;
         }
         float pulse = 0.55f + 0.45f * (0.5f + 0.5f * MathF.Sin(_tick * 0.12f));
@@ -240,35 +202,17 @@ internal sealed class MeetingOverlay : OverlayForm
 
     // ---------------- mouse: button and dragging ----------------
 
-    protected override void OnMouseDown(MouseEventArgs e)
-    {
-        base.OnMouseDown(e);
-        if (e.Button != MouseButtons.Left || _button.Contains(e.Location)) return;
-        _dragFrom = Cursor.Position;
-        _dragOrigin = Location;
-    }
+    protected override bool IsDragArea(Point p) => !_button.Contains(p);
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_dragFrom is { } from && e.Button == MouseButtons.Left)
-        {
-            var now = Cursor.Position;
-            Location = new Point(_dragOrigin.X + now.X - from.X, _dragOrigin.Y + now.Y - from.Y);
-            _userLocation = Location;
-            return;
-        }
+        if (DragMove(e)) return;
         bool hover = _button.Contains(e.Location);
         Cursor = hover ? Cursors.Hand : Cursors.SizeAll;
         if (hover == _buttonHover) return;
         _buttonHover = hover;
         Invalidate();
-    }
-
-    protected override void OnMouseUp(MouseEventArgs e)
-    {
-        base.OnMouseUp(e);
-        _dragFrom = null;
     }
 
     protected override void OnMouseLeave(EventArgs e)

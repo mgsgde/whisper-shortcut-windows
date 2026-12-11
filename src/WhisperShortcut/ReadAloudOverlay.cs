@@ -8,21 +8,15 @@ namespace WhisperShortcut;
 /// taskbar like the dictation pill, draggable, and it never takes focus (WS_EX_NOACTIVATE): the user keeps reading in
 /// their app. Same colours as <see cref="MeetingOverlay"/>.
 /// </summary>
-internal sealed class ReadAloudOverlay : OverlayForm
+internal sealed class ReadAloudOverlay : DraggableCard
 {
     private enum Phase { Hidden, Preparing, Speaking }
 
     /// <summary>The buttons, left to right in the speaking card.</summary>
     public enum Command { Back, PlayPause, Forward, Speed, Stop }
 
-    private static readonly Color Back = Color.FromArgb(30, 30, 30);
-    private static readonly Color Border = Color.FromArgb(62, 62, 62);
-    private static readonly Color Primary = Color.White;
-    private static readonly Color Muted = Color.FromArgb(150, 150, 150);
     private static readonly Color Accent = Color.FromArgb(76, 194, 255);
     private static readonly Color Track = Color.FromArgb(70, 70, 70);
-    private static readonly Color ButtonBack = Color.FromArgb(58, 58, 58);
-    private static readonly Color ButtonHover = Color.FromArgb(80, 80, 80);
 
     // Segoe MDL2 Assets (Windows 10 and 11).
     private const string GlyphPlay = "\uE768", GlyphPause = "\uE769", GlyphStop = "\uE71A";
@@ -39,9 +33,6 @@ internal sealed class ReadAloudOverlay : OverlayForm
     private readonly List<(Command Command, RectangleF Box)> _buttons = new();
     private RectangleF _bar;
     private Command? _hover;
-    private Point? _dragFrom;
-    private Point _dragOrigin;
-    private Point? _userLocation;
 
     /// <summary>A button was clicked.</summary>
     public event Action<Command>? CommandClicked;
@@ -49,23 +40,14 @@ internal sealed class ReadAloudOverlay : OverlayForm
     /// <summary>The progress bar was clicked: seek to this share (0..1) of the duration.</summary>
     public event Action<double>? SeekClicked;
 
-    public ReadAloudOverlay() : base(layered: false, clickThrough: false)
+    public ReadAloudOverlay()
     {
-        BackColor = Back;
-        DoubleBuffered = true;
-        Opacity = 0.97;
         AccessibleName = "Vorlesen";
         _timer.Tick += (_, _) => { _tick++; Invalidate(); };
     }
 
     // The card is visible: run Present again so a display change puts it back on a screen.
     protected override void OnDisplayChanged() => Present();
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        ApplyRoundedBorder(Border);
-    }
 
     // ---------------- API for ReadAloudController ----------------
 
@@ -102,18 +84,9 @@ internal sealed class ReadAloudOverlay : OverlayForm
     private void Present()
     {
         var size = new Size((int)(_phase == Phase.Speaking ? 400 * S : 320 * S), (int)(_phase == Phase.Speaking ? 70 * S : 48 * S));
-        Point location;
-        if (_userLocation is { } placed && Screen.AllScreens.Any(s => s.WorkingArea.Contains(new Rectangle(placed, size))))
-        {
-            location = placed;
-        }
-        else
-        {
-            // Where the dictation pill sits: on the screen the user works on, centered above the taskbar.
-            var area = Screen.FromHandle(NativeMethods.GetForegroundWindow()).WorkingArea;
-            location = new Point(area.Left + (area.Width - size.Width) / 2, area.Bottom - size.Height - (int)(16 * S));
-        }
-        if (Size != size || Location != location) SetBounds(location.X, location.Y, size.Width, size.Height);
+        // Where the dictation pill sits: on the screen the user works on, centered above the taskbar.
+        var area = Screen.FromHandle(NativeMethods.GetForegroundWindow()).WorkingArea;
+        Place(size, new Point(area.Left + (area.Width - size.Width) / 2, area.Bottom - size.Height - (int)(16 * S)));
         if (!Visible) Show();
         _timer.Start();
         Invalidate();
@@ -189,14 +162,10 @@ internal sealed class ReadAloudOverlay : OverlayForm
     private float AddButton(Graphics g, Command command, string label, bool glyph, float right, float centerY, float s)
     {
         var font = glyph ? _glyphFont : _textFont;
-        var size = TextRenderer.MeasureText(g, label, font, Size.Empty, TextFormatFlags.NoPadding);
+        var size = MeasureLabel(g, label, font);
         float bh = 26 * s, bw = Math.Max(bh, size.Width + 14 * s);
         var box = new RectangleF(right - bw, centerY - bh / 2, bw, bh);
-        using (var fill = new SolidBrush(_hover == command ? ButtonHover : ButtonBack))
-        using (var path = Theme.Rounded(box, 6 * s))
-            g.FillPath(fill, path);
-        TextRenderer.DrawText(g, label, font,
-            new Point((int)(box.X + (bw - size.Width) / 2f), (int)(box.Y + (bh - size.Height) / 2f)), Primary, TextFormatFlags.NoPadding);
+        DrawPillButton(g, box, label, font, size, _hover == command, s);
         _buttons.Add((command, box));
         return box.X - 6 * s;
     }
@@ -205,12 +174,7 @@ internal sealed class ReadAloudOverlay : OverlayForm
     {
         if (_phase == Phase.Preparing || _buffer?.IsStarved == true)
         {
-            float r = 6.5f * s;
-            using var track = new Pen(Color.FromArgb(70, Accent), 2.2f * s);
-            using var arc = new Pen(Accent, 2.2f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            var box = new RectangleF(c.X - r, c.Y - r, r * 2, r * 2);
-            g.DrawEllipse(track, box);
-            g.DrawArc(arc, box, _tick * 36 % 360, 100);
+            DrawSpinner(g, c, s, Accent, _tick, degreesPerTick: 36);
             return;
         }
         // Three bars that move while speaking and stand still while paused.
@@ -227,35 +191,17 @@ internal sealed class ReadAloudOverlay : OverlayForm
 
     private Command? HitButton(Point p) => _buttons.FirstOrDefault(b => b.Box.Contains(p)) is { Box.Width: > 0 } hit ? hit.Command : null;
 
-    protected override void OnMouseDown(MouseEventArgs e)
-    {
-        base.OnMouseDown(e);
-        if (e.Button != MouseButtons.Left || HitButton(e.Location) != null || _bar.Contains(e.Location)) return;
-        _dragFrom = Cursor.Position;
-        _dragOrigin = Location;
-    }
+    protected override bool IsDragArea(Point p) => HitButton(p) == null && !_bar.Contains(p);
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_dragFrom is { } from && e.Button == MouseButtons.Left)
-        {
-            var now = Cursor.Position;
-            Location = new Point(_dragOrigin.X + now.X - from.X, _dragOrigin.Y + now.Y - from.Y);
-            _userLocation = Location;
-            return;
-        }
+        if (DragMove(e)) return;
         var hover = HitButton(e.Location);
         Cursor = hover != null || _bar.Contains(e.Location) ? Cursors.Hand : Cursors.SizeAll;
         if (hover == _hover) return;
         _hover = hover;
         Invalidate();
-    }
-
-    protected override void OnMouseUp(MouseEventArgs e)
-    {
-        base.OnMouseUp(e);
-        _dragFrom = null;
     }
 
     protected override void OnMouseLeave(EventArgs e)
