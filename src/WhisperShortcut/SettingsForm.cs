@@ -101,6 +101,10 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private bool _syncingDictationOnly;
     private readonly Func<bool, Core.DictationOnlySwitchOutcome>? _setDictationOnly;
     private readonly List<(Card Card, Control Row)> _dictationOnlyKeyRows = new();
+    // Allgemein: keys without a combination, folded behind „Weitere Tastenkürzel“ (Mac KeyboardShortcutsSection).
+    private LinkLabel _moreKeysToggle = null!;
+    private Card _moreKeysCard = null!;
+    private bool _moreKeysOutsideDictationOnly;
     private readonly List<Control> _dictationOnlyHidden = new();
     private (LinkLabel Toggle, Control[] Items) _dictateAdvanced;
     private readonly Dictionary<string, Control> _pages = new();
@@ -268,17 +272,46 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         var promptKeyRow = KeyRow("Dictate Prompt", "Markierten Text per Sprache bearbeiten. Ein Druck während der Verarbeitung bricht ab.", _promptKey);
         var screenshotKeyRow = KeyRow("Bildschirmfoto", "Bereich aufziehen; das Bild landet in der Zwischenablage.", _screenshotKey);
         var readAloudKeyRow = ReadAloudKeyRow(); // SettingsForm.ReadAloud.cs
-        keysCard.AddRow(promptKeyRow);
-        keysCard.AddRow(screenshotKeyRow);
-        keysCard.AddRow(readAloudKeyRow);
-        keysCard.AddRow(KeyRow("Ins Glossar", "Das richtig geschriebene Wort irgendwo markieren und das Kürzel drücken.", _glossaryKey));
-        keysCard.AddRow(KeyRow("Live diktieren", "Der Text erscheint schon beim Sprechen, nach jeder kurzen Pause. Nur mit der "
-            + "Spracherkennung auf diesem PC (Parakeet).", _liveKey));
+        var glossaryKeyRow = KeyRow("Ins Glossar", "Das richtig geschriebene Wort irgendwo markieren und das Kürzel drücken.", _glossaryKey);
+        var liveKeyRow = KeyRow("Live diktieren", "Der Text erscheint schon beim Sprechen, nach jeder kurzen Pause. Nur mit der "
+            + "Spracherkennung auf diesem PC (Parakeet).", _liveKey);
         var chatKeyRow = ChatKeyRow(); // SettingsForm.Chat.cs; Mac order: after Live diktieren, before Einstellungen
-        keysCard.AddRow(chatKeyRow);
-        foreach (var hiddenRow in new Control[] { promptKeyRow, screenshotKeyRow, readAloudKeyRow, chatKeyRow }) _dictationOnlyKeyRows.Add((keysCard, hiddenRow));
-        keysCard.AddRow(KeyRow("Einstellungen öffnen", "Öffnet dieses Fenster, ein zweiter Druck schließt es.", _settingsKey));
+        var settingsKeyRow = KeyRow("Einstellungen öffnen", "Öffnet dieses Fenster, ein zweiter Druck schließt es.", _settingsKey);
+        // Mac KeyboardShortcutsSection: after Diktieren, the set keys stay in the list; the empty ones sit behind
+        // „Weitere Tastenkürzel“, decided once when the window is built (a key set there stays there until next time).
+        var moreKeysCard = new Card();
+        var others = new (Control Row, HotkeyBox Key)[]
+        {
+            (promptKeyRow, _promptKey), (screenshotKeyRow, _screenshotKey), (readAloudKeyRow, _readAloudKey),
+            (glossaryKeyRow, _glossaryKey), (liveKeyRow, _liveKey), (chatKeyRow, _chatKey), (settingsKeyRow, _settingsKey),
+        };
+        var dictationOnlyRows = new HashSet<Control> { promptKeyRow, screenshotKeyRow, readAloudKeyRow, chatKeyRow };
+        var foldedRows = new List<Control>();
+        foreach (var (row, key) in others)
+        {
+            bool set = Hotkey.TryParse(key.Value, out _);
+            var card = set ? keysCard : moreKeysCard;
+            card.AddRow(row);
+            if (!set) foldedRows.Add(row);
+            // The rows of keys that do not register in "Nur Diktat" hide with it, in whichever card they are.
+            if (dictationOnlyRows.Contains(row)) _dictationOnlyKeyRows.Add((card, row));
+        }
         general.Controls.Add(keysCard);
+        _moreKeysToggle = new LinkLabel { Text = "▸ Weitere Tastenkürzel", AutoSize = true, Margin = new Padding(0, 8, 0, 4), AccessibleName = "Weitere Tastenkürzel zeigen" };
+        _moreKeysCard = moreKeysCard;
+        _moreKeysCard.Visible = false;
+        _moreKeysOutsideDictationOnly = foldedRows.Any(r => !dictationOnlyRows.Contains(r));
+        _moreKeysToggle.LinkClicked += (_, _) =>
+        {
+            bool open = !_moreKeysCard.Visible;
+            _moreKeysCard.Visible = open;
+            _moreKeysToggle.Text = open ? "▾ Weitere Tastenkürzel" : "▸ Weitere Tastenkürzel";
+            _moreKeysToggle.AccessibleName = open ? "Weitere Tastenkürzel verbergen" : "Weitere Tastenkürzel zeigen";
+            FitHints();
+        };
+        _moreKeysToggle.Visible = foldedRows.Count > 0;
+        general.Controls.Add(_moreKeysToggle);
+        general.Controls.Add(_moreKeysCard);
 
         // --- start ---
         general.Controls.Add(Section("Start", subtitle: "Ob WhisperShortcut mit Windows startet."));
@@ -2059,6 +2092,10 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     {
         bool on = DictationOnlyOn;
         foreach (var (card, row) in _dictationOnlyKeyRows) card.SetRowVisible(row, !on);
+        // „Weitere Tastenkürzel“ only while one of its rows can show.
+        bool anyFolded = _moreKeysCard.Controls.Count > 0 && (!on || _moreKeysOutsideDictationOnly);
+        _moreKeysToggle.Visible = anyFolded;
+        if (!anyFolded) _moreKeysCard.Visible = false;
         foreach (var c in _dictationOnlyHidden) c.Visible = !on;
         RefreshDictateAudioOnlyNote();
         _dictateAdvanced.Toggle.Visible = !on;
