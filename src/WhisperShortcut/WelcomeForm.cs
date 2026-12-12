@@ -1156,9 +1156,8 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
 
     private static void OpenUri(string uri)
     {
-        if (!uri.StartsWith("ms-settings:", StringComparison.Ordinal) && !Core.NetworkPolicy.IsAllowedBrowserUrl(uri)) return;
-        try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); }
-        catch (Exception e) { Core.Log.Error($"Welcome: opening {uri} failed: {e.GetType().Name}"); }
+        if (uri.StartsWith("ms-settings:", StringComparison.Ordinal)) Shell.OpenSystemSettings(uri);
+        else Shell.OpenBrowser(uri);
     }
 
     /// <summary>"670 MB", "1,2 GB" (German decimal comma).</summary>

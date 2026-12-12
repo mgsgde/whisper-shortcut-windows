@@ -171,28 +171,6 @@ public static class WavChunker
         return frames > int.MaxValue ? int.MaxValue : (int)frames;
     }
 
-    /// <summary>
-    /// A 44-byte PCM header rather than a copy of the source header: each piece must stand alone,
-    /// and the recorder's extra chunks (fact, LIST) are not part of the audio.
-    /// </summary>
-    private static byte[] Encode(byte[] source, int offset, int length, int sampleRate, int channels)
-    {
-        var pcm = new byte[44 + length];
-        var blockAlign = channels * 2;
-        Encoding.ASCII.GetBytes("RIFF").CopyTo(pcm, 0);
-        BinaryPrimitives.WriteInt32LittleEndian(pcm.AsSpan(4), 36 + length);
-        Encoding.ASCII.GetBytes("WAVE").CopyTo(pcm, 8);
-        Encoding.ASCII.GetBytes("fmt ").CopyTo(pcm, 12);
-        BinaryPrimitives.WriteInt32LittleEndian(pcm.AsSpan(16), 16);
-        BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(20), 1);
-        BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(22), (short)channels);
-        BinaryPrimitives.WriteInt32LittleEndian(pcm.AsSpan(24), sampleRate);
-        BinaryPrimitives.WriteInt32LittleEndian(pcm.AsSpan(28), sampleRate * blockAlign);
-        BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(32), (short)blockAlign);
-        BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(34), 16);
-        Encoding.ASCII.GetBytes("data").CopyTo(pcm, 36);
-        BinaryPrimitives.WriteInt32LittleEndian(pcm.AsSpan(40), length);
-        source.AsSpan(offset, length).CopyTo(pcm.AsSpan(44));
-        return pcm;
-    }
+    private static byte[] Encode(byte[] source, int offset, int length, int sampleRate, int channels) =>
+        Wav.Create(source.AsSpan(offset, length), sampleRate, channels);
 }

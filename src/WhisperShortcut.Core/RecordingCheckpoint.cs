@@ -191,24 +191,15 @@ public sealed class RecordingCheckpoint : IDisposable
     public static byte[]? Repair(byte[] raw)
     {
         if (raw.Length < 44) return null;
-        if (Encoding.ASCII.GetString(raw, 0, 4) != "RIFF" || Encoding.ASCII.GetString(raw, 8, 4) != "WAVE")
-            return null;
-        if (Encoding.ASCII.GetString(raw, 12, 4) != "fmt ") return null;
-        var format = BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(20, 2));
-        var channels = BinaryPrimitives.ReadInt16LittleEndian(raw.AsSpan(22, 2));
-        var sampleRate = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(24, 4));
-        var bits = BinaryPrimitives.ReadInt16LittleEndian(raw.AsSpan(34, 2));
-        if ((format != 1 && format != 0xFFFE) || bits != 16 || channels < 1 || sampleRate <= 0)
-            return null;
-        if (Encoding.ASCII.GetString(raw, 36, 4) != "data") return null;
+        if (!raw.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !raw.AsSpan(8, 4).SequenceEqual("WAVE"u8)) return null;
+        // The chunk walk judges the format; only a header whose data starts at byte 44 is ours to repair.
+        if (!Wav.TryGetPcm16(raw, out var fmt) || fmt.DataOffset != Wav.HeaderBytes) return null;
 
-        var pcm = raw.Length - 44;
+        var pcm = raw.Length - Wav.HeaderBytes;
         if ((pcm & 1) != 0) pcm--;
-        if (pcm < 0) return null;
-        var wav = new byte[44 + pcm];
-        raw.AsSpan(0, 44 + pcm).CopyTo(wav);
-        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(4), 36 + pcm);
-        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(40), pcm);
+        var wav = new byte[Wav.HeaderBytes + pcm];
+        raw.AsSpan(0, Wav.HeaderBytes + pcm).CopyTo(wav);
+        Wav.WriteHeader(wav, fmt.SampleRate, fmt.Channels, pcm);
         return wav;
     }
 
@@ -229,21 +220,8 @@ public sealed class RecordingCheckpoint : IDisposable
 
     private static void WriteHeader(Stream stream, int sampleRate, int channels, int pcmBytes)
     {
-        var header = new byte[44];
-        var blockAlign = channels * 2;
-        Encoding.ASCII.GetBytes("RIFF").CopyTo(header, 0);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(4), 36 + pcmBytes);
-        Encoding.ASCII.GetBytes("WAVE").CopyTo(header, 8);
-        Encoding.ASCII.GetBytes("fmt ").CopyTo(header, 12);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(16), 16);
-        BinaryPrimitives.WriteInt16LittleEndian(header.AsSpan(20), 1);
-        BinaryPrimitives.WriteInt16LittleEndian(header.AsSpan(22), (short)channels);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(24), sampleRate);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(28), sampleRate * blockAlign);
-        BinaryPrimitives.WriteInt16LittleEndian(header.AsSpan(32), (short)blockAlign);
-        BinaryPrimitives.WriteInt16LittleEndian(header.AsSpan(34), 16);
-        Encoding.ASCII.GetBytes("data").CopyTo(header, 36);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(40), pcmBytes);
+        Span<byte> header = stackalloc byte[Wav.HeaderBytes];
+        Wav.WriteHeader(header, sampleRate, channels, pcmBytes);
         var pos = stream.Position;
         stream.Position = 0;
         stream.Write(header);

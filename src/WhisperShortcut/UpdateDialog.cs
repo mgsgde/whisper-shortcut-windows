@@ -239,7 +239,6 @@ internal sealed class UpdateDialog : Form
     {
         if (!Core.NetworkPolicy.IsAllowedBrowserUrl(url))
             url = Core.UpdateCheck.ReleasesPage;
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch (Exception e) { Core.Log.Error($"Opening the release page failed: {e.GetType().Name}"); }
+        Shell.OpenBrowser(url);
     }
 }
