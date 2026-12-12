@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static WhisperShortcut.NativeMethods;
 
 namespace WhisperShortcut;
 
@@ -766,11 +767,8 @@ internal sealed partial class ChatWindow : FastShowForm
     private static void SetRedraw(Control control, bool on)
     {
         const int WM_SETREDRAW = 0x000B;
-        if (control.IsHandleCreated) SendMessage(control.Handle, WM_SETREDRAW, on ? 1 : 0, 0);
+        if (control.IsHandleCreated) SendMessage(control.Handle, WM_SETREDRAW, (IntPtr)(on ? 1 : 0), IntPtr.Zero);
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 
     private void RenderRuns()
     {
@@ -902,24 +900,7 @@ internal sealed partial class ChatWindow : FastShowForm
         if (_transcript.IsHandleCreated) SendMessagePoint(_transcript.Handle, EM_SETSCROLLPOS, IntPtr.Zero, ref point);
     }
 
-    private const int SB_VERT = 1;
-    private const int SIF_RANGE = 0x1, SIF_PAGE = 0x2, SIF_POS = 0x4;
     private const int EM_GETSCROLLPOS = 0x04DD, EM_SETSCROLLPOS = 0x04DE;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT { public int X, Y; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SCROLLINFO
-    {
-        public uint cbSize, fMask;
-        public int nMin, nMax;
-        public uint nPage;
-        public int nPos, nTrackPos;
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool GetScrollInfo(IntPtr hwnd, int bar, ref SCROLLINFO info);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr SendMessagePoint(IntPtr hWnd, int msg, IntPtr wParam, ref POINT lParam);

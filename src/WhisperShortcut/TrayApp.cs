@@ -749,7 +749,7 @@ internal sealed partial class TrayApp : ApplicationContext
 
     private void PollArmedKey()
     {
-        bool down = (NativeMethods.GetAsyncKeyState((int)_armedKey) & 0x8000) != 0;
+        bool down = KeyboardInput.IsDown((int)_armedKey);
         // 10 s at most: a key stuck down must neither keep a timer running nor close the gate for good.
         if (!down || Environment.TickCount64 >= _armedKeyDeadline)
         {
@@ -957,7 +957,7 @@ internal sealed partial class TrayApp : ApplicationContext
         var feedback = Stopwatch.StartNew();
         // Mac pastes only into the app that was in front now; the hotkey was pressed in the user's window.
         // The take is idle until the microphone runs: a failed start leaves nothing behind (Dispose).
-        var take = new Take(kind, stored, _paster) { Template = template, Live = live, PasteTarget = ClipboardPaster.ForegroundRoot() };
+        var take = new Take(kind, stored, _paster) { Template = template, Live = live, PasteTarget = ForegroundWindow.Root() };
         // Copy the selection right away, while the user's selection is still there. It runs while recording.
         if (profile.CopiesSelection) take.StartSelectionCopy();
         // Loading the language model takes seconds to half a minute; do it while the user speaks.
@@ -1079,8 +1079,8 @@ internal sealed partial class TrayApp : ApplicationContext
         }
         // The character already before the caret spaces and cases the first piece (Mac #328); when it cannot be read,
         // the end of the previous live dictation into the same program stands in for it (Mac #339).
-        var front = ClipboardPaster.ForegroundRoot();
-        var targetApp = FocusedTextContext.ProcessName(front);
+        var front = ForegroundWindow.Root();
+        var targetApp = ForegroundWindow.ProcessName(front);
         var readCaret = FocusedTextContext.CharacterBeforeCaret(front);
         var caret = Core.LastInsertion.Seed(readCaret, _lastLive.Last, targetApp, DateTime.UtcNow);
         Core.Log.Info(caret != readCaret
@@ -1101,7 +1101,7 @@ internal sealed partial class TrayApp : ApplicationContext
         live.Target = _rec.Current!.PasteTarget;
         _paster.BeginLive(_settings.RestoreClipboard);
         live.StartRetryTimer();
-        var targetName = live.Target == IntPtr.Zero ? "none" : FocusedTextContext.ProcessName(live.Target) ?? "unknown";
+        var targetName = live.Target == IntPtr.Zero ? "none" : ForegroundWindow.ProcessName(live.Target) ?? "unknown";
         Core.Log.Info($"LIVE-DICTATE: started (target {targetName})");
         if (live.Target == IntPtr.Zero)
             Core.Log.Info("LIVE-DICTATE: no target window captured; pieces will be held");
@@ -1842,7 +1842,7 @@ internal sealed partial class TrayApp : ApplicationContext
         // front counts as "focused" for the settings window; one in the background must not keep the hotkeys off.
         // Only a focused hotkey field turns them off (it records the combination); everywhere else they work.
         var tour = _welcomeForm;
-        var front = ClipboardPaster.ForegroundRoot();
+        var front = ForegroundWindow.Root();
         bool recordingHotkeyField = (f is { IsDisposed: false, Visible: true } && front == f.Handle && f.RecordingHotkey)
             || (tour is { IsDisposed: false, Visible: true } && front == tour.Handle && tour.RecordingHotkey);
         bool wanted = Core.HotkeyPolicy.WantGlobalHotkeys(recordingHotkeyField, IsIdle);

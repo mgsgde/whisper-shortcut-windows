@@ -133,9 +133,9 @@ internal static class Theme
     {
         if (!form.IsHandleCreated) return;
         int dark = Dark && !HighContrast ? 1 : 0;
-        _ = NativeMethods.DwmSetWindowAttribute(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+        _ = NativeMethods.DwmSetWindowAttribute(form.Handle, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
         int caption = ColorTranslator.ToWin32(Window);
-        _ = NativeMethods.DwmSetWindowAttribute(form.Handle, DWMWA_CAPTION_COLOR, ref caption, sizeof(int));
+        _ = NativeMethods.DwmSetWindowAttribute(form.Handle, NativeMethods.DWMWA_CAPTION_COLOR, ref caption, sizeof(int));
     }
 
     /// <summary>Scroll bars and drop-down lists follow the theme ("DarkMode_Explorer" is what Explorer uses).</summary>
@@ -181,9 +181,6 @@ internal static class Theme
         path.CloseFigure();
         return path;
     }
-
-    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
-    private const int DWMWA_CAPTION_COLOR = 35;
 
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
     private static extern int SetWindowTheme(IntPtr hwnd, string? subAppName, string? subIdList);
