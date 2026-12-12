@@ -84,7 +84,10 @@ public static class ResultReport
             : string.Join(", ", removed.Select(t => "\"" + t + "\"")));
     }
 
-    /// <summary>The details of the last Dictate Prompt answer (English, like the Mac).</summary>
+    /// <summary>
+    /// The details of the last Dictate Prompt answer (English, like the Mac's promptBody), plus the Mac's German
+    /// DictationReport.promptContextLines (#590): no selection sent, and the app in front. No writing style: Windows has none.
+    /// </summary>
     public static string PromptBody(PromptResult r, bool offlineMode)
     {
         var lines = new List<string> { "Instruction:", r.Instruction, "" };
@@ -99,6 +102,12 @@ public static class ResultReport
         lines.Add("");
         lines.Add("Answered: " + Stamp(r.Ts));
         lines.Add("Mode: Prompt");
+        if (string.IsNullOrWhiteSpace(r.SelectedText)) lines.Add("Markierter Text an das Modell: keiner");
+        if (r.FrontApp?.Trim() is { Length: > 0 } frontApp)
+        {
+            lines.Add("Vorderste App:");
+            lines.Add(frontApp);
+        }
         if (!string.IsNullOrEmpty(r.QuickInstruction)) lines.Add("Quick instruction: " + r.QuickInstruction);
         if (r.Model is not null) lines.Add("Model: " + r.Model);
         if (r.Provider is not null) lines.Add("Provider: " + r.Provider);
