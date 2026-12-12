@@ -173,4 +173,15 @@ public class TranscriptChainTests
         Assert.Contains("Joschka", TranscriptChain.Finish(text, Ctx(TranscribePurpose.TemplateBody, Engine.Local)));
         Assert.DoesNotContain("Joschka", TranscriptChain.Finish(text, Ctx(TranscribePurpose.MeetingChunk, Engine.Local)));
     }
+
+    [Fact]
+    public void EndStrip_IsOffInTheChainWhenTheModelWasNotHandedTheGlossary()
+    {
+        // Mac R287: a glossary word at the end is the speaker's, not an echo, when the model never saw the glossary.
+        var glossary = new[] { "Joschka" };
+        const string raw = "Das ist ein 14 Zoll Notebook. Joschka.";
+        var sent = new TranscriptContext(TranscribePurpose.Dictation, Engine.Gemini, PunctuationMode.Automatic, false, 3, new GlossaryIndex(glossary));
+        Assert.Equal("Das ist ein 14 Zoll Notebook.", TranscriptChain.Finish(raw, sent));
+        Assert.Equal(raw, TranscriptChain.Finish(raw, sent with { GlossarySent = false }));
+    }
 }
