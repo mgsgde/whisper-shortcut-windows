@@ -76,6 +76,8 @@ public class SettingsGoldenTests
         s.CapsLockDictation = true;
         s.DictationOnlyMode = true;
         s.DictationOnlySnapshot = new(false, DictateMode.Dictate, PunctuationMode.Automatic, true, DictateMode.Live, PunctuationMode.SpokenOnly);
+        s.SaveUsageData = true;
+        s.SaveUsageDataTourDefaultApplied = true;
         s.Templates = new()
         {
             new() { Id = "11111111-1111-1111-1111-111111111111", Name = "Name", Instructions = "Anweisung", Hotkey = "Ctrl+Alt+F11" },

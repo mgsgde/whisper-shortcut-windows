@@ -82,6 +82,8 @@
     "appliedDictateMode": "live",
     "appliedPunctuationMode": "spokenOnly"
   },
+  "saveUsageData": true,
+  "saveUsageDataTourDefaultApplied": true,
   "readAloudVoiceSystem": "Microsoft Katja Desktop",
   "readAloudRewritePrompt": "Eigene Umschreib-Anweisung",
   "meetingSpeechEngine": "openai",

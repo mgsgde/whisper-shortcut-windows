@@ -37,5 +37,11 @@ internal sealed partial class TrayApp
 
         public void RememberPrompt(string? selection, string instruction, string response, string? reportInstruction = null) =>
             app.RememberPrompt(selection, instruction, response, reportInstruction);
+
+        public void RememberTemplate(string templateName, string? selection, string transcript, string response) =>
+            app.RememberTemplate(templateName, selection, transcript, response);
+
+        public void UsageSignal(Core.OutcomeSignal kind, string mode, IReadOnlyDictionary<string, string>? detail = null) =>
+            app._usage.LogSignal(kind, mode, detail);
     }
 }

@@ -45,7 +45,7 @@ public static class QuickActionCard
 
 /// <summary>
 /// When each quick instruction was run, kept for <see cref="QuickActionCard.Lookback"/> in a small JSON file under
-/// %LOCALAPPDATA%. The Mac counts the same from its interaction log; Windows has none, so it counts the picks itself.
+/// %LOCALAPPDATA%. The Mac counts the same from its interaction log. Windows counts the picks itself: its usage log (<see cref="UsageLog"/>) is opt-in and off by default, so the card must not depend on it.
 /// </summary>
 public sealed class QuickActionUsage
 {

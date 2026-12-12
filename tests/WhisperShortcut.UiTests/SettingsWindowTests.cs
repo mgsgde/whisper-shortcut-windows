@@ -523,4 +523,45 @@ public sealed class SettingsWindowTests : IDisposable
         Application.DoEvents();
         return form;
     }
+
+    // ---- Nutzungsdaten (Mac UsageDataSection) ----
+
+    [Fact]
+    public void UsageData_Online_ToggleEnabled_NoPausedNote()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings();
+            form.ShowPage(SettingsForm.PrivacyPage);
+            Application.DoEvents();
+            Assert.True(form.UsageToggleEnabledForTests);
+            Assert.False(form.UsagePausedVisibleForTests);
+            Assert.True(form.UsageSectionVisibleForTests);
+        });
+    }
+
+    [Fact]
+    public void UsageData_Offline_ToggleDisabled_PausedNote()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings(s => s.OfflineMode = true);
+            form.ShowPage(SettingsForm.PrivacyPage);
+            Application.DoEvents();
+            Assert.False(form.UsageToggleEnabledForTests);
+            Assert.True(form.UsagePausedVisibleForTests);
+        });
+    }
+
+    [Fact]
+    public void UsageData_HiddenInNurDiktat()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings(s => { s.DictationOnlyMode = true; s.OfflineMode = true; });
+            form.ShowPage(SettingsForm.PrivacyPage);
+            Application.DoEvents();
+            Assert.False(form.UsageSectionVisibleForTests);
+        });
+    }
 }

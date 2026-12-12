@@ -63,6 +63,15 @@ internal sealed class Take : Core.IRecordingTake
 
     /// <summary>The recognizer's text before cleanup, for „Problem melden“ (Mac: rawOutput in the history entry).</summary>
     public string? ReportRaw { get; set; }
+
+    /// <summary>Process name of the window the recording was meant for ("WINWORD"), null for our own windows; set only while the usage log writes.</summary>
+    public string? TargetApp { get; set; }
+
+    /// <summary>Stopwatch timestamp when processing started (usage-log latency and cancel/timeout signals).</summary>
+    public long ProcessingStarted { get; set; }
+
+    /// <summary>Length of the recording in seconds once known (usage-log durationMs).</summary>
+    public double RecordedSeconds { get; set; }
     public Core.ScreenshotImage? Shot { get; set; }
     public CancellationTokenSource? Cts { get; set; }
     public string BusyStatus { get; set; } = Core.UserCopy.Processing;

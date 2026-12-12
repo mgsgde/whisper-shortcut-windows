@@ -12,8 +12,8 @@ public sealed record PromptResult(DateTime Ts, string Instruction, string? Selec
 public sealed record ReadAloudResult(DateTime Ts, string Text, string? Model, string? Voice);
 
 /// <summary>
-/// The last results the user can report (Mac LastResultStore + TranscriptionHistoryStore). In memory only:
-/// nothing is ever written to disk, so no dictation lingers in a file.
+/// The last results the user can report (Mac LastResultStore + TranscriptionHistoryStore). This store is memory only;
+/// the opt-in usage log (<see cref="UsageLog"/>) is the only place a dictation is written to disk.
 /// </summary>
 public sealed class ResultHistory
 {

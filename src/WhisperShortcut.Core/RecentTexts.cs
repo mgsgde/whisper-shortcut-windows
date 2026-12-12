@@ -3,8 +3,8 @@ using System.Text;
 namespace WhisperShortcut.Core;
 
 /// <summary>
-/// The last few dictations, newest first, held only in memory. In a medical practice a dictation
-/// must not linger in a file after the app exits.
+/// The last few dictations, newest first, for the tray menu. This list is memory only; a dictation reaches a file only through
+/// the opt-in usage log (<see cref="UsageLog"/>, „Nutzungsdaten speichern“), which Offline Mode and Nur Diktat keep off.
 /// </summary>
 public sealed class RecentTexts
 {
