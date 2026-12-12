@@ -11,9 +11,6 @@ public static class McpClientSetup
     /// <summary>Key under mcpServers.</summary>
     public const string ServerName = "whisper-shortcut";
 
-    /// <summary>The npx bridge Claude Desktop needs for an HTTP server; same pin as the macOS app.</summary>
-    public const string McpRemotePackage = "mcp-remote@0.14.3";
-
     /// <summary>Suffix of the copy made before a config file is rewritten.</summary>
     public const string BackupSuffix = ".whispershortcut-backup";
 
@@ -67,20 +64,24 @@ public static class McpClientSetup
 
     private static string Render(JsonNode node) => node.ToJsonString(WriteOptions) + "\n";
 
-    private static JsonObject DesktopEntry(string url, string token) => new()
+    /// <summary>Claude Desktop starts our own exe as a stdio MCP server (<see cref="McpStdioBridge"/>); URL and bearer go through env.</summary>
+    private static JsonObject DesktopEntry(string url, string token, string exePath) => new()
     {
-        ["command"] = "npx",
-        ["args"] = new JsonArray("-y", McpRemotePackage, url, "--header", "Authorization:${AUTH_HEADER}"),
-        // The header goes through env: Claude Desktop on Windows splits arguments at spaces.
-        ["env"] = new JsonObject { ["AUTH_HEADER"] = "Bearer " + token },
+        ["command"] = exePath,
+        ["args"] = new JsonArray(McpStdioBridge.Argument),
+        ["env"] = new JsonObject
+        {
+            [McpStdioBridge.UrlEnv] = url,
+            [McpStdioBridge.AuthEnv] = "Bearer " + token,
+        },
     };
 
     /// <summary>
     /// Adds or replaces mcpServers.whisper-shortcut in the Claude Desktop config; every other server and top-level key stays
     /// (order too). Null/blank input starts a new object; anything that is not a JSON object throws <see cref="McpConfigException"/>.
     /// </summary>
-    public static string MergeClaudeDesktop(string? existingJson, string url, string token) =>
-        Render(Merge(existingJson, DesktopEntry(url, token)));
+    public static string MergeClaudeDesktop(string? existingJson, string url, string token, string exePath) =>
+        Render(Merge(existingJson, DesktopEntry(url, token, exePath)));
 
     /// <summary>
     /// True for <c>http://127.0.0.1:&lt;p&gt;/mcp</c> and <c>http://localhost:&lt;p&gt;/mcp</c> when
@@ -101,29 +102,73 @@ public static class McpClientSetup
     }
 
     /// <summary>
-    /// New config text when our entry's URL is one of our loopback ports but not <paramref name="currentUrl"/>.
-    /// Null when there is nothing to change: no entry, the URL is already current, a foreign URL, or the file
-    /// does not parse. The written entry uses <paramref name="currentUrl"/> and the bearer token already in
-    /// the entry. <paramref name="token"/> is only the fallback when the entry has none — a port change must
-    /// not replace the token the user connected with (that one follows the access level they chose then).
+    /// New config text when our own entry needs fixing, else null (nothing to change, a foreign or user-written entry,
+    /// or a file that does not parse). The written entry keeps the bearer token already in it; <paramref name="token"/>
+    /// is only the fallback when the entry has none: a port change must not replace the token the user connected with
+    /// (that one follows the access level they chose then). Cases:
+    /// <list type="bullet">
+    /// <item>Claude Code: our loopback URL on another port moves to <paramref name="currentUrl"/>.</item>
+    /// <item>Claude Desktop, the old <c>npx mcp-remote</c> entry this app wrote: migrated to the stdio bridge, even
+    /// when the URL is current. Without <paramref name="exePath"/> nothing is written.</item>
+    /// <item>Claude Desktop, bridge entry: the URL moves with the port, and a command whose file is gone (the app was
+    /// moved) is replaced by <paramref name="exePath"/>.</item>
+    /// </list>
+    /// Entries the user wrote themselves (foreign URL, other command or arguments) are never touched.
     /// </summary>
-    public static string? RewriteOwnUrl(string? existingJson, string currentUrl, string token, bool claudeCode)
+    public static string? RewriteOwnUrl(string? existingJson, string currentUrl, string token, bool claudeCode, string? exePath,
+        Func<string, bool>? fileExists = null)
     {
         if (string.IsNullOrWhiteSpace(existingJson)) return null;
         JsonObject? root;
         try { root = JsonNode.Parse(existingJson, null, ReadOptions) as JsonObject; }
         catch (JsonException) { return null; }
         if (root?["mcpServers"]?[ServerName] is not JsonObject entry) return null;
-        var found = EntryUrl(entry);
-        if (found == null || found == currentUrl || !IsOwnLoopbackMcpUrl(found)) return null;
         var kept = EntryToken(entry) ?? token;
-        return claudeCode ? MergeClaudeCode(existingJson, currentUrl, kept) : MergeClaudeDesktop(existingJson, currentUrl, kept);
+
+        if (claudeCode)
+        {
+            var codeUrl = EntryUrl(entry);
+            if (codeUrl == null || codeUrl == currentUrl || !IsOwnLoopbackMcpUrl(codeUrl)) return null;
+            return MergeClaudeCode(existingJson, currentUrl, kept);
+        }
+
+        if (IsLegacyNpxEntry(entry))
+            return exePath == null ? null : MergeClaudeDesktop(existingJson, currentUrl, kept, exePath);
+
+        var bridgeUrl = TokenText(entry["env"]?[McpStdioBridge.UrlEnv]);
+        if (bridgeUrl == null || (bridgeUrl != currentUrl && !IsOwnLoopbackMcpUrl(bridgeUrl))) return null;
+        var existingCommand = TokenText(entry["command"]);
+        var command = existingCommand != null && (fileExists ?? File.Exists)(existingCommand) ? existingCommand : exePath;
+        if (command == null) return null;
+        if (bridgeUrl == currentUrl && command == existingCommand) return null;
+        return MergeClaudeDesktop(existingJson, currentUrl, kept, command);
+    }
+
+    /// <summary>
+    /// True only for the exact entry earlier versions of this app wrote: <c>npx -y mcp-remote... &lt;own url&gt; --header
+    /// Authorization:${AUTH_HEADER}</c> with env AUTH_HEADER = "Bearer ...". Anything else is the user's own.
+    /// </summary>
+    internal static bool IsLegacyNpxEntry(JsonObject entry)
+    {
+        if (TokenText(entry["command"]) != "npx") return false;
+        if (entry["args"] is not JsonArray args || args.Count != 5) return false;
+        var texts = new string[5];
+        for (var i = 0; i < 5; i++)
+        {
+            if (args[i] is not JsonValue v || !v.TryGetValue<string>(out var t)) return false;
+            texts[i] = t;
+        }
+        if (texts[0] != "-y" || !texts[1].StartsWith("mcp-remote", StringComparison.Ordinal)
+            || !IsOwnLoopbackMcpUrl(texts[2]) || texts[3] != "--header" || texts[4] != "Authorization:${AUTH_HEADER}")
+            return false;
+        return TokenText(entry["env"]?["AUTH_HEADER"]) is { } auth && auth.StartsWith("Bearer ", StringComparison.Ordinal);
     }
 
     /// <summary>Bearer token already stored on our entry (Claude Code header or Claude Desktop env), without the prefix.</summary>
     private static string? EntryToken(JsonObject entry)
     {
-        var header = TokenText(entry["headers"]?["Authorization"]) ?? TokenText(entry["env"]?["AUTH_HEADER"]);
+        var header = TokenText(entry["headers"]?["Authorization"]) ?? TokenText(entry["env"]?[McpStdioBridge.AuthEnv])
+            ?? TokenText(entry["env"]?["AUTH_HEADER"]); // legacy npx entry
         const string prefix = "Bearer ";
         if (header == null || !header.StartsWith(prefix, StringComparison.Ordinal)) return null;
         var value = header[prefix.Length..];
@@ -136,7 +181,8 @@ public static class McpClientSetup
     private static string? EntryUrl(JsonObject entry)
     {
         if (entry["url"] is JsonValue url && url.TryGetValue<string>(out var direct) && direct.Length > 0) return direct;
-        if (entry["args"] is JsonArray args)
+        if (TokenText(entry["env"]?[McpStdioBridge.UrlEnv]) is { } fromEnv) return fromEnv;
+        if (entry["args"] is JsonArray args) // legacy npx entry
         {
             foreach (var arg in args)
                 if (arg is JsonValue value && value.TryGetValue<string>(out var text)
@@ -178,9 +224,9 @@ public static class McpClientSetup
         new[] { "mcp", "remove", "--scope", "user", ServerName };
 
     /// <summary>For "Von Hand einrichten": the Claude Desktop JSON block and the Claude Code command line, with short German headings.</summary>
-    public static string ManualSetupText(string url, string token)
+    public static string ManualSetupText(string url, string token, string exePath)
     {
-        var block = new JsonObject { ["mcpServers"] = new JsonObject { [ServerName] = DesktopEntry(url, token) } };
+        var block = new JsonObject { ["mcpServers"] = new JsonObject { [ServerName] = DesktopEntry(url, token, exePath) } };
         var sb = new StringBuilder();
         sb.Append("Claude Desktop: in die Datei claude_desktop_config.json eintragen (Einstellungen > Entwickler > Konfiguration bearbeiten):\n\n");
         sb.Append(block.ToJsonString(WriteOptions)).Append("\n\n");
