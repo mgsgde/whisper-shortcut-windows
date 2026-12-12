@@ -1112,14 +1112,13 @@ internal sealed partial class TrayApp : ApplicationContext
     private async Task<string> DecodeLivePieceAsync(byte[] wav, Core.PunctuationMode mode, CancellationToken ct)
     {
         if (_fakeGemini) return "test";
-        // No TextCleanup.ForDictation per piece: it would capitalise and end every piece with a period.
-        if (mode != Core.PunctuationMode.SpokenOnly)
-            return Backstops(Core.TranscribePurpose.LivePiece, Core.LiveDictation.FinishPiece(await _offline.TranscribeAsync(wav, ct), mode));
+        // The LivePiece row has no ForDictation: it would capitalise and end every piece with a period.
         // "Nur gesprochen": Parakeet's marks stay where the token timings show speech time behind them
         // (Mac #339/#347). A mismatch keeps the model's commas, "?" and "!" (Mac #393), and the piece is
-        // finished as timed either way: the transcribe step already decided which marks stay.
-        var (text, _) = await _offline.TranscribeSpokenMarksAsync(wav, ct);
-        return Backstops(Core.TranscribePurpose.LivePiece, Core.LiveDictation.FinishPiece(text, mode, timedMarks: true));
+        // finished as timed either way: the decode already decided which marks stay.
+        var (decoded, timed) = await _offline.DecodeAsync(wav, mode, ct);
+        // The glossary is read after the decode, so a term added while the piece was being decoded counts for it.
+        return Core.TranscriptChain.Finish(decoded, new Core.TranscriptContext(Core.TranscribePurpose.LivePiece, Core.Engine.Local, mode, timed, 0, CurrentGlossary()));
     }
 
     private Task ProcessLiveAsync(Take take)
@@ -1160,7 +1159,9 @@ internal sealed partial class TrayApp : ApplicationContext
                 {
                     try
                     {
-                        fallback = Core.TextCleanup.ForDictation(Backstops(Core.TranscribePurpose.LivePiece, await _engines.Local.TranscribeAsync(wav, Core.PunctuationMode.Automatic, ct)), audioSeconds: seconds);
+                        var (decoded, timed) = await _engines.Local.DecodeJoinedAsync(wav, Core.PunctuationMode.Automatic, ct);
+                        fallback = Core.TranscriptChain.Finish(decoded,
+                            new Core.TranscriptContext(Core.TranscribePurpose.LiveFallback, Core.Engine.Local, Core.PunctuationMode.Automatic, timed, seconds, CurrentGlossary()));
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -1536,46 +1537,46 @@ internal sealed partial class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// Speech recognition for a purpose with the chosen engine: Parakeet on this PC, or Gemini / OpenAI, then the
-    /// backstops <see cref="Core.TranscriptionPolicy"/> lists for that purpose and engine.
+    /// What <see cref="Core.TranscriptChain"/> needs for a purpose at this moment: the engine, the punctuation mode it
+    /// transcribes with (the stored one only where the policy takes it, on this PC), the recording length and the glossary.
     /// </summary>
-    private async Task<string> TranscribeAsync(Core.TranscribePurpose purpose, byte[] wav, CancellationToken ct)
+    private Core.TranscriptContext ContextFor(Core.TranscribePurpose purpose, double audioSeconds)
+    {
+        var engine = SpeechEngineFor(purpose);
+        var punctuation = Core.TranscriptionPolicy.For(purpose, engine).Punctuation(_settings.PunctuationMode, engine);
+        // Mac R287: a model that was not handed the glossary cannot have echoed it, so the chain's end strip is off for it.
+        var glossarySent = engine == Core.Engine.Local
+            || _engines.Speech(StepFor(purpose)).SendsGlossary(Core.TranscriptionPolicy.For(purpose, engine).SendKeywords);
+        return new Core.TranscriptContext(purpose, engine, punctuation,
+            TimedMarks: engine == Core.Engine.Local && punctuation == Core.PunctuationMode.SpokenOnly, audioSeconds, CurrentGlossary(), glossarySent);
+    }
+
+    /// <summary>
+    /// Speech recognition for a purpose with the chosen engine: Parakeet on this PC, or Gemini / OpenAI. The text comes back
+    /// as the recognizer wrote it; <see cref="Core.TranscriptChain"/> finishes it.
+    /// </summary>
+    private async Task<string> RecognizeAsync(Core.TranscribePurpose purpose, byte[] wav, Core.TranscriptContext ctx, CancellationToken ct)
     {
         var step = StepFor(purpose);
-        var engine = _engines.SpeechEngine(step);
-        var policy = Core.TranscriptionPolicy.For(purpose, engine);
-        var punctuation = policy.Punctuation(_settings.PunctuationMode, engine);
-        string raw;
-        if (engine == Core.Engine.Local)
-            raw = await _engines.Local.TranscribeAsync(wav, punctuation, finishTranscript: purpose == Core.TranscribePurpose.Dictation, ct);
-        else
-        {
-            var speech = _engines.Speech(step);
-            policy = policy.ForGlossarySent(speech.SendsGlossary(policy.SendKeywords));
-            raw = await Core.OnlineTranscription.TranscribeAsync(speech, wav, _settings.Glossary.ToList(), policy, ct);
-        }
-        return policy.ApplyBackstops(raw, _settings.Glossary.ToList());
+        if (ctx.IsLocal) return (await _engines.Local.DecodeJoinedAsync(wav, ctx.Punctuation, ct)).Text;
+        var glossary = _settings.Glossary;
+        return await Core.OnlineTranscription.TranscribeAsync(_engines.Speech(step), wav, glossary,
+            Core.TranscriptionPolicy.For(purpose, ctx.Engine), ct, _glossaryIndex.For(glossary));
     }
+
+    // One index per glossary list: Settings.Glossary is copy-on-write, so a term added during a run is seen by the
+    // next call (the text that comes back from the recognizer is checked against the glossary as it is then).
+    private readonly Core.GlossaryIndexCache _glossaryIndex = new();
+    private Core.GlossaryIndex CurrentGlossary() => _glossaryIndex.For(_settings.Glossary);
 
     private static EngineStep StepFor(Core.TranscribePurpose purpose) =>
         purpose == Core.TranscribePurpose.MeetingChunk ? EngineStep.Meeting : EngineStep.Dictation;
 
     /// <summary>The engine whose recognizer the purpose uses (Live diktieren always decodes on this PC).</summary>
     private Core.Engine SpeechEngineFor(Core.TranscribePurpose purpose) =>
-        purpose == Core.TranscribePurpose.LivePiece ? Core.Engine.Local : _engines.SpeechEngine(StepFor(purpose));
-
-    /// <summary>The punctuation mode the purpose transcribes with (the stored one only where the policy takes it, on this PC).</summary>
-    private Core.PunctuationMode PunctuationFor(Core.TranscribePurpose purpose)
-    {
-        var engine = SpeechEngineFor(purpose);
-        return Core.TranscriptionPolicy.For(purpose, engine).Punctuation(_settings.PunctuationMode, engine);
-    }
-
-    /// <summary>The glossary backstops the purpose's policy asks for, on text that was not transcribed here (a live piece, the test sentence).</summary>
-    private string Backstops(Core.TranscribePurpose purpose, string raw)
-    {
-        return Core.TranscriptionPolicy.For(purpose, SpeechEngineFor(purpose)).ApplyBackstops(raw, _settings.Glossary.ToList());
-    }
+        purpose is Core.TranscribePurpose.LivePiece or Core.TranscribePurpose.LiveFallback
+            ? Core.Engine.Local
+            : _engines.SpeechEngine(StepFor(purpose));
 
     /// <summary>
     /// Earlier online edit turns to send with this request. Compose and Offline Mode send none
@@ -1632,9 +1633,9 @@ internal sealed partial class TrayApp : ApplicationContext
     private async Task<string> TranscribeMeetingChunkAsync(byte[] wav, CancellationToken ct)
     {
         if (_fakeGemini) return "Das ist ein Testabschnitt aus dem Meeting.";
-        string raw = await TranscribeAsync(Core.TranscribePurpose.MeetingChunk, wav, ct);
-        string text = Core.TextCleanup.DiscardImplausible(Core.TextCleanup.ForDictation(raw, audioSeconds: Core.Wav.DurationSeconds(wav)), Core.Wav.DurationSeconds(wav));
-        return Core.TextCleanup.LooksLikeRefusal(text) ? "" : text;
+        var ctx = ContextFor(Core.TranscribePurpose.MeetingChunk, Core.Wav.DurationSeconds(wav));
+        var recognized = await RecognizeAsync(Core.TranscribePurpose.MeetingChunk, wav, ctx, ct);
+        return Core.TranscriptChain.Finish(recognized, ctx with { Glossary = CurrentGlossary() });
     }
 
     /// <summary>End-of-meeting summary with the meeting summary model (Settings → Meetings).</summary>

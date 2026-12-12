@@ -145,6 +145,19 @@ public class LiveSoftCutTests
         Assert.InRange(hard[0].DurationSeconds, 29.9, 30.1);
     }
 
+    [Fact]
+    public void Every_chunk_says_why_it_was_cut()
+    {
+        var soft = Feed(LiveDictation.ChunkPolicy, Tone(5.4, -10), Tone(0.4, -40), Tone(3, -10));
+        Assert.Equal(new[] { CutReason.Soft, CutReason.Stop }, soft.Select(c => c.Reason));
+
+        var pause = Feed(LiveDictation.ChunkPolicy, Tone(2, -10), Tone(1, -70), Tone(1, -10));
+        Assert.Equal(new[] { CutReason.Pause, CutReason.Stop }, pause.Select(c => c.Reason));
+
+        var max = Feed(LiveDictation.ChunkPolicy, Tone(31, -10));
+        Assert.Equal(new[] { CutReason.Max, CutReason.Stop }, max.Select(c => c.Reason));
+    }
+
     private const int Rate = 16000;
 
     private static short[] Tone(double seconds, double db, double hz = 440)

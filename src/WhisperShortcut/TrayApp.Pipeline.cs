@@ -15,11 +15,11 @@ internal sealed partial class TrayApp
         public IReadOnlyList<string> QuickActions => app._settings.QuickActions;
         public double PromptInlineLimitSeconds => MicAudioSource.PromptLimit.TotalSeconds;
 
-        public Task<string> TranscribeAsync(Core.TranscribePurpose purpose, byte[] wav, CancellationToken ct) =>
-            app.TranscribeAsync(purpose, wav, ct);
+        public Core.TranscriptContext ContextFor(Core.TranscribePurpose purpose, double audioSeconds) => app.ContextFor(purpose, audioSeconds);
+        public Core.GlossaryIndex CurrentGlossary => app.CurrentGlossary();
 
-        public Core.PunctuationMode PunctuationFor(Core.TranscribePurpose purpose) => app.PunctuationFor(purpose);
-        public string Backstops(Core.TranscribePurpose purpose, string raw) => app.Backstops(purpose, raw);
+        public Task<string> RecognizeAsync(Core.TranscribePurpose purpose, byte[] wav, Core.TranscriptContext ctx, CancellationToken ct) =>
+            app.RecognizeAsync(purpose, wav, ctx, ct);
 
         /// <summary>Says "loading" while the local model is not up yet.</summary>
         public Core.ITextProvider PromptProvider(IProgress<string> progress)

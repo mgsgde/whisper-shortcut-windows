@@ -120,4 +120,25 @@ public class GermanNumberWordsTests
         })
             Assert.Equal(text, Digits(text));
     }
+
+    [Fact]
+    public void ZwoelfIsTwelveLikeZwoelfWithUmlaut()
+    {
+        Assert.Equal(12, GermanNumberWords.Value("zwoelf"));
+        Assert.Equal(12, GermanNumberWords.Value("Zwölf"));
+        Assert.Equal(12, GermanNumberWords.Value("ZWOELF"));
+        Assert.Equal(212, GermanNumberWords.Value("zweihundertzwoelf"));
+    }
+
+    // The spoken-number alternations SpokenPunctuation puts into its patterns are generated from this class' tables.
+    // Their text is part of those patterns: this pins it to what the patterns had before they were generated.
+    [Fact]
+    public void GeneratedAlternationsAreTheOnesTheSpokenPunctuationPatternsHad()
+    {
+        Assert.Equal("null|eins|ein|zwei|drei|vier|fünf|fuenf|sechs|sieben|acht|neun", GermanNumberWords.SpokenDigitAlternation);
+        Assert.Equal("eins|zwei|drei|vier|fünf|fuenf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwoelf", GermanNumberWords.OneToTwelveAlternation);
+        Assert.Equal(12, GermanNumberWords.SpokenDigits.Count);
+        foreach (var (word, value) in GermanNumberWords.SpokenDigits)
+            Assert.Equal(value, word == "ein" ? 1 : GermanNumberWords.Value(word));
+    }
 }

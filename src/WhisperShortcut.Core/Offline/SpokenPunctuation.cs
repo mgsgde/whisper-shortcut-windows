@@ -269,7 +269,7 @@ public static class SpokenPunctuation
         // Not the noun: "Punkt 3", "Punkt drei", "Siehe Punkt 2.1", "zu Punkt", "der wichtigste Punkt".
         // A following number word counts as the number, same as a digit ("Unter Punkt drei steht").
         MakeRule(
-            @"[ \t,;]*(?<!\b(?:zu|um|unter|im|in|der|den|dem|des|einen|einem|ein|jeden|letzten|wichtigste|wichtigsten)[ \t])\bpunkt\b(?![ \t]*(?:\d|(?:eins|zwei|drei|vier|fünf|fuenf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwoelf)\b))[ \t,.;]*",
+            @"[ \t,;]*(?<!\b(?:zu|um|unter|im|in|der|den|dem|des|einen|einem|ein|jeden|letzten|wichtigste|wichtigsten)[ \t])\bpunkt\b(?![ \t]*(?:\d|(?:" + PunktNumberWords + @")\b))[ \t,.;]*",
             ". \u0001"),
         MakeRule(@"[ \t,;]*\bkomma\b[ \t,.;]*", ", "),
     };
@@ -374,8 +374,7 @@ public static class SpokenPunctuation
         return char.ToLowerInvariant(word[0]) + word.Substring(1);
     }
 
-    private const string PunktNumberWords =
-        "eins|zwei|drei|vier|fünf|fuenf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwoelf";
+    private static string PunktNumberWords => GermanNumberWords.OneToTwelveAlternation;
 
     /// <summary>
     /// Words that make "ein/zu/in Punkt" the command even when they are capitalised ("ein Punkt Ihre").
@@ -438,12 +437,9 @@ public static class SpokenPunctuation
     /// </summary>
     private static readonly Rule CommaKeepsFollowingCase = MakeRule("(,[ \\t]*\\n+)\u0001", "$1");
 
-    private const string NumberWordBody = "null|eins|ein|zwei|drei|vier|fünf|fuenf|sechs|sieben|acht|neun";
-    private static readonly Dictionary<string, string> NumberWordDigits = new()
-    {
-        ["null"] = "0", ["ein"] = "1", ["eins"] = "1", ["zwei"] = "2", ["drei"] = "3", ["vier"] = "4",
-        ["fünf"] = "5", ["fuenf"] = "5", ["sechs"] = "6", ["sieben"] = "7", ["acht"] = "8", ["neun"] = "9",
-    };
+    private static string NumberWordBody => GermanNumberWords.SpokenDigitAlternation;
+    private static readonly Dictionary<string, string> NumberWordDigits =
+        GermanNumberWords.SpokenDigits.ToDictionary(d => d.Word, d => d.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
     private static readonly Regex DecimalNumberWordRegex = new(
         @"\b(" + NumberWordBody + @")\b[ \t]+\bkomma\b[ \t]+\b(" + NumberWordBody + @")\b", Opts);
     // A pair that continues a list ("zwei Komma fünf Komma vier", "Komma zwei Komma fünf") stays
