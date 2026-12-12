@@ -190,6 +190,8 @@ internal sealed class MeetingController : IDisposable
                 _notify("Mikrofon getrennt", "Das Meeting wurde beendet. Das Bisherige wird gespeichert.", ToolTipIcon.Warning, null);
                 _ = StopAsync();
             }, null);
+            // The status line otherwise only refreshes on the next chunk; a slow PC audio retry can succeed in between.
+            capture.SystemAudioChanged += () => _ui.Post(_ => { if (_capture == capture) UpdateStatus(); }, null);
             try
             {
                 capture.Start();
