@@ -213,11 +213,12 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             _statusItem, _updateItem, separator1,
             _finishSetupItem, _proposalsItem, _stopItem, _stopSeparator,
-            _dictateItem, _promptItem, _screenshotItem, _readAloudItem, _glossaryItem, _liveItem, separator2,
+            // Mac (MenuBarController.createMenu): the meeting sits with the other recording actions, after Live diktieren.
+            // Windows keeps it a submenu with the audio choice (§8).
+            _dictateItem, _promptItem, _screenshotItem, _readAloudItem, _glossaryItem, _liveItem, _meeting.MenuItem, separator2,
             // Mac order: Copy Last, Recent, Transcribe Cancelled Recording, Run Again Without Template; then Windows' retry.
             _copyLast, _recentMenu, _cancelledItem, _withoutTemplateItem, _retryItem, separator3,
-            // Mac: „Chat“ above Settings, and the meeting starts from the chat (/meeting); Windows keeps its Meeting row too.
-            ChatMenuItem(), _meeting.MenuItem, separator4,
+            ChatMenuItem(), separator4,
             _settingsItem, _welcomeItem, _checkUpdatesItem, _switchVersionItem, feedbackItem, quitItem,
         });
         menu.Opening += (_, _) =>

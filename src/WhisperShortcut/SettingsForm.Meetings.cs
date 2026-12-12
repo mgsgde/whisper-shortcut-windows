@@ -32,7 +32,7 @@ internal sealed partial class SettingsForm
 
         // --- how it works (Mac: started from the chat; Windows also from the tray menu and its own shortcut) ---
         page.Controls.Add(Section("Meetings", first: true, subtitle: "Nimm ein Meeting auf: im Chat mit /meeting oder über das Symbol unten "
-            + "rechts → Meeting → Meeting starten. Das Transkript entsteht, während ihr sprecht, wird am Ende zusammengefasst, und du kannst "
+            + "rechts → Meeting → Meeting-Transkription starten. Das Transkript entsteht, während ihr sprecht, wird am Ende zusammengefasst, und du kannst "
             + "den Chat jederzeit dazu fragen."));
         var openFolder = new FluentButton("Transkriptordner öffnen") { AutoSize = true, MinimumSize = new Size(ButtonWidth, 32), Margin = new Padding(0, 0, 0, 4) };
         openFolder.Click += (_, _) => OpenMeetingsFolder();
