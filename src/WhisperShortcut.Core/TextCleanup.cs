@@ -86,8 +86,10 @@ public static class TextCleanup
     }
 
     /// <summary>
-    /// Cleanup for Dictate Prompt, quick action and template replies: a leaked
-    /// <c>start_thought</c> … <c>end_thought</c> block is removed first (Mac #443,
+    /// Cleanup for Dictate Prompt, quick action and template replies: a leaked English planning
+    /// block (<see cref="StripLeakedPlanning(string)"/>, Mac #576 R243) is dropped first for every
+    /// provider (Gemini, OpenAI, on this PC), then a leaked
+    /// <c>start_thought</c> … <c>end_thought</c> block is removed (Mac #443,
     /// <see cref="StripLeakedThought"/>), then the same whitespace steps as <see cref="Normalize"/>
     /// plus the anchored "here is the transcription:" preamble strip, but none of the transcript leak
     /// heuristics (literal prompt prefixes and suffixes), which would cut real answers.
@@ -95,7 +97,7 @@ public static class TextCleanup
     /// </summary>
     public static string NormalizeReply(string? text)
     {
-        var normalized = NormalizeWhitespace(StripLeakedThought(text));
+        var normalized = NormalizeWhitespace(StripLeakedThought(StripLeakedPlanning(text ?? "")));
         return normalized.Length == 0 ? "" : StripPreamble(normalized).Trim();
     }
 
@@ -182,11 +184,11 @@ public static class TextCleanup
     }
 
     /// <summary>
-    /// Drops a leaked planning block from non-thought text parts, in order.
-    /// Separate planning parts are dropped whole. A plan glued to the answer is cut at the glue
-    /// point. Text that cannot be separated is returned unchanged. Port of LeakedPlanningStrip.strip (Mac #457).
+    /// Drops separate leaked planning parts: the first part looks like planning and a later part
+    /// does not. Needs the part boundaries, so Gemini's ExtractText calls it; the single-string
+    /// branches run later in <see cref="NormalizeReply"/> for every provider.
     /// </summary>
-    public static string StripLeakedPlanning(IReadOnlyList<string> parts)
+    public static string DropLeakedPlanningParts(IReadOnlyList<string> parts)
     {
         var joined = string.Concat(parts);
         if (parts.Count >= 2 && LooksLikePlanning(parts[0]))
@@ -201,10 +203,54 @@ public static class TextCleanup
             LogPlanningDrop(joined, kept, parts.Count);
             return kept;
         }
-        if (!LooksLikePlanning(joined) || GluedAnswerStart(joined) is not int cut) return joined;
-        var answer = joined[cut..];
-        LogPlanningDrop(joined, answer, parts.Count);
-        return answer;
+        return joined;
+    }
+
+    /// <summary>
+    /// Drops a leaked planning block from one string: a plan glued to the answer is cut at the glue
+    /// point, a plan ahead of a blank line is dropped paragraph-wise. Text that cannot be separated
+    /// is returned unchanged.
+    /// </summary>
+    public static string StripLeakedPlanning(string text) => StripLeakedPlanning(text, 1);
+
+    /// <summary>
+    /// Port of LeakedPlanningStrip.strip (Mac #457, #538, #576 R243). Production splits it:
+    /// <see cref="DropLeakedPlanningParts"/> in GeminiClient.ExtractText,
+    /// <see cref="StripLeakedPlanning(string)"/> in <see cref="NormalizeReply"/>.
+    /// </summary>
+    public static string StripLeakedPlanning(IReadOnlyList<string> parts)
+    {
+        if (parts.Count >= 2 && LooksLikePlanning(parts[0])) return DropLeakedPlanningParts(parts);
+        return StripLeakedPlanning(string.Concat(parts), parts.Count);
+    }
+
+    private static string StripLeakedPlanning(string text, int parts)
+    {
+        if (!LooksLikePlanning(text)) return text;
+        if (GluedAnswerStart(text) is int cut)
+        {
+            var answer = text[cut..];
+            LogPlanningDrop(text, answer, parts);
+            return answer;
+        }
+        if (AnswerAfterBlankLine(text) is { } kept)
+        {
+            LogPlanningDrop(text, kept, parts);
+            return kept;
+        }
+        return text;
+    }
+
+    private static string? AnswerAfterBlankLine(string text)
+    {
+        // One agent reply is a single string: planning paragraphs, a blank line, then the answer.
+        // Separate response parts take the branch above. One paragraph with no glue stays whole
+        // (`Formatting: keep this whole note.`).
+        var paragraphs = text.Split("\n\n").Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        if (paragraphs.Count < 2 || !LooksLikePlanning(paragraphs[0])) return null;
+        var start = paragraphs.FindIndex(p => !LooksLikePlanning(p));
+        if (start <= 0) return null;
+        return string.Join("\n\n", paragraphs.Skip(start));
     }
 
     private static bool IsPlanningLabelLine(string trimmedLine)
