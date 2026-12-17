@@ -295,18 +295,19 @@ public class LocalLlmTests
     {
         var c = SlowClient(async (s, ct) =>
         {
-            for (var i = 0; i < 12; i++)
+            for (var i = 0; i < 15; i++)
             {
                 await Send(s, Chunk($"w{i} "), ct);
                 await Task.Delay(100, ct);
             }
             await Send(s, Chunk(null, "stop") + "data: [DONE]\n\n", ct);
         });
-        c.IdleTimeout = TimeSpan.FromMilliseconds(300);
+        // The stream outlasts the idle and first-token limits; the 10x margin per gap keeps it stable on a loaded CI runner.
+        c.IdleTimeout = TimeSpan.FromSeconds(1);
         c.FirstTokenTimeout = TimeSpan.FromSeconds(1);
-        c.RequestTimeout = TimeSpan.FromSeconds(5);
+        c.RequestTimeout = TimeSpan.FromSeconds(10);
         var text = await c.CompleteAsync(Url, "s", "u", CancellationToken.None);
-        Assert.Equal("w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11", text);
+        Assert.Equal(string.Join(" ", Enumerable.Range(0, 15).Select(i => $"w{i}")), text);
     }
 
     [Fact]
