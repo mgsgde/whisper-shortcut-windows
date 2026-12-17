@@ -342,6 +342,18 @@ public class LocalLlmTests
     }
 
     [Fact]
+    public async Task ConnectionDroppedMidStream_ThrowsLocalLlmException()
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            await Send(s, Chunk("Hal"), ct);
+            throw new IOException("connection reset");
+        });
+        var e = await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+        Assert.Equal(NoAnswer, e.Message);
+    }
+
+    [Fact]
     public async Task ErrorEventInStream_Throws()
     {
         var (c, h) = Make();

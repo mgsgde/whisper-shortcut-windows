@@ -196,7 +196,7 @@ public sealed class LocalLlmClient
                 Log.Error($"local LLM: no first token after {(int)firstTokenLimit.TotalSeconds} s");
             throw new LocalLlmException("Das lokale Sprachmodell hat nicht geantwortet. Details im Protokoll.");
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
             Log.Error("local LLM request failed", ex);
             throw Failure(ex);
