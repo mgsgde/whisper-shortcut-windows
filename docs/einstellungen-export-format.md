@@ -43,6 +43,26 @@ onboarding/update/window state, last-used template.
 - **Platform section:** every key in it replaces the current value. Keys not in it stay.
 - The settings are saved the usual way, so the previous file becomes `settings.json.prev` (Windows).
 
+## Mac section
+
+Written and read by the Mac app (mgsgde/whisper-shortcut#666, `SettingsTransfer.swift`). Windows ignores it.
+
+```json
+"mac": {
+  "systemPrompts": { "dictation": "…", "dictate_prompt": "…", "chat": "…", "read_aloud_rewrite": "…" },
+  "settings": { "dictation.transcription_model": "…", "dictate_prompt.quick_prompts": ["…"], "writing_style.enabled": true },
+  "commands": [ { "name": "brief", "label": "Brief", "description": "…", "scope": "chat|meeting|both", "text": "…" } ]
+}
+```
+
+- `systemPrompts`: Mac **additions** to the built-in instructions, not whole prompts. Only non-blank sections are written.
+- `settings`: keys are `MCPSettingsCatalog` ids, allowlisted in `SettingsTransfer.macSettingIDs`. Values are bool,
+  string or list of strings. On import each goes through the catalog's own validation; one that needs an API key
+  or a model download on this Mac is skipped and listed as „Nicht übernommen“.
+- `commands`: chat and meeting commands, matched by name like templates (same name replaced, new added, others stay).
+- Glossary lines may carry `Term (not "misheard")`; both apps keep the line as it is.
+- A malformed element in a list is dropped, not fatal.
+
 ## Windows section
 
 Keys are the `settings.json` names, allowlisted in `SettingsTransfer.WindowsKeys` (Core). A new setting is
