@@ -39,6 +39,9 @@ public static class SettingsTransfer
         "dictateSystemPrompt", "promptModeSystemPrompt", "dictatePromptTemplate", "readAloudModel", "readAloudVoiceGemini",
         "readAloudVoiceOpenAi", "readAloudSpeed", "readAloudSmartRewrite", "sendScreenshots", "meetingAudioMode", "meetingSummary",
         "quickActions", "autoPaste", "sounds", "restoreClipboard", "clipboardAfterPaste",
+        "readAloudVoiceSystem", "readAloudRewritePrompt", "meetingSpeechEngine", "meetingSpeechEngineExplicit",
+        "meetingTranscriptionModel", "meetingOpenAiTranscriptionModel", "meetingTextEngine", "meetingSummaryModel",
+        "meetingOpenAiSummaryModel", "chatEngine", "chatModel", "chatOpenAiModel", "chatSystemPrompt", "chatWebSearch",
     ];
 
     private static readonly JsonSerializerOptions ExportJson = new()
@@ -163,6 +166,44 @@ public static class SettingsTransfer
         }
         return new SettingsImportPlan(added, replaced, glossaryAdded, changed, imp.HasOtherPlatformSection);
     }
+
+    /// <summary>
+    /// German preview of <paramref name="plan"/>, one line per kind of change, joined by a newline.
+    /// A count of zero is left out. When every count is zero, the text is "Die Datei enthält nichts Neues."
+    /// A skipped Mac section adds its own line.
+    /// </summary>
+    public static string Summary(SettingsImportPlan plan)
+    {
+        var lines = new List<string>();
+        var added = TemplateClause(plan.TemplatesAdded, "neu");
+        var replaced = TemplateClause(plan.TemplatesReplaced, "ersetzt");
+        if (added != null && replaced != null) lines.Add(added + ", " + replaced);
+        else if (added != null) lines.Add(added);
+        else if (replaced != null) lines.Add(replaced);
+
+        if (plan.GlossaryAdded == 1)
+            lines.Add("1 Begriff fürs Glossar");
+        else if (plan.GlossaryAdded > 1)
+            lines.Add($"{plan.GlossaryAdded} Begriffe fürs Glossar");
+
+        if (plan.PlatformSettingsChanged == 1)
+            lines.Add("1 Einstellung für Windows (Modelle, Anweisungen …)");
+        else if (plan.PlatformSettingsChanged > 1)
+            lines.Add($"{plan.PlatformSettingsChanged} Einstellungen für Windows (Modelle, Anweisungen …)");
+
+        if (lines.Count == 0)
+            lines.Add("Die Datei enthält nichts Neues.");
+        if (plan.OtherPlatformSkipped)
+            lines.Add("Einstellungen vom Mac werden übersprungen, Vorlagen und Glossar passen für beide.");
+        return string.Join("\n", lines);
+    }
+
+    private static string? TemplateClause(int count, string how) => count switch
+    {
+        <= 0 => null,
+        1 => "1 Vorlage " + how,
+        _ => $"{count} Vorlagen {how}",
+    };
 
     /// <summary>
     /// Merges <paramref name="imp"/> into <paramref name="s"/> in memory. Does not save; the caller calls

@@ -1,4 +1,6 @@
+using System.Reflection;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using WhisperShortcut.Core;
 
 namespace WhisperShortcut.Tests;
@@ -17,6 +19,7 @@ public class SettingsTransferTests
         s.SetKey(HotkeyAction.Dictate, "Ctrl+Shift+9");
         s.DictateSystemPrompt = "Diktier bitte ärztlich.";
         s.PromptModeSystemPrompt = "Formuliere höflich.";
+        s.ChatSystemPrompt = "Antworte im Chat knapp.";
         s.DictatePromptTemplate = "Vorlage für neue Texte";
         s.Dictate = s.Dictate.Choose(ModelStep.Transcription, Engine.Gemini, GeminiModels.DictationMigrationTarget);
         s.Prompt = s.Prompt.Choose(ModelStep.Text, Engine.Gemini, "gemini-3.5-flash-lite");
@@ -122,6 +125,7 @@ public class SettingsTransferTests
 
         Assert.Equal("Diktier bitte ärztlich.", b.DictateSystemPrompt);
         Assert.Equal("Formuliere höflich.", b.PromptModeSystemPrompt);
+        Assert.Equal("Antworte im Chat knapp.", b.ChatSystemPrompt);
         Assert.Equal("Vorlage für neue Texte", b.DictatePromptTemplate);
         Assert.Equal(GeminiModels.DictationMigrationTarget, b.Dictate.Gemini);
         Assert.Equal("gemini-3.5-flash-lite", b.Prompt.Gemini);
@@ -290,5 +294,49 @@ public class SettingsTransferTests
         Assert.Equal(
             "Die Datei stammt aus einer neueren WhisperShortcut-Version. Bitte zuerst WhisperShortcut aktualisieren.",
             newer.Message);
+    }
+
+    [Fact]
+    public void WindowsKeys_AreJsonNamesOnTheDto()
+    {
+        // The compiled nested type already merges every partial of Settings.Dto.
+        var dto = typeof(Settings).GetNestedType("Dto", BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("Settings.Dto");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        CollectJsonNames(dto, names);
+        foreach (var key in SettingsTransfer.WindowsKeys)
+            Assert.Contains(key, names);
+    }
+
+    [Fact]
+    public void Summary_NamesOnlyWhatWouldChange()
+    {
+        Assert.Equal(
+            "2 Vorlagen neu, 1 Vorlage ersetzt\n5 Begriffe fürs Glossar\n12 Einstellungen für Windows (Modelle, Anweisungen …)",
+            SettingsTransfer.Summary(new SettingsImportPlan(2, 1, 5, 12, false)));
+        Assert.Equal(
+            "1 Vorlage neu\n1 Begriff fürs Glossar\n1 Einstellung für Windows (Modelle, Anweisungen …)",
+            SettingsTransfer.Summary(new SettingsImportPlan(1, 0, 1, 1, false)));
+        Assert.Equal("1 Vorlage ersetzt", SettingsTransfer.Summary(new SettingsImportPlan(0, 1, 0, 0, false)));
+        Assert.Equal("2 Vorlagen ersetzt", SettingsTransfer.Summary(new SettingsImportPlan(0, 2, 0, 0, false)));
+        Assert.Equal("1 Vorlage neu, 2 Vorlagen ersetzt", SettingsTransfer.Summary(new SettingsImportPlan(1, 2, 0, 0, false)));
+        Assert.Equal("Die Datei enthält nichts Neues.", SettingsTransfer.Summary(new SettingsImportPlan(0, 0, 0, 0, false)));
+        Assert.Equal(
+            "2 Vorlagen neu\nEinstellungen vom Mac werden übersprungen, Vorlagen und Glossar passen für beide.",
+            SettingsTransfer.Summary(new SettingsImportPlan(2, 0, 0, 0, true)));
+        Assert.Equal(
+            "Die Datei enthält nichts Neues.\nEinstellungen vom Mac werden übersprungen, Vorlagen und Glossar passen für beide.",
+            SettingsTransfer.Summary(new SettingsImportPlan(0, 0, 0, 0, true)));
+    }
+
+    private static void CollectJsonNames(Type type, HashSet<string> names)
+    {
+        foreach (var prop in type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        {
+            var attr = prop.GetCustomAttribute<JsonPropertyNameAttribute>();
+            if (attr != null) names.Add(attr.Name);
+        }
+        foreach (var nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+            CollectJsonNames(nested, names);
     }
 }
