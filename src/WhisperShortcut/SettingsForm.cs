@@ -1236,7 +1236,17 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         reset.Click += (_, _) => ResetApp();
         var uninstall = new FluentButton("Deinstallieren …") { MinimumSize = new Size(ButtonWidth, 32), Danger = true, AccessibleName = "WhisperShortcut deinstallieren" };
         uninstall.Click += (_, _) => StartUninstall();
+        var export = new FluentButton("Exportieren …") { MinimumSize = new Size(ButtonWidth, 32), AccessibleName = "Einstellungen exportieren" };
+        export.Click += (_, _) => ExportSettings();
+        var import = new FluentButton("Importieren …") { MinimumSize = new Size(96, 32), AccessibleName = "Einstellungen importieren" };
+        import.Click += (_, _) => ImportSettings();
+        var transferButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        transferButtons.Controls.Add(export);
+        transferButtons.Controls.Add(import);
         var dataCard = new Card();
+        dataCard.AddRow(SettingRow("Einrichtung übertragen", "Vorlagen, Glossar, Anweisungen und Modellwahl als Datei, etwa um eine getestete "
+            + "Einrichtung auf einen anderen PC oder Mac zu bringen. API-Schlüssel, Kürzel und Mikrofon bleiben draußen.",
+            transferButtons, ButtonWidth + 104, out _));
         dataCard.AddRow(SettingRow("Einstellungen und Glossar", "Einstellungen, Glossar, eigene Anweisungen und der Schlüssel (verschlüsselt).",
             dataFolder, ButtonWidth, out _));
         dataCard.AddRow(SettingRow("Offline-Modelle und Protokoll", "Die geladenen Modelle (Unterordner Offline), das Protokoll und, wenn du sie speicherst, die Nutzungsdaten (Unterordner UsageData). "
@@ -1250,6 +1260,89 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     }
 
     private static string AppVersion => Application.ProductVersion.Split('+')[0];
+
+    private const string TransferFilter = "WhisperShortcut-Einstellungen (*" + Core.SettingsTransfer.FileExtension + ")|*"
+        + Core.SettingsTransfer.FileExtension + "|JSON-Dateien (*.json)|*.json";
+
+    /// <summary>„Exportieren …“: templates, glossary and the Windows settings as one file (docs/einstellungen-export-format.md).</summary>
+    private void ExportSettings()
+    {
+        TrySave(); // edits still waiting for the apply timer belong in the file
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Einstellungen exportieren",
+            Filter = TransferFilter,
+            FileName = $"WhisperShortcut-Einstellungen-{DateTime.Now:yyyy-MM-dd}{Core.SettingsTransfer.FileExtension}",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            OverwritePrompt = true,
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            File.WriteAllText(dialog.FileName, Core.SettingsTransfer.Export(_settings, AppVersion, DateTimeOffset.Now),
+                new System.Text.UTF8Encoding(false));
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Settings export failed", e);
+            Warn(Core.UserCopy.TechnicalFallback("Die Datei konnte nicht gespeichert werden.", e.Message));
+            return;
+        }
+        Core.Log.Info("Settings: exported");
+        if (ChoiceDialog.Ask(this, "Einstellungen exportiert",
+                $"Gespeichert als „{Path.GetFileName(dialog.FileName)}“. Auf dem anderen Rechner unter Einstellungen → Allgemein → "
+                + "„Importieren …“ wählen. Den API-Schlüssel trägt dort jeder selbst ein.",
+                new[] { "Im Ordner zeigen", "Fertig" }) == 0)
+        {
+            try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{dialog.FileName}\""); }
+            catch (Exception e) { Core.Log.Error("Showing the exported file failed", e); }
+        }
+    }
+
+    /// <summary>„Importieren …“: reads a file, shows what it changes, merges templates and glossary and takes the Windows settings over.</summary>
+    private void ImportSettings()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Einstellungen importieren",
+            Filter = TransferFilter,
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        Core.SettingsImport file;
+        try
+        {
+            file = Core.SettingsTransfer.Read(File.ReadAllText(dialog.FileName));
+        }
+        catch (Core.SettingsImportException e)
+        {
+            Warn(e.Message);
+            return;
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Reading the settings file failed", e);
+            Warn(Core.UserCopy.TechnicalFallback("Die Datei konnte nicht gelesen werden.", e.Message));
+            return;
+        }
+        if (!TrySave()) return; // pending edits first, so the preview compares against what the window shows
+        var plan = Core.SettingsTransfer.Plan(_settings, file);
+        if (ChoiceDialog.Ask(this, "Einstellungen übernehmen?",
+                Core.SettingsTransfer.Summary(plan) + "\n\nVorlagen mit gleichem Namen werden ersetzt, ihre Kürzel bleiben. "
+                + "Das Glossar wird nur ergänzt. API-Schlüssel, Kürzel und Mikrofon ändern sich nicht.",
+                new[] { "Übernehmen", "Abbrechen" }) != 0) return;
+        var before = _settings.Capture();
+        Core.SettingsTransfer.Apply(_settings, file);
+        if (!_settings.TrySave(out var error))
+        {
+            _settings.Restore(before);
+            Warn(error ?? Core.UserCopy.TechnicalFallback("Die Einstellungen konnten nicht gespeichert werden.", null));
+            return;
+        }
+        Core.Log.Info($"Settings: imported from {file.SourcePlatform} {file.SourceAppVersion}");
+        Pull();
+        Saved?.Invoke();
+    }
 
     private async Task CheckUpdateAsync()
     {
