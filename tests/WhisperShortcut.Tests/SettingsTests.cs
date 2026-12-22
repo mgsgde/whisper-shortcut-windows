@@ -18,7 +18,7 @@ public class SettingsTests
         Assert.Equal("Alt+1", s.Key(HotkeyAction.Dictate));
         Assert.Equal("Alt+2", s.Key(HotkeyAction.Prompt));
         Assert.Equal("Alt+7", s.Key(HotkeyAction.Glossary));
-        Assert.Equal("gemini-3.1-flash-lite", s.Dictate.Gemini);
+        Assert.Equal("gemini-3.5-transcribe", s.Dictate.Gemini);
         Assert.Equal("gemini-3.8-flash", s.Prompt.Gemini);
 
         s.ApiKey = "abc123SECRET";
@@ -998,7 +998,7 @@ public class QuickActionRequestTests
         var s = Settings.Load(path, new PlainSecretProtector());
         Assert.Equal(Engine.OpenAI, s.MeetingTranscription.Engine);
         Assert.Equal("gpt-4o-mini-transcribe", s.MeetingTranscription.OpenAi);
-        Assert.Equal("gemini-3.8-flash", s.MeetingTranscription.Gemini);
+        Assert.Equal("gemini-3.1-flash-lite", s.MeetingTranscription.Gemini);
         Assert.Equal(Engine.Local, s.MeetingText.Engine);
         Assert.Equal("gpt-6-luna", s.MeetingText.OpenAi);
         Assert.Equal("gemini-3.5-flash-lite", s.MeetingText.Gemini);
