@@ -1976,6 +1976,8 @@ internal sealed partial class TrayApp : ApplicationContext
         };
         // Re-evaluate the global shortcuts when the tour comes to the front (see SyncGlobalHotkeys).
         form.Activated += (_, _) => _ui.Post(_ => SyncGlobalHotkeys(), null);
+        // „Lieber per Klick testen“: the same start/stop as the tray's „Diktieren“; the tour is in front, so the text comes back to it.
+        form.TryDictateRequested += () => OnHotkey(Core.HotkeyFamily.Dictate);
         form.HotkeyFieldFocusChanged += () => { if (_welcomeForm == form) _ui.Post(_ => SyncGlobalHotkeys(), null); };
         form.FormClosed += (_, _) =>
         {
