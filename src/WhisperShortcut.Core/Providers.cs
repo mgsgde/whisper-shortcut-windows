@@ -43,6 +43,12 @@ public interface ISpeechProvider : IEngineProvider
     /// </summary>
     Task<string> TranscribeAsync(byte[] wav, IReadOnlyList<string> glossary, bool sendKeywords, CancellationToken ct = default);
 
+    /// <summary>
+    /// Whether a request with <paramref name="sendKeywords"/> hands the glossary to the model (prompt, hint or keywords).
+    /// False: nothing the model writes can be a glossary echo, so the echo checks are skipped (Mac canEchoGlossary, R287).
+    /// </summary>
+    bool SendsGlossary(bool sendKeywords);
+
     /// <summary>Cuts a recording into the pieces this provider takes per request (Gemini 2.5 min, OpenAI ~10 min, on-device 30 s).</summary>
     IReadOnlyList<byte[]> SplitForUpload(byte[] wav);
 }

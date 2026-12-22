@@ -1,0 +1,263 @@
+{
+  "profiles": {
+    "openai": {
+      "label": "OpenAI GPT Transcribe",
+      "settings": {
+        "speechEngine": "openai",
+        "openAiTranscriptionModel": "gpt-transcribe"
+      }
+    },
+    "gemini35": {
+      "label": "Gemini 3.5 Transcribe",
+      "settings": {
+        "speechEngine": "gemini",
+        "transcriptionModel": "gemini-3.5-transcribe"
+      },
+      "requiresLog": "gemini-3.5-transcribe",
+      "skipNote": "Build ohne Gemini 3.5 Transcribe (PR #103 fehlt)"
+    }
+  },
+  "fallbackVoice": {
+    "d01": {
+      "file": "test-audio/satz-hedda.wav",
+      "expect": [
+        "heute",
+        "nachmittag",
+        "angebot",
+        "webseite"
+      ]
+    },
+    "d03": {
+      "file": "test-audio/diktat.wav",
+      "expect": []
+    },
+    "d08": {
+      "file": "test-audio/pause-hedda.wav",
+      "expect": [
+        "teil",
+        "berichts",
+        "fertig",
+        "morgen"
+      ]
+    },
+    "d06": {
+      "file": "test-audio/mikro-leise.wav",
+      "expect": [
+        "angebot",
+        "rechnung",
+        "quartal"
+      ]
+    },
+    "n01": {
+      "file": "test-audio/stille.wav",
+      "expect": []
+    },
+    "i01": {
+      "file": "test-audio/anweisung-freundlicher.wav",
+      "expect": []
+    },
+    "i05": {
+      "file": "test-audio/angebot-ohne-markierung.wav",
+      "expect": []
+    }
+  },
+  "cases": [
+    {
+      "id": "openai-d01",
+      "profile": "openai",
+      "voice": "d01",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "openai-d03",
+      "profile": "openai",
+      "voice": "d03",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "openai-d04",
+      "profile": "openai",
+      "voice": "d04",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "openai-d05",
+      "profile": "openai",
+      "voice": "d05",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "openai-n01",
+      "profile": "openai",
+      "voice": "n01",
+      "mode": "dictate",
+      "expect": "nothing"
+    },
+    {
+      "id": "openai-n02",
+      "profile": "openai",
+      "voice": "n02",
+      "mode": "dictate",
+      "expect": "nothing"
+    },
+    {
+      "id": "openai-d06",
+      "profile": "openai",
+      "voice": "d06",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true,
+      "note": "leise gesprochen"
+    },
+    {
+      "id": "openai-d07",
+      "profile": "openai",
+      "voice": "d07",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true,
+      "note": "Störgeräusch"
+    },
+    {
+      "id": "openai-d08",
+      "profile": "openai",
+      "voice": "d08",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true,
+      "note": "Sprechpause"
+    },
+    {
+      "id": "openai-l01",
+      "profile": "openai",
+      "voice": "l01",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true,
+      "timeoutSec": 240,
+      "note": "Chunking"
+    },
+    {
+      "id": "prompt-i01",
+      "profile": "openai",
+      "voice": "i01",
+      "mode": "prompt",
+      "expect": "pasted",
+      "selection": "das ist falsch mach das sofort",
+      "changed": true
+    },
+    {
+      "id": "prompt-i02",
+      "profile": "openai",
+      "voice": "i02",
+      "mode": "prompt",
+      "expect": "pasted",
+      "selection": "ich komme morgen nicht ins büro weil ich krank bin",
+      "changed": true
+    },
+    {
+      "id": "prompt-i04",
+      "profile": "openai",
+      "voice": "i04",
+      "mode": "prompt",
+      "expect": "pasted",
+      "selection": "die zahlen für das dritte quartal sind fertig",
+      "changed": true
+    },
+    {
+      "id": "prompt-n01",
+      "profile": "openai",
+      "voice": "n01",
+      "mode": "prompt",
+      "expect": "nothing",
+      "selection": "das ist ein test satz",
+      "noModelCall": true
+    },
+    {
+      "id": "prompt-i05",
+      "profile": "openai",
+      "voice": "i05",
+      "mode": "prompt",
+      "expect": "pasted",
+      "note": "ohne Markierung (Compose)"
+    },
+    {
+      "id": "gemini35-d01",
+      "profile": "gemini35",
+      "voice": "d01",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "gemini35-d03",
+      "profile": "gemini35",
+      "voice": "d03",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "gemini35-d04",
+      "profile": "gemini35",
+      "voice": "d04",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "gemini35-d05",
+      "profile": "gemini35",
+      "voice": "d05",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "gemini35-d06",
+      "profile": "gemini35",
+      "voice": "d06",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "gemini35-d07",
+      "profile": "gemini35",
+      "voice": "d07",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "gemini35-d08",
+      "profile": "gemini35",
+      "voice": "d08",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true
+    },
+    {
+      "id": "gemini35-n01",
+      "profile": "gemini35",
+      "voice": "n01",
+      "mode": "dictate",
+      "expect": "nothing"
+    },
+    {
+      "id": "gemini35-n02",
+      "profile": "gemini35",
+      "voice": "n02",
+      "mode": "dictate",
+      "expect": "nothing"
+    }
+  ]
+}

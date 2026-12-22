@@ -39,7 +39,8 @@ Parakeet download failed):
   secret `GEMINI_API_KEY` (`gh secret set GEMINI_API_KEY`); never put a key in the repo.
 - `Offline catalog upstream` (daily) compares every `OfflineCatalog` file with its host. Pin new URLs to a
   revision or release tag, never `/resolve/main/`.
-- Manual tests on the Windows PC: dictate only after `SPEECH-GATE: Silero VAD ready` is in the log, and test once
+- Manual tests on the Windows PC: Silero loads on the first cloud dictation, not at start; test only after
+  `SPEECH-GATE: Silero VAD ready` is in the log, and test once
   with the offline folder deleted (details: `tools/e2e/CASES.md` → Conventions).
 
 ## Merging and releasing are automatic

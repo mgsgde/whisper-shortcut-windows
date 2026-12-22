@@ -122,7 +122,7 @@ public sealed class McpSettingsTools(McpToolContext ctx) : IMcpToolProvider
 
         try
         {
-            if (real.Any(r => r.Setting.ProposalOnly) || ctx.Config.AccessLevel == McpAccessLevel.Propose)
+            if (real.Any(r => r.Setting.ProposalOnly) || ctx.MustPropose)
             {
                 var p = ctx.Proposals.Create(McpProposalKind.Settings, "Einstellungen ändern", rationale!, settingsChanges: items);
                 AppLog.Info($"MCP: {tool} proposed n={items.Count}");

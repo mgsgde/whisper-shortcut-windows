@@ -68,9 +68,19 @@ public class DictationPipelineTests
         public ScreenshotImage? AudioImage;
         public string? AudioSystem;
         public List<(string? Selection, string Instruction, string Response)> Remembered = new();
+        public bool OfflineMode { get; set; }
+        public bool SileroNoSpeech;
+        public int GateCalls;
+        public int AudioCalls;
+        public int TranscribeCalls;
+
+        public Task<bool> HearsNoSpeechAsync(byte[] wav, CancellationToken ct) { GateCalls++; return Task.FromResult(SileroNoSpeech); }
+        public List<(OutcomeSignal Kind, string Mode, IReadOnlyDictionary<string, string>? Detail)> Signals = new();
+        public List<(string Name, string? Selection, string Transcript, string Response)> Templates = new();
 
         public Task<string> TranscribeAsync(TranscribePurpose purpose, byte[] wav, CancellationToken ct)
         {
+            TranscribeCalls++;
             ct.ThrowIfCancellationRequested();
             return Task.FromResult(Transcript(purpose, ct));
         }
@@ -80,12 +90,17 @@ public class DictationPipelineTests
         public Task<string> PromptWithAudioAsync(byte[] wav, string? selection, string systemPrompt, ScreenshotImage? image,
             IReadOnlyList<PromptTurn>? history, CancellationToken ct)
         {
+            AudioCalls++;
             AudioImage = image; AudioSystem = systemPrompt;
             return Task.FromResult(AudioReply);
         }
         public IReadOnlyList<PromptTurn>? HistoryFor(string? selection) => null;
         public void RememberPrompt(string? selection, string instruction, string response, string? reportInstruction = null) =>
             Remembered.Add((selection, instruction, response));
+        public void RememberTemplate(string templateName, string? selection, string transcript, string response) =>
+            Templates.Add((templateName, selection, transcript, response));
+        public void UsageSignal(OutcomeSignal kind, string mode, IReadOnlyDictionary<string, string>? detail = null) =>
+            Signals.Add((kind, mode, detail));
     }
 
     private static Task<TakeResult> Run(FakeHost host, TakeInput input, CancellationToken ct = default) =>
@@ -96,12 +111,12 @@ public class DictationPipelineTests
         bool noNewText = false, Func<bool>? late = null) =>
         new(kind, wav ?? Loud, seconds, selection, retry, template, noNewText, quick, shot, late);
 
-    private static void AssertStop(TakeResult r, string title, string text, bool errorSound)
+    private static void AssertStop(TakeResult r, string title, string text, bool errorSound, Severity icon = Severity.Info)
     {
         Assert.Equal("", r.Text);
         var stop = Assert.IsType<Presentation>(r.Stop);
         Assert.Equal(PresentationKind.Toast, stop.Kind);
-        Assert.Equal(Severity.Info, stop.Icon);
+        Assert.Equal(icon, stop.Icon);
         Assert.Equal(title, stop.Title);
         Assert.Equal(text, stop.Text);
         Assert.Equal(errorSound, stop.ErrorSound);
@@ -149,7 +164,7 @@ public class DictationPipelineTests
     {
         var host = new FakeHost { Transcript = (_, _) => "korrigiere" };
         var r = await Run(host, Input(RecordingKindName.Prompt));
-        AssertStop(r, UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, true);
+        AssertStop(r, UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, true, Severity.Warning);
     }
 
     [Fact]
@@ -160,7 +175,7 @@ public class DictationPipelineTests
         host.Transcript = (_, _) => "Äh.";
         AssertStop(await Run(host, Input(RecordingKindName.Prompt, selection: "Text")), UserCopy.NoSpeechTitle, NoInstruction, false);
         host.Transcript = (_, _) => "mach das freundlicher";
-        AssertStop(await Run(host, Input(RecordingKindName.Prompt)), UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, true);
+        AssertStop(await Run(host, Input(RecordingKindName.Prompt)), UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, true, Severity.Warning);
         Assert.Equal(0, host.Text.Calls);
     }
 
@@ -231,6 +246,17 @@ public class DictationPipelineTests
         Assert.Null(r.Stop);
     }
 
+    // Mac #575 stores the prompt inputs so a retry edits the same selection; on Windows FailedRun carries
+    // the Selection into the replay.
+    [Fact]
+    public async Task Prompt_Retry_EditsTheSelectionOfTheFailedRun()
+    {
+        var host = new FakeHost { Transcript = (_, _) => "mach das kürzer", TextEngine = Engine.OpenAI };
+        var r = await Run(host, Input(RecordingKindName.Prompt, selection: "Alter Text", retry: true, late: () => true));
+        Assert.Null(r.Stop);
+        Assert.Equal("Alter Text", host.Text.Selection);
+    }
+
     [Fact]
     public async Task Unsupported_WordsAreReturnedWithTheResult()
     {
@@ -249,5 +275,218 @@ public class DictationPipelineTests
         using var late = new CancellationTokenSource();
         var host2 = new FakeHost { Transcript = (_, _) => { late.Cancel(); return "hallo"; } };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Run(host2, Input(RecordingKindName.Dictate), late.Token));
+    }
+
+    // Mac #611: Silero speech gate in Dictate Prompt.
+    private static void AssertGateStop(TakeResult r, FakeHost host)
+    {
+        AssertStop(r, UserCopy.NoSpeechTitle, UserCopy.NoSpeechText, false);
+        Assert.Equal(0, host.AudioCalls);
+        Assert.Equal(0, host.Text.Calls);
+        Assert.Equal(0, host.TranscribeCalls);
+        Assert.Equal(1, host.GateCalls);
+        // Mac logNoSpeechDetected(source: "speechGate", origin: .dictatePrompt)
+        var s = Assert.Single(host.Signals);
+        Assert.Equal(OutcomeSignal.NoSpeechDetected, s.Kind);
+        Assert.Equal("speechGate", s.Detail!["source"]);
+        Assert.Equal("dictatePrompt", s.Detail["origin"]);
+    }
+
+    [Fact]
+    public async Task PromptGate_NoSpeech_WithSelection_StopsBeforeAnyModelCall()
+    {
+        var host = new FakeHost { SileroNoSpeech = true, Transcript = (_, _) => "" };
+        AssertGateStop(await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt")), host);
+    }
+
+    [Fact]
+    public async Task PromptGate_NoSpeech_WithoutSelection_StopsBeforeAnyModelCall()
+    {
+        var host = new FakeHost { SileroNoSpeech = true, Transcript = (_, _) => "" };
+        AssertGateStop(await Run(host, Input(RecordingKindName.Prompt)), host);
+    }
+
+    [Fact]
+    public async Task PromptGate_NoSpeech_OnTheTranscriptPath_Stops()
+    {
+        var host = new FakeHost { TextEngine = Engine.OpenAI, SileroNoSpeech = true, Transcript = (_, _) => "" };
+        AssertGateStop(await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt")), host);
+    }
+
+    [Fact]
+    public async Task PromptGate_LocalEngine_NeverAsksTheGate()
+    {
+        var host = new FakeHost { TextEngine = Engine.Local, SileroNoSpeech = true, Transcript = (_, _) => "mach das kürzer" };
+        await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt"));
+        Assert.Equal(0, host.GateCalls);
+        Assert.Equal(1, host.Text.Calls);
+    }
+
+    [Fact]
+    public async Task PromptGate_OfflineMode_NeverAsksTheGate()
+    {
+        var host = new FakeHost { OfflineMode = true, SileroNoSpeech = true, Transcript = (_, _) => "mach das kürzer" };
+        await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt"));
+        Assert.Equal(0, host.GateCalls);
+    }
+
+    [Fact]
+    public async Task PromptGate_QuickAction_NeverAsksTheGate()
+    {
+        var host = new FakeHost { SileroNoSpeech = true };
+        await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt", quick: "Kürzer"));
+        Assert.Equal(0, host.GateCalls);
+        Assert.Equal(1, host.Text.Calls);
+    }
+
+    [Fact]
+    public async Task PromptGate_Template_NeverAsksTheGate()
+    {
+        var host = new FakeHost { SileroNoSpeech = true };
+        var t = new DictationTemplate { Name = "Befund", Instructions = "Formatiere." };
+        await Run(host, Input(RecordingKindName.Template, template: t));
+        Assert.Equal(0, host.GateCalls);
+    }
+
+    [Fact]
+    public async Task PromptGate_Silence_IsStoppedByTheLevelCheckFirst()
+    {
+        var host = new FakeHost { SileroNoSpeech = true };
+        AssertStop(await Run(host, Input(RecordingKindName.Prompt, Silence, selection: "Text")), UserCopy.NoSpeechTitle, NoInstruction, false);
+        Assert.Equal(0, host.GateCalls);
+    }
+
+    [Fact]
+    public async Task PromptGate_Speech_GoesOn()
+    {
+        var host = new FakeHost { SileroNoSpeech = false, Transcript = (_, _) => "mach das kürzer" };
+        var r = await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt"));
+        Assert.Null(r.Stop);
+        Assert.Equal(1, host.GateCalls);
+        Assert.Equal(1, host.AudioCalls);
+    }
+
+    // ---- usage-log signals (Nutzungsdaten) ----
+
+    private static (OutcomeSignal Kind, string Mode, IReadOnlyDictionary<string, string>? Detail) OneSignal(FakeHost host) => Assert.Single(host.Signals);
+
+    [Fact]
+    public async Task Signal_DictationWithoutWords_IsNoSpeechDetected()
+    {
+        var host = new FakeHost { Transcript = (_, _) => "" };
+        await Run(host, Input(RecordingKindName.Dictate));
+        var s = OneSignal(host);
+        Assert.Equal(OutcomeSignal.NoSpeechDetected, s.Kind);
+        Assert.Equal(InteractionMode.Transcription, s.Mode);
+        Assert.Equal("dictation", s.Detail!["origin"]);
+        Assert.Equal("DICTATION", s.Detail["logPrefix"]);
+        Assert.Equal("emptyResult", s.Detail["source"]);
+    }
+
+    [Fact]
+    public async Task Signal_ComposeTurn_OnlyWithoutSelectionQuickActionOrRetry()
+    {
+        var host = new FakeHost { Transcript = (_, _) => "schreib einen text" };
+        await Run(host, Input(RecordingKindName.Prompt));
+        var s = OneSignal(host);
+        Assert.Equal(OutcomeSignal.PromptNoSelection, s.Kind);
+        Assert.Equal(InteractionMode.Prompt, s.Mode);
+        Assert.Equal("composeTurn", s.Detail!["reason"]);
+
+        host.Signals.Clear();
+        await Run(host, Input(RecordingKindName.Prompt, selection: "Text"));
+        Assert.Empty(host.Signals);
+        await Run(host, Input(RecordingKindName.Prompt, retry: true));
+        Assert.Empty(host.Signals);
+    }
+
+    [Fact]
+    public async Task Signal_FillerOnlyInstruction_BothPaths()
+    {
+        var audio = new FakeHost { Transcript = (_, _) => "Mhm." };
+        await Run(audio, Input(RecordingKindName.Prompt, selection: "Text"));
+        Assert.Equal("fillerOnlyInstruction", OneSignal(audio).Detail!["reason"]);
+
+        var transcript = new FakeHost { TextEngine = Engine.OpenAI, Transcript = (_, _) => "Äh." };
+        await Run(transcript, Input(RecordingKindName.Prompt, selection: "Text"));
+        var s = OneSignal(transcript);
+        Assert.Equal(OutcomeSignal.PromptNoSelection, s.Kind);
+        Assert.Equal("fillerOnlyInstruction", s.Detail!["reason"]);
+    }
+
+    [Fact]
+    public async Task Signal_BareEditCommandWithoutSelection_BothPaths()
+    {
+        var audio = new FakeHost { Transcript = (_, _) => "korrigiere" };
+        await Run(audio, Input(RecordingKindName.Prompt, retry: true));
+        Assert.Equal("bareEditCommandBlocked", OneSignal(audio).Detail!["reason"]);
+
+        var transcript = new FakeHost { TextEngine = Engine.OpenAI, Transcript = (_, _) => "mach das freundlicher" };
+        await Run(transcript, Input(RecordingKindName.Prompt));
+        Assert.Equal("bareEditCommandBlocked", transcript.Signals.Single(x => x.Detail!["reason"] != "composeTurn").Detail!["reason"]);
+    }
+
+    [Fact]
+    public async Task Signal_InstructionNotUnderstood_AndTheExceptionStillThrows()
+    {
+        var host = new FakeHost { TextEngine = Engine.OpenAI, Transcript = (_, _) => "00:00:01.000 --> 00:00:02.000" };
+        await Assert.ThrowsAsync<InstructionNotUnderstoodException>(() => Run(host, Input(RecordingKindName.Prompt, selection: "Text")));
+        var s = OneSignal(host);
+        Assert.Equal(OutcomeSignal.PromptNoSelection, s.Kind);
+        Assert.Equal("instructionNotUnderstood", s.Detail!["reason"]);
+    }
+
+    [Fact]
+    public async Task Signal_SilentWavOnTheGeminiAudioPath_IsLocalSilenceGate()
+    {
+        var host = new FakeHost();
+        await Run(host, Input(RecordingKindName.Prompt, Silence, selection: "Text"));
+        var s = OneSignal(host);
+        Assert.Equal(OutcomeSignal.NoSpeechDetected, s.Kind);
+        Assert.Equal(InteractionMode.Transcription, s.Mode);
+        Assert.Equal("localSilenceGate", s.Detail!["source"]);
+        Assert.Equal("dictatePrompt", s.Detail["origin"]);
+    }
+
+    [Fact]
+    public async Task Template_RunIsReportedAsATemplate_NotAsRememberedPrompt()
+    {
+        var host = new FakeHost { Transcript = (_, _) => "Kopfschmerzen seit drei Tagen" };
+        host.Text.Reply = "Befund: Kopfschmerzen.";
+        var t = new DictationTemplate { Name = "Befund", Instructions = "Formatiere den Befund." };
+        var r = await Run(host, Input(RecordingKindName.Template, selection: "MARKIERT", template: t));
+        var entry = Assert.Single(host.Templates);
+        Assert.Equal(t.DisplayName, entry.Name);
+        Assert.Equal("MARKIERT", entry.Selection);
+        Assert.Equal("Kopfschmerzen seit drei Tagen", entry.Transcript);
+        Assert.Equal(r.Text, entry.Response);
+        Assert.Empty(host.Remembered);
+    }
+
+    [Fact]
+    public async Task Signal_TemplateWithoutTranscript_IsNoSpeechDetected()
+    {
+        var host = new FakeHost { Transcript = (_, _) => "" };
+        var t = new DictationTemplate { Name = "Befund", Instructions = "Formatiere." };
+        await Run(host, Input(RecordingKindName.Template, template: t));
+        var s = OneSignal(host);
+        Assert.Equal("TEMPLATE", s.Detail!["logPrefix"]);
+        Assert.Empty(host.Templates);
+    }
+
+    [Fact]
+    public async Task Signal_DetailNeverCarriesTheTranscriptTheSelectionOrTheAnswer()
+    {
+        const string transcript = "mach es kürzer";
+        const string selection = "GEHEIMER MARKIERTER TEXT";
+        var all = new List<FakeHost>();
+        async Task Go(FakeHost h, TakeInput i) { all.Add(h); try { await Run(h, i); } catch (InstructionNotUnderstoodException) { } }
+        await Go(new FakeHost { Transcript = (_, _) => transcript }, Input(RecordingKindName.Prompt));
+        await Go(new FakeHost { Transcript = (_, _) => "Mhm." }, Input(RecordingKindName.Prompt, selection: selection));
+        await Go(new FakeHost { TextEngine = Engine.OpenAI, Transcript = (_, _) => "00:00:01.000 --> 00:00:02.000" }, Input(RecordingKindName.Prompt, selection: selection));
+        await Go(new FakeHost { Transcript = (_, _) => "" }, Input(RecordingKindName.Dictate));
+        var values = all.SelectMany(h => h.Signals).SelectMany(s => s.Detail?.Values ?? Enumerable.Empty<string>()).ToList();
+        Assert.NotEmpty(values);
+        Assert.DoesNotContain(values, v => v == transcript || v == selection || v == "Mhm." || v == "Gemini-Antwort." || v == "Antwort.");
     }
 }
