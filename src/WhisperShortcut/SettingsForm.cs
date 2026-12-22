@@ -1767,7 +1767,8 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     };
 
     // Mac SectionHeader: an accent symbol before each heading. Segoe Fluent Icons / MDL2 glyphs, by heading text.
-    private static readonly Dictionary<string, string> SectionIcons = new()
+    // Concurrent: the pages add their own symbols while they are built, and the UI tests build several windows at once.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> SectionIcons = new()
     {
         ["Einführung"] = "\uE7BE", ["Tastenkürzel"] = "\uE765", ["Start"] = "\uE7E8", ["Mikrofon"] = "\uE720", ["Zwischenablage"] = "\uE77F",
         ["Töne"] = "\uE767", ["Modus"] = "\uE8AC", ["Während einer Aufnahme"] = "\uE916", ["Transkriptionsmodell"] = "\uE8D6",
