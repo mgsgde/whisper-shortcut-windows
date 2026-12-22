@@ -117,6 +117,13 @@ internal static class Theme
         _ => Text,
     };
 
+    public static Tone ToneOf(Core.OfflineDownloadTone tone) => tone switch
+    {
+        Core.OfflineDownloadTone.Done => Tone.Good,
+        Core.OfflineDownloadTone.Failed => Tone.Bad,
+        _ => Tone.Secondary,
+    };
+
     // Segoe UI Variable is the Windows 11 UI font; Windows 10 has only Segoe UI. GDI+ silently falls
     // back to Microsoft Sans Serif for a missing family, which the Name check catches.
     public static readonly Font Body = FontOr("Segoe UI Variable Text", "Segoe UI", 10.5f);

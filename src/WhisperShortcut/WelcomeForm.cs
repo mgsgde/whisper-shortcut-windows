@@ -211,7 +211,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         {
             "Die Aufnahme verlässt diesen PC nie",
             "Funktioniert ohne Internet und ohne Konto",
-            $"Einmal laden, {FormatBytes(parakeetSize)}",
+            $"Einmal laden, {Core.ByteSize.German(parakeetSize)}",
         });
         _cloudCard = new ChoiceCard("", "Cloud", "Am genauesten", new[]
         {
@@ -405,7 +405,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         // ================= Einmaliger Download (Nur Diktat, Mac WelcomeDictationOnlyDownloadStep) =================
         var download = NewPage();
         download.Controls.Add(Header("\uE896", "Einmaliger Download",
-            $"WhisperShortcut braucht seine Spracherkennung auf diesem PC (etwa {FormatBytes(parakeetSize)}). Danach ist kein Internet mehr nötig."));
+            $"WhisperShortcut braucht seine Spracherkennung auf diesem PC (etwa {Core.ByteSize.German(parakeetSize)}). Danach ist kein Internet mehr nötig."));
         var downloadCard = new Card { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 18, 0, 4) };
         var downloadRow = MakeSpeechRow();
         _speechRows.Add(downloadRow);
@@ -710,23 +710,17 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         bool mine = download?.Id == "speech";
         bool installed = OfflineEngine.SpeechInstalled;
         long size = Core.OfflineCatalog.Parakeet.Files.Sum(f => f.Size);
-        string? error = download == null && _offline.LastFinished is { Error: { } e } last && last.Id == "speech" ? e : null;
+        string? error = _offline.LastFinished is { Error: { } e } last && last.Id == "speech" ? e : null;
+        var status = Core.OfflineDownloadStatus.For(installed, mine, download != null && !mine, download?.Fraction ?? 0,
+            size, error, Core.OfflineRowOptions.WelcomeTour);
         foreach (var row in _speechRows)
         {
-            row.Progress.Visible = mine;
-            row.Load.Visible = !installed || mine;
-            row.Load.Enabled = download == null || mine;
-            row.Load.Text = mine ? "Abbrechen" : "Laden";
-            if (mine)
-            {
-                int percent = (int)Math.Round(download!.Fraction * 100);
-                row.Progress.Value = Math.Clamp(percent, 0, 100) / 100f;
-                SetStatus(row.Status, $"Wird geladen … {percent} % von {FormatBytes(size)}", Tone.Secondary);
-            }
-            else if (installed) SetStatus(row.Status, $"✓ Geladen ({FormatBytes(size)} auf diesem PC)", Tone.Good);
-            else if (error != null) SetStatus(row.Status, error, Tone.Bad);
-            else if (download != null) SetStatus(row.Status, "Ein anderes Modell wird gerade geladen. Danach geht es hier weiter.", Tone.Secondary);
-            else SetStatus(row.Status, $"Noch nicht geladen, ca. {FormatBytes(size)}", Tone.Secondary);
+            row.Progress.Visible = status.ShowProgress;
+            row.Load.Visible = status.ActionVisible;
+            row.Load.Enabled = status.ActionEnabled;
+            row.Load.Text = status.ActionText;
+            if (status.ShowProgress) row.Progress.Value = status.Progress;
+            SetStatus(row.Status, status.Text, Theme.ToneOf(status.Tone));
         }
     }
 
@@ -1238,13 +1232,6 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
     {
         if (uri.StartsWith("ms-settings:", StringComparison.Ordinal)) Shell.OpenSystemSettings(uri);
         else Shell.OpenBrowser(uri);
-    }
-
-    /// <summary>"670 MB", "1,2 GB" (German decimal comma).</summary>
-    private static string FormatBytes(long bytes)
-    {
-        var de = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
-        return bytes >= 1e9 ? (bytes / 1e9).ToString("0.0", de) + " GB" : (bytes / 1e6).ToString("0", de) + " MB";
     }
 
     // ---------------- small controls ----------------
