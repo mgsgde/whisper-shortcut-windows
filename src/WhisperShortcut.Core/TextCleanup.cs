@@ -227,35 +227,40 @@ public static class TextCleanup
     private static string StripLeakedPlanning(string text, int parts)
     {
         if (!LooksLikePlanning(text)) return text;
-        if (GluedAnswerStart(text) is int cut)
+        // The notes are the leading paragraphs that start with a planning header. Nothing after them is searched for a
+        // glue point: "Termin:Montag" there belongs to the answer.
+        var notesEnd = text.Length;
+        int? nextParagraph = null;
+        var from = text.Length - text.TrimStart().Length;
+        while (BlankLine.Match(text, from) is { Success: true } gap)
         {
-            var answer = text[cut..];
-            LogPlanningDrop(text, answer, parts);
-            return answer;
+            from = gap.Index + gap.Length;
+            if (from < text.Length && LooksLikePlanning(text[from..])) continue;
+            notesEnd = gap.Index;
+            if (from < text.Length) nextParagraph = from;
+            break;
         }
-        if (AnswerAfterBlankLine(text) is { } kept)
-        {
-            LogPlanningDrop(text, kept, parts);
-            return kept;
-        }
-        return text;
+        var notes = text[..notesEnd];
+        var certain = IsCertainPlanning(notes);
+        // Not certain = one label, or only "Plan:" / "Details:": a paragraph of its own is then kept.
+        if ((GluedAnswerStart(notes, certain) ?? (certain ? nextParagraph : null)) is not int cut) return text;
+        var answer = text[cut..];
+        LogPlanningDrop(text, answer, parts);
+        return answer;
     }
 
-    private static string? AnswerAfterBlankLine(string text)
+    private static readonly Regex BlankLine = new(@"\r?\n[ \t]*\r?\n\s*", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Stricter than the Mac, because the answer replaces the selection and a doctor's note also starts with "Plan: MRT ...".
+    /// Certain: the notes start with "The user ...", or have two header lines, not only the German words Plan and Details.
+    /// </summary>
+    private static bool IsCertainPlanning(string notes)
     {
-        // One agent reply is a single string: planning paragraphs, a blank line, then the answer.
-        // Separate response parts take the branch above. One paragraph with no glue stays whole
-        // (`Formatting: keep this whole note.`).
-        var paragraphs = text.Split("\n\n").Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
-        if (paragraphs.Count < 2 || !LooksLikePlanning(paragraphs[0])) return null;
-        var start = paragraphs.FindIndex(p => !LooksLikePlanning(p));
-        if (start <= 0) return null;
-        // Stricter than the Mac: "Plan: MRT, Kontrolle in zwei Wochen." is also how a doctor's note starts, and the
-        // answer replaces the selection. One label alone is no proof of a leak; "The user ..." or two header lines are.
-        if (!paragraphs[0].TrimStart().StartsWith("The user ", StringComparison.Ordinal)
-            && paragraphs.Take(start).SelectMany(p => p.Split('\n')).Count(l => IsPlanningHeaderLine(l.Trim())) < 2)
-            return null;
-        return string.Join("\n\n", paragraphs.Skip(start));
+        if (notes.TrimStart().StartsWith("The user ", StringComparison.Ordinal)) return true;
+        var headers = notes.Split('\n').Select(l => l.Trim()).Where(IsPlanningHeaderLine).ToList();
+        return headers.Count >= 2 && headers.Any(h => !h.StartsWith("Plan:", StringComparison.OrdinalIgnoreCase)
+            && !h.StartsWith("Details:", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsPlanningHeaderLine(string trimmedLine) =>
@@ -285,57 +290,26 @@ public static class TextCleanup
     }
 
     /// <summary>
-    /// Start of the last planning header line: a known label line, or the first non-empty line
-    /// when it starts with "The user ".
-    /// </summary>
-    private static int? LastPlanningLineStart(string text)
-    {
-        int? anchor = null;
-        var isFirstNonEmpty = true;
-        var lineStart = 0;
-        while (true)
-        {
-            var lineEnd = text.IndexOf('\n', lineStart);
-            if (lineEnd < 0) lineEnd = text.Length;
-            var trimmed = text[lineStart..lineEnd].Trim();
-            if (trimmed.Length > 0)
-            {
-                if (IsPlanningLabelLine(trimmed)
-                    || (isFirstNonEmpty && trimmed.StartsWith("The user ", StringComparison.Ordinal)))
-                    anchor = lineStart;
-                isFirstNonEmpty = false;
-            }
-            if (lineEnd == text.Length) break;
-            lineStart = lineEnd + 1;
-        }
-        return anchor;
-    }
-
-    /// <summary>
     /// Index of the uppercase letter that starts the answer, where punctuation is glued to it. The word before
     /// the punctuation must be at least 3 characters and end in a lowercase letter or digit, so "U.S.",
     /// "Dr.Meyer" and similar abbreviations never cut a real answer (Mac #538).
     /// </summary>
-    private static int? GluedAnswerStart(string text)
+    private static int? GluedAnswerStart(string notes, bool certain)
     {
-        var anchor = LastPlanningLineStart(text);
-        if (anchor is not int index) return null;
-        while (index < text.Length - 1)
-        {
-            if (GluePunctuation.Contains(text[index]) && char.IsUpper(text[index + 1])
-                && IsGlueWord(text, anchor: (int)anchor, punctuation: index))
-                return index + 1;
-            index++;
-        }
+        // The first glue point: a later one could sit inside the answer. ":" and ")" are too common in real text
+        // ("Termin:Montag") to count without certain planning notes.
+        var punctuation = certain ? GluePunctuation : ".!?";
+        for (var i = 0; i < notes.Length - 1; i++)
+            if (punctuation.Contains(notes[i]) && char.IsUpper(notes[i + 1]) && IsGlueWord(notes, i)) return i + 1;
         return null;
     }
 
-    private static bool IsGlueWord(string text, int anchor, int punctuation)
+    private static bool IsGlueWord(string text, int punctuation)
     {
         var count = 0;
         var cursor = punctuation;
         char? last = null;
-        while (cursor > anchor)
+        while (cursor > 0)
         {
             var c = text[cursor - 1];
             if (!char.IsLetterOrDigit(c)) break;

@@ -234,6 +234,23 @@ public class LeakedThoughtStripTests
     public void ASingleLabelIsARealAnswerAndStaysWhole(string answer) =>
         Assert.Equal(answer, TextCleanup.NormalizeReply(answer));
 
+    [Theory]
+    [InlineData("Plan: Kontrolle in zwei Wochen.\n\nTermin:Montag 10 Uhr")] // the glue point sits in the answer
+    [InlineData("Plan: Kontrolle in zwei Wochen.\nTermin:Montag 10 Uhr")]
+    [InlineData("Plan: MRT der LWS.\nDetails: siehe Befund.\n\nMit freundlichen Grüßen")] // both are German headings too
+    [InlineData("Details: siehe Befund.\n\nPlan: MRT der LWS.\n\nTermin:Montag 10 Uhr")]
+    public void GermanPlanAndDetailsHeadingsNeverCostText(string answer) =>
+        Assert.Equal(answer, TextCleanup.NormalizeReply(answer));
+
+    [Fact]
+    public void ALeakIsCutBeforeTheAnswerNotInsideIt()
+    {
+        Assert.Equal("Termin:Montag 10 Uhr",
+            TextCleanup.NormalizeReply("Plan: greet.\nTask: short.\n\nTermin:Montag 10 Uhr"));
+        Assert.Equal("Befund unauffällig.\n\nPlan: MRT\n\nViele Grüße",
+            TextCleanup.NormalizeReply("Task: rewrite the note.Befund unauffällig.\n\nPlan: MRT\n\nViele Grüße"));
+    }
+
     [Fact]
     public void ExampleBSeparatedByBlankLineKeepsTheEmail() =>
         Assert.Equal(ExampleBAnswer.Replace("\r\n", "\n"),
