@@ -97,6 +97,41 @@ public sealed class WelcomeWindowTests : IDisposable
         });
     }
 
+    /// <summary>Esc or a failed run ends the dictation without a result: „Hört zu …“ and „Diktat beenden“ must go (device test 2026-12-22).</summary>
+    [Fact]
+    public void TryIt_DictationEndsWithoutResult_ShowsWaitingAgain()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenTour();
+            form.ShowStepForTests(Core.WelcomeStep.TryIt);
+            Application.DoEvents();
+            form.ShowTryListening();
+            Assert.StartsWith("Hört zu", form.TryStatusForTests);
+            Assert.Equal("Diktat beenden", form.TryByClickForTests);
+
+            form.EndTryListening();
+            Assert.StartsWith("Wartet auf dein Diktat", form.TryStatusForTests);
+            Assert.Equal("Lieber per Klick testen", form.TryByClickForTests);
+        });
+    }
+
+    /// <summary>The idle refresh after a finished dictation must not wipe its result.</summary>
+    [Fact]
+    public void TryIt_ResultStaysWhenTheAppGoesIdle()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenTour();
+            form.ShowStepForTests(Core.WelcomeStep.TryIt);
+            Application.DoEvents();
+            form.ShowTryListening();
+            form.ShowTryResult("Hallo Welt.");
+            form.EndTryListening();
+            Assert.StartsWith("✓ Es funktioniert", form.TryStatusForTests);
+        });
+    }
+
     private WelcomeForm OpenTour() => OpenTour(out _);
 
     private WelcomeForm OpenTour(out Core.Settings settings, Func<bool>? busy = null, Action<Core.Settings>? configure = null)
