@@ -179,7 +179,11 @@ public sealed class LocalLlmClient
                     }
                     var fr = choice?["finish_reason"];
                     if (fr != null && fr.GetValueKind() != System.Text.Json.JsonValueKind.Null)
+                    {
+                        // The answer is complete. Waiting for [DONE] could lose it to the idle limit.
                         finishReason = fr.GetValue<string>();
+                        finished = true;
+                    }
                 }
             }
             catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException or InvalidOperationException)

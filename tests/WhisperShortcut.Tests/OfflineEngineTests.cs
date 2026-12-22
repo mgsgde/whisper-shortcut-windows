@@ -343,11 +343,29 @@ public class LocalLlmTests
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "the idle limit must fire, not the total cap");
     }
 
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("length")]
+    public async Task FinishReason_EndsTheAnswer_EvenWhenTheStreamStaysOpen(string finish)
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            await Send(s, Chunk("Hallo") + Chunk(null, finish), ct);
+            await Task.Delay(Timeout.Infinite, ct); // no [DONE], no end of the connection
+        });
+        c.IdleTimeout = TimeSpan.FromSeconds(3);
+        var answer = c.CompleteAsync(Url, "s", "u", CancellationToken.None);
+        if (finish == "stop")
+            Assert.Equal("Hallo", await answer);
+        else
+            Assert.Contains("zu lang", (await Assert.ThrowsAsync<LocalLlmException>(() => answer)).Message);
+    }
+
     [Fact]
     public async Task UsageChunkWithEmptyChoices_IsIgnored()
     {
         var (c, h) = Make();
-        h.Responses.Enqueue((HttpStatusCode.OK, Chunk("Hallo", "stop") + "data: {\"choices\":[],\"usage\":{}}\n\ndata: [DONE]\n\n"));
+        h.Responses.Enqueue((HttpStatusCode.OK, Chunk("Hal") + "data: {\"choices\":[],\"usage\":{}}\n\n" + Chunk("lo", "stop") + "data: [DONE]\n\n"));
         Assert.Equal("Hallo", await c.CompleteAsync(Url, "s", "u", CancellationToken.None));
     }
 
