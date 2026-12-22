@@ -73,7 +73,7 @@ internal sealed class MeetingController : IDisposable
         _suspendHotkeys = suspendHotkeys;
         _fakeAudio = fakeAudio;
 
-        _startStop = new ToolStripMenuItem("Meeting starten", null, (_, _) => Toggle()) { Font = new Font(SystemFonts.MenuFont!, FontStyle.Bold) };
+        _startStop = new ToolStripMenuItem("Meeting-Transkription starten", null, (_, _) => Toggle()) { Font = new Font(SystemFonts.MenuFont!, FontStyle.Bold) };
         _modeAuto = new ToolStripMenuItem("Automatisch (Kopfhörer: mit PC-Ton)", null, (_, _) => SetMode(Core.MeetingAudioPreference.Automatic));
         _modeMix = new ToolStripMenuItem("Mikrofon + PC-Ton", null, (_, _) => SetMode(Core.MeetingAudioPreference.MicrophoneAndSystem));
         _modeMic = new ToolStripMenuItem("Nur Mikrofon", null, (_, _) => SetMode(Core.MeetingAudioPreference.MicrophoneOnly));
@@ -104,7 +104,7 @@ internal sealed class MeetingController : IDisposable
     /// <summary>The one meeting store. The chat window reads the same instance and listens for <see cref="Core.MeetingStore.Changed"/>.</summary>
     public Core.MeetingStore Store => _store;
 
-    /// <summary>Hotkey and "Meeting starten / beenden".</summary>
+    /// <summary>Hotkey and "Meeting-Transkription starten / beenden".</summary>
     public void Toggle()
     {
         if (_stopping) return;
@@ -437,7 +437,7 @@ internal sealed class MeetingController : IDisposable
     private void RefreshMenu()
     {
         bool active = _session != null;
-        _startStop.Text = _stopping ? "Meeting wird abgeschlossen …" : active ? "Meeting beenden" : "Meeting starten";
+        _startStop.Text = _stopping ? "Meeting wird abgeschlossen …" : active ? "Meeting-Transkription beenden" : "Meeting-Transkription starten"; // Mac wording
         if (!string.IsNullOrEmpty(_settings.Key(Core.HotkeyAction.Meeting)) && !_stopping) _startStop.Text += $"  ({Hotkey.Display(_settings.Key(Core.HotkeyAction.Meeting))})";
         _startStop.Enabled = !_stopping;
         var preference = Core.MeetingAudioRouting.Parse(_settings.MeetingAudioMode);
