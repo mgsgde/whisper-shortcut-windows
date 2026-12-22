@@ -62,6 +62,9 @@ internal sealed class OfflineEngine : IDisposable
 
     private static string UnsupportedCpuMarker => Path.Combine(Core.OfflineCatalog.Root, "llm-unsupported-cpu.txt");
 
+    /// <summary>Remembers that the GPU start failed, so the next start goes to the CPU at once.</summary>
+    private static Core.LlmGpuFallbackMarker GpuFallbackMarker => new(Path.Combine(Core.OfflineCatalog.Root, "llm-gpu-fallback.txt"));
+
     public static bool LlmInstalled(Core.LocalLlm llm) =>
         Core.ModelDownloader.IsInstalled(llm.Component)
         && Core.ModelDownloader.IsInstalled(Core.OfflineCatalog.LlamaServer(Arch));
@@ -251,12 +254,25 @@ internal sealed class OfflineEngine : IDisposable
         }
         catch (Core.LocalLlmException e)
         {
-            // Give the process a moment to report its exit code; it dies while answering.
-            await Task.Delay(500, CancellationToken.None).ConfigureAwait(false);
-            if (!server.CrashedOnUnsupportedCpu) throw;
-            RememberUnsupportedCpu();
-            throw new Core.LocalLlmException(Core.LlamaServerHost.UnsupportedCpuMessage, e);
+            // Give the process a moment to report its exit code; it dies while answering. A lost connection makes that likely.
+            var lostConnection = e.InnerException is HttpRequestException or IOException;
+            await server.WaitForExitAsync(TimeSpan.FromMilliseconds(lostConnection ? 3000 : 500)).ConfigureAwait(false);
+            if (server.CrashedOnUnsupportedCpu)
+            {
+                RememberUnsupportedCpu();
+                throw new Core.LocalLlmException(Core.LlamaServerHost.UnsupportedCpuMessage, e);
+            }
+            // Only a dead GPU process counts. A connection error with a running server stays an ordinary error.
+            if (!server.SwitchToCpuIfCrashed(baseUrl)) throw;
         }
+        // The GPU server died under this request: start on CPU and ask once more.
+        ct.ThrowIfCancellationRequested();
+        server = await EnsureServerAsync(ct).ConfigureAwait(false);
+        server.MarkUsed();
+        baseUrl = server.BaseUrl ?? throw new Core.LocalLlmException("Das Sprachmodell wurde beendet. Bitte noch einmal versuchen.");
+        var retried = await _llm.CompleteAsync(baseUrl, systemPrompt, userText, ct, maxTokens, deadline).ConfigureAwait(false);
+        server.MarkUsed();
+        return retried;
     }
 
     private static void RememberUnsupportedCpu()
@@ -413,7 +429,13 @@ internal sealed class OfflineEngine : IDisposable
                 {
                     var exe = Core.OfflineCatalog.LlamaServerExe(Arch);
                     PlaceVcRuntime(Path.GetDirectoryName(exe)!);
-                    _server = new Core.LlamaServerHost(exe, llm.GgufPath, _job.Assign);
+                    var file = Path.GetFileName(llm.GgufPath);
+                    var version = UpdateService.CurrentVersion;
+                    var remembered = GpuFallbackMarker.Matches(version, file);
+                    _server = new Core.LlamaServerHost(exe, llm.GgufPath, _job.Assign,
+                        remembered ? Core.LlamaStartMode.Cpu : Core.LlamaStartMode.Auto,
+                        remembered ? Core.LlamaStartReason.Remembered : Core.LlamaStartReason.Default,
+                        () => GpuFallbackMarker.Write(version, file));
                     _serverModelId = llm.Id;
                 }
                 server = _server;
