@@ -6,7 +6,7 @@ Settings → Allgemein → Daten & Zurücksetzen → „Einstellungen exportiere
 
 ## File
 
-UTF-8 JSON, extension `.whispershortcut.json`, suggested name `WhisperShortcut-Einstellungen-YYYY-MM-DD.whispershortcut.json`.
+UTF-8 JSON with LF line endings, extension `.whispershortcut.json`, suggested name `WhisperShortcut-Einstellungen-YYYY-MM-DD.whispershortcut.json`.
 
 ```json
 {

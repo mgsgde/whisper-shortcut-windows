@@ -47,6 +47,8 @@ public static class SettingsTransfer
     private static readonly JsonSerializerOptions ExportJson = new()
     {
         WriteIndented = true,
+        // WHY: the default is Environment.NewLine (CRLF on Windows); the format is shared with the Mac app and uses LF.
+        NewLine = "\n",
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
