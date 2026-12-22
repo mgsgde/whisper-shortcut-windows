@@ -21,7 +21,7 @@ internal sealed class MeetingHotkeyDialog : Form
         return dialog._result;
     }
 
-    private readonly KeyBox _box;
+    private readonly HotkeyBox _box;
     private readonly ThemedLabel _error;
     private readonly IReadOnlyCollection<(string Owner, string Key)> _taken;
     private string? _result;
@@ -54,7 +54,7 @@ internal sealed class MeetingHotkeyDialog : Form
             Text = "Startet ein Meeting und beendet es wieder. Ohne Kürzel geht das über das Symbol unten rechts → Meeting.",
             AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(0, 0, 0, 14),
         });
-        _box = new KeyBox(current) { Width = 220, AccessibleName = "Tastenkürzel Meeting" };
+        _box = new HotkeyBox(current, inDialog: true) { Width = 220, AccessibleName = "Tastenkürzel Meeting", PlaceholderText = "Tasten drücken …" };
         root.Controls.Add(new FieldFrame(_box) { Width = 220, Dock = DockStyle.None, Margin = new Padding(0, 0, 0, 6) });
         _error = new ThemedLabel { AutoSize = true, MaximumSize = new Size(420, 0), Tone = Tone.Bad, Margin = new Padding(0, 0, 0, 14), Text = "" };
         root.Controls.Add(_error);
@@ -70,6 +70,7 @@ internal sealed class MeetingHotkeyDialog : Form
         root.Controls.Add(buttons);
 
         Controls.Add(root);
+        AcceptButton = save;
         CancelButton = cancel;
         ResumeLayout(true);
 
@@ -97,86 +98,5 @@ internal sealed class MeetingHotkeyDialog : Form
         }
         _result = key.ToString();
         Close();
-    }
-
-    /// <summary>
-    /// Two of Ctrl/Alt/Shift, one of them Ctrl or Alt, or Alt+digit; not Ctrl+Alt alone (AltGr on German
-    /// keyboards). Same rule as the settings window's hotkey fields (<see cref="Core.HotkeyText.IsSafe"/>).
-    /// </summary>
-    private static bool IsSafe(Hotkey hotkey) => hotkey.IsSafe;
-
-    /// <summary>Text box that records a key combination instead of text (like the settings window's).</summary>
-    private sealed class KeyBox : TextBox
-    {
-        public string Value { get; private set; }
-
-        public KeyBox(string stored)
-        {
-            Value = stored;
-            Text = stored.Length == 0 ? "" : Hotkey.Display(stored);
-            PlaceholderText = "Tasten drücken …";
-            ReadOnly = true;
-            ShortcutsEnabled = false;
-            TextAlign = HorizontalAlignment.Center;
-        }
-
-        protected override bool IsInputKey(Keys keyData) => true;
-
-        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
-        {
-            if (Focused && (keyData & Keys.Alt) != 0)
-            {
-                Apply(keyData & Keys.KeyCode, keyData & Keys.Modifiers);
-                return true;
-            }
-            return base.ProcessCmdKey(ref msg, keyData);
-        }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            e.SuppressKeyPress = true;
-            e.Handled = true;
-            if (e.KeyCode == Keys.Escape && e.Modifiers == Keys.None)
-            {
-                FindForm()?.Close();
-                return;
-            }
-            if (e.KeyCode == Keys.Enter && e.Modifiers == Keys.None)
-            {
-                (FindForm() as MeetingHotkeyDialog)?.Save();
-                return;
-            }
-            if (e.KeyCode == Keys.Tab && e.Modifiers is Keys.None or Keys.Shift)
-            {
-                FindForm()?.SelectNextControl(this, e.Modifiers == Keys.None, true, true, true);
-                return;
-            }
-            Apply(e.KeyCode, e.Modifiers);
-        }
-
-        protected override void OnKeyUp(KeyEventArgs e)
-        {
-            if (Text.EndsWith('+')) Text = Value.Length == 0 ? "" : Hotkey.Display(Value);
-        }
-
-        private void Apply(Keys key, Keys modifiers)
-        {
-            var prefix = (modifiers.HasFlag(Keys.Control) ? "Strg+" : "") + (modifiers.HasFlag(Keys.Alt) ? "Alt+" : "")
-                + (modifiers.HasFlag(Keys.Shift) ? "Umschalt+" : "");
-            if (key is Keys.ControlKey or Keys.Menu or Keys.ShiftKey or Keys.LWin or Keys.RWin or Keys.None)
-            {
-                Text = prefix;
-                return;
-            }
-            var stored = (modifiers.HasFlag(Keys.Control) ? "Ctrl+" : "") + (modifiers.HasFlag(Keys.Alt) ? "Alt+" : "")
-                + (modifiers.HasFlag(Keys.Shift) ? "Shift+" : "") + key;
-            if (!Hotkey.TryParse(stored, out var parsed) || !IsSafe(parsed))
-            {
-                Text = "Bitte Strg+Umschalt+… verwenden";
-                return;
-            }
-            Value = parsed.ToString();
-            Text = parsed.ToDisplayString();
-        }
     }
 }
