@@ -30,35 +30,38 @@ public static class SpokenPunctuation
     private const RegexOptions Opts = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
     /// <summary>
-    /// Folded (GlossaryDocument.fold) single words the rules below turn into layout or marks.
-    /// Mirrors the spoken words in the rules; a glossary boost must never rewrite one of them.
-    /// Keep in sync when a rule gains a word.
+    /// The spoken spellings, one place: every rule that listens for a command interpolates its fragment, so a
+    /// new mishearing is added once. Rule-specific lookarounds and word boundaries stay in the rules.
     /// </summary>
-    public static readonly IReadOnlySet<string> CommandWords = new HashSet<string>(StringComparer.Ordinal)
+    internal static class Said
     {
-        "doppelpunkt", "doppelgun", "komma", "punkt", "fragezeichen", "ausrufezeichen", "schragstrich",
-        "schraegstrich", "schreckstrich", "semikolon", "strichpunkt", "punktchen", "puenktchen",
-        "auslassungspunkte", "absatz", "zeile", "klammer", "klammerauf", "klammerzu",
-        "neuzeile", "neuezeile",
-    };
+        // "Doppel Punkt" / "Doppel-Punkt" are the command split or hyphenated by Parakeet; "Doppelgun" is its
+        // mishearing of the same command (Mac #453).
+        public const string Colon = @"doppel[ \t-]?(?:punkt|gun)";
+        public const string Paragraph = @"neu(?:e[rn]?)?[ \t]*absatz";
+        public const string Line = @"neu(?:e[ \t]*)?zeile";
+        public const string Slash = @"schr(?:ä|ae|e)(?:g|ck)[ \t-]?strich";
+        public const string ParenOpen = @"klammer[ \t-]*auf";
+        public const string ParenClose = @"klammer[ \t-]*zu";
+    }
 
     /// <summary>
     /// "Klammer auf", also glued or hyphenated ("Klammerauf", "Klammer-auf"). An article right after
     /// it is the noun ("eine Klammer auf die Wunde"), not the command.
     /// </summary>
     private const string OpeningParenGuarded =
-        @"\bklammer[ \t-]*auf\b(?![ \t,.;]*(?:die|der|den|dem|das|eine|einen|einer|einem)\b)";
+        $@"\b{Said.ParenOpen}\b(?![ \t,.;]*(?:die|der|den|dem|das|eine|einen|einer|einem)\b)";
 
     /// <summary>
     /// In "Only when spoken" a "Klammer zu" in the same text proves "Klammer auf" is the command,
     /// whatever article follows ("Klammer auf die Laborwerte … Klammer zu").
     /// </summary>
-    private const string OpeningParenPlain = @"\bklammer[ \t-]*auf\b";
+    private const string OpeningParenPlain = $@"\b{Said.ParenOpen}\b";
 
-    private const string ClosingParen = @"\bklammer[ \t-]*zu\b";
+    private const string ClosingParen = $@"\b{Said.ParenClose}\b";
 
     private static readonly Regex ParenPairRegex = new(
-        @"\bklammer[ \t-]*auf\b[\s\S]*\bklammer[ \t-]*zu\b", Opts);
+        $@"\b{Said.ParenOpen}\b[\s\S]*\b{Said.ParenClose}\b", Opts);
 
     private sealed record Rule(Regex Regex, string Template);
 
@@ -105,14 +108,15 @@ public static class SpokenPunctuation
             // ("Befund: Doppelpunkt Druckschmerz", "Anamnese:\nDoppelpunkt Patientin"). Drop the word only.
             // "Doppel Punkt" and "Doppel-Punkt" are the same command split or hyphenated by Parakeet.
             // "Doppelgun" is Parakeet's mishearing of the same command (Mac #453).
-            MakeRule(@"(:[ \t]*\n?[ \t]*)\bdoppel[ \t-]?(?:punkt|gun)\b[ \t,.;:]*", "$1"),
+            MakeRule($@"(:[ \t]*\n?[ \t]*)\b{Said.Colon}\b[ \t,.;:]*", "$1"),
             // "Anamnese Doppelpunkt Patient" / "Befund, Doppelpunkt. Inspektion" -> "Befund: Inspektion".
             // Eats the punctuation the ASR put around the words on both sides. Inflections
             // ("Doppelpunkte") stay: the word boundary after "punkt" fails.
-            MakeRule(@"[ \t,.;]*\bdoppel[ \t-]?(?:punkt|gun)\b[ \t,.;:]*", ": "),
+            MakeRule($@"[ \t,.;]*\b{Said.Colon}\b[ \t,.;:]*", ": "),
             // Parakeet sometimes glues the command onto the next word ("Befund Doppelpunktdruckschmerz").
             // The following word's first letter is upper-cased afterwards (CapitalizeAfterGluedColon).
             // Inflections of the noun itself ("Doppelpunkte", "-en", "-es", "-s") are left alone.
+            // Not Said.Colon: a glued "gun" ("Doppelgunx") is not a command.
             MakeRule(@"[ \t,.;]*\bdoppel[ \t-]?punkt(?!(?:e|en|es|s)\b|setzung|zeichen|taste|symbol)(?=\p{L})", ": \u0001"),
             // "(" keeps one space before it and none after, except at the start of the text or a line.
             // Stray ASR commas and periods around the words go.
@@ -127,27 +131,27 @@ public static class SpokenPunctuation
             // "Neuerabsatz" / "Neuenabsatz" / "Neueabsatz" / "Neuabsatz" are the glued forms (no space).
             // "Neue Absatz" (no -r or -n) is the same command.
             // With token timing a leftover comma was spoken ("Herren, neuer Absatz"): it stays, as ",\n\n".
-            MakeRule(@"[ \t]*,[ \t]*\bneu(?:e[rn]?)?[ \t]*absatz\b[ \t,.;:!?]*", timed ? ",\n\n" : ".\n\n"),
+            MakeRule($@"[ \t]*,[ \t]*\b{Said.Paragraph}\b[ \t,.;:!?]*", timed ? ",\n\n" : ".\n\n"),
             // The model already ended the sentence ("Anamnese. Neuer Absatz, die Klägerin"): the next word
             // starts the new paragraph or line, so it gets a capital (marker, CapitalizeAfterGluedColon).
             // "Neuzeile" / "Neuezeile" are "neue Zeile" glued into one word. "Neuzeilen" does not match.
-            MakeRule(@"(?<=[.!?])[ \t]*\bneu(?:e[rn]?)?[ \t]*absatz\b[ \t,.;:!?]*", "\n\n\u0001"),
-            MakeRule($@"(?<=[.!?])[ \t]*{zeile}\bneu(?:e[ \t]*)?zeile\b[ \t,.;:!?]*", "\n\u0001"),
+            MakeRule($@"(?<=[.!?])[ \t]*\b{Said.Paragraph}\b[ \t,.;:!?]*", "\n\n\u0001"),
+            MakeRule($@"(?<=[.!?])[ \t]*{zeile}\b{Said.Line}\b[ \t,.;:!?]*", "\n\u0001"),
             // Paragraph break without a sentence mark before it. The next word still starts the new
             // paragraph, so it gets a capital too.
-            MakeRule(@"[ \t,;]*\bneu(?:e[rn]?)?[ \t]*absatz\b[ \t,.;:!?]*", "\n\n\u0001"),
+            MakeRule($@"[ \t,;]*\b{Said.Paragraph}\b[ \t,.;:!?]*", "\n\n\u0001"),
             // A comma or semicolon before "neue Zeile" is the pause Parakeet wrote. Eating it stops
             // "Befund, neue Zeile Inspektion" from staying "Befund,\nInspektion". No capital marker.
             // With token timing the comma was spoken ("Müller, neue Zeile vielen Dank"), so it stays.
             timed
-                ? MakeRule($@"[ \t]*,[ \t,;]*{zeile}\bneu(?:e[ \t]*)?zeile\b[ \t,.;:!?]*", ",\n")
-                : MakeRule($@"[ \t]*[,;][ \t,;]*{zeile}\bneu(?:e[ \t]*)?zeile\b[ \t,.;:!?]*", "\n"),
+                ? MakeRule($@"[ \t]*,[ \t,;]*{zeile}\b{Said.Line}\b[ \t,.;:!?]*", ",\n")
+                : MakeRule($@"[ \t]*[,;][ \t,;]*{zeile}\b{Said.Line}\b[ \t,.;:!?]*", "\n"),
             // Line break without a sentence mark or a pause comma before it. The next word starts the
             // new line, so it gets a capital.
-            MakeRule($@"[ \t;]*{zeile}\bneu(?:e[ \t]*)?zeile\b[ \t,.;:!?]*", "\n\u0001"),
+            MakeRule($@"[ \t;]*{zeile}\b{Said.Line}\b[ \t,.;:!?]*", "\n\u0001"),
             // Parakeet glues this one onto the next word too ("neue Zeileinspektion", "Neuzeileinspektion").
             // "neue Zeilen…" is left alone: the "n" is the plural or a compound, said literally.
-            MakeRule($@"[ \t,;]*{zeile}\bneu(?:e[ \t]*)?zeile(?!n)(?=\p{{L}})", "\n\u0001"),
+            MakeRule($@"[ \t,;]*{zeile}\b{Said.Line}(?!n)(?=\p{{L}})", "\n\u0001"),
         ];
     }
 
@@ -229,17 +233,17 @@ public static class SpokenPunctuation
         // Dictate Prompt instructions, the word is an ordinary noun.
         // Parakeet also hyphen-joins the word to neighbouring numbers ("6-Schrägstrich-25"): the hyphens
         // go with it. A number glued on both sides ("6Schrägstrich25") is a slash too.
-        MakeRule(@"[ \t,;-]*\bschr(?:ä|ae|e)(?:g|ck)[ \t-]?strich\b[ \t,.;-]*", "/"),
-        MakeRule(@"(?<=\d)schr(?:ä|ae|e)(?:g|ck)[ \t-]?strich(?=\d)", "/"),
-        MakeRule(@"[ \t,;]*\bschr(?:ä|ae|e)(?:g|ck)[ \t-]?strich(?!(?:e|en|es|s)\b)(?=\p{L})", "/"),
+        MakeRule($@"[ \t,;-]*\b{Said.Slash}\b[ \t,.;-]*", "/"),
+        MakeRule($@"(?<=\d){Said.Slash}(?=\d)", "/"),
+        MakeRule($@"[ \t,;]*\b{Said.Slash}(?!(?:e|en|es|s)\b)(?=\p{{L}})", "/"),
         // Parakeet glues the word onto the word before it: "Arbeitsmarktschrägstrich im ADL" ->
         // "Arbeitsmarkt/im ADL". Needs a letter directly before, so it never overlaps the rules above.
-        MakeRule(@"(?<=\p{L})schr(?:ä|ae|e)(?:g|ck)[ \t-]?strich\b[ \t,.;]*", "/"),
+        MakeRule($@"(?<=\p{{L}}){Said.Slash}\b[ \t,.;]*", "/"),
         // Glued on both sides ("Arbeitsmarktschrägstrichbewegung" -> "Arbeitsmarkt/Bewegung"). Parakeet
         // wrote the right part lower-case only because it was one word with the rest; it starts a
         // word of its own now, so it gets a capital (marker). Case is not guessed anywhere else: a
         // glued right part with a space on the left keeps its letters.
-        MakeRule(@"(?<=\p{L})schr(?:ä|ae|e)(?:g|ck)[ \t-]?strich(?!(?:e|en|es|s)\b)(?=\p{L})", "/\u0001"),
+        MakeRule($@"(?<=\p{{L}}){Said.Slash}(?!(?:e|en|es|s)\b)(?=\p{{L}})", "/\u0001"),
         // "3 Komma 5 cm" -> "3,5 cm": a decimal comma, no spaces. Must run before the plain "Komma" rule.
         // Only a single pair: "3 Komma 5 Komma 4" is a list and gets plain commas below. The same pair
         // said in words ("zwei Komma fünf" -> "2,5") is DecimalCommaBetweenNumberWords in Apply:
@@ -482,7 +486,7 @@ public static class SpokenPunctuation
     // Case-sensitive on purpose: an all-caps prefix is 1–4 letters ("LWK4-5"); "abc4-5" stays.
     private const RegexOptions SlashOpts = RegexOptions.CultureInvariant;
     private static readonly Regex SlashBetweenNumberWordsRegex = new(
-        @"\b(\p{L}+)[ \t-]*\bschr(?:ä|ae|e)(?:g|ck)[ \t-]?strich\b[ \t-]*(\p{L}+)\b", Opts);
+        $@"\b(\p{{L}}+)[ \t-]*\b{Said.Slash}\b[ \t-]*(\p{{L}}+)\b", Opts);
     private static readonly Regex DigitHyphenChainRegex = new(
         @"(?:(?<![\p{L}\d])|(?<=(?<!\p{L})\p{Lu}{1,4}))\d+(?:[ ]?[-–−][ ]?\d+)+(?![\p{L}\d])", SlashOpts);
     private static readonly Regex IsoDateRegex = new(@"^\d{4}-\d{2}-\d{2}$", SlashOpts);

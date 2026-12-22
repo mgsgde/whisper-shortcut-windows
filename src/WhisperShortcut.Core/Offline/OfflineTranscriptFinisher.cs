@@ -58,7 +58,7 @@ public static class OfflineTranscriptFinisher
     // that is only "Doppelpunkt"), which turned the colon into "Oh:". "Oh" stays a real word
     // everywhere else; it goes only at the start of a piece, right before a spoken colon.
     private static readonly Regex LeadingOhRegex = new(
-        @"^[ \t]*oh[,.]?[ \t]+(?=doppel[ \t-]?(?:punkt|gun)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        $@"^[ \t]*oh[,.]?[ \t]+(?={SpokenPunctuation.Said.Colon}\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex FillerSpaceRun = new(@"[ \t]{2,}");
 
