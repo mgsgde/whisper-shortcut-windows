@@ -62,7 +62,7 @@ internal sealed partial class TrayApp
                 selection == null ? null : Core.FeedbackLinks.Truncated(selection, 500), response,
                 ReportModel(_settings.Prompt, _settings.OfflineLlmId), engine.ToString(), _rec.Current?.Shot != null,
                 HistoryFor(selection)?.Count ?? 0, _rec.Current?.QuickAction,
-                FrontApp: FocusedTextContext.ProcessName(_rec.Current?.PasteTarget ?? IntPtr.Zero)));
+                FrontApp: ForegroundWindow.ProcessName(_rec.Current?.PasteTarget ?? IntPtr.Zero)));
         }
         catch (Exception e)
         {
