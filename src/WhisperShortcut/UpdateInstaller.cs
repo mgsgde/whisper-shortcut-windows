@@ -107,11 +107,10 @@ internal static class UpdateInstaller
             return 1;
         }
         string self = Environment.ProcessPath!;
-        string old = targetExe + ".old";
+        string old = Core.UpdateInstallPath.FreeOldPath(targetExe);
         bool moved = false;
         try
         {
-            try { if (File.Exists(old)) File.Delete(old); } catch (Exception) { }
             for (int attempt = 1; ; attempt++)
             {
                 try { File.Move(targetExe, old); moved = true; break; }
@@ -136,7 +135,7 @@ internal static class UpdateInstaller
     /// <summary>Best effort: removes the old exe and the staging folder after a start. Never throws.</summary>
     public static void CleanupAfterStart()
     {
-        try { File.Delete(CurrentExe + ".old"); } catch (Exception) { }
+        Core.UpdateInstallPath.DeleteOldCopies(CurrentExe);
         try { if (Directory.Exists(StagingDir)) Directory.Delete(StagingDir, recursive: true); } catch (Exception) { }
     }
 }
