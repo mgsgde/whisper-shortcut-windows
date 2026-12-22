@@ -82,27 +82,48 @@ public static class CaptureWatchdog
 /// <summary>Helpers for WAV bytes.</summary>
 public static class Wav
 {
-    /// <summary>Encodes mono 16-bit samples as a standalone WAV (44-byte PCM header), same layout as the chunker's pieces.</summary>
+    /// <summary>Bytes in front of the PCM of every WAV this app writes.</summary>
+    public const int HeaderBytes = 44;
+
+    /// <summary>
+    /// The one 44-byte PCM header writer (16-bit, RIFF/data sizes from <paramref name="pcmBytes"/>): each piece
+    /// must stand alone, so no copied source header and none of a recorder's extra chunks (fact, LIST).
+    /// </summary>
+    public static void WriteHeader(Span<byte> dest44, int sampleRate, int channels, int pcmBytes)
+    {
+        var blockAlign = channels * 2;
+        "RIFF"u8.CopyTo(dest44);
+        BinaryPrimitives.WriteInt32LittleEndian(dest44[4..], 36 + pcmBytes);
+        "WAVEfmt "u8.CopyTo(dest44[8..]);
+        BinaryPrimitives.WriteInt32LittleEndian(dest44[16..], 16);
+        BinaryPrimitives.WriteInt16LittleEndian(dest44[20..], 1);
+        BinaryPrimitives.WriteInt16LittleEndian(dest44[22..], (short)channels);
+        BinaryPrimitives.WriteInt32LittleEndian(dest44[24..], sampleRate);
+        BinaryPrimitives.WriteInt32LittleEndian(dest44[28..], sampleRate * blockAlign);
+        BinaryPrimitives.WriteInt16LittleEndian(dest44[32..], (short)blockAlign);
+        BinaryPrimitives.WriteInt16LittleEndian(dest44[34..], 16);
+        "data"u8.CopyTo(dest44[36..]);
+        BinaryPrimitives.WriteInt32LittleEndian(dest44[40..], pcmBytes);
+    }
+
+    /// <summary>A standalone WAV (44-byte header + <paramref name="pcm"/>), 16-bit little-endian PCM.</summary>
+    public static byte[] Create(ReadOnlySpan<byte> pcm, int sampleRate, int channels)
+    {
+        var wav = new byte[HeaderBytes + pcm.Length];
+        WriteHeader(wav, sampleRate, channels, pcm.Length);
+        pcm.CopyTo(wav.AsSpan(HeaderBytes));
+        return wav;
+    }
+
+    /// <summary>Encodes mono 16-bit samples as a standalone WAV.</summary>
     public static byte[] Encode16(ReadOnlySpan<short> samples, int sampleRate)
     {
         var length = samples.Length * 2;
-        var pcm = new byte[44 + length];
-        System.Text.Encoding.ASCII.GetBytes("RIFF").CopyTo(pcm, 0);
-        BinaryPrimitives.WriteInt32LittleEndian(pcm.AsSpan(4), 36 + length);
-        System.Text.Encoding.ASCII.GetBytes("WAVE").CopyTo(pcm, 8);
-        System.Text.Encoding.ASCII.GetBytes("fmt ").CopyTo(pcm, 12);
-        BinaryPrimitives.WriteInt32LittleEndian(pcm.AsSpan(16), 16);
-        BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(20), 1);
-        BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(22), 1);
-        BinaryPrimitives.WriteInt32LittleEndian(pcm.AsSpan(24), sampleRate);
-        BinaryPrimitives.WriteInt32LittleEndian(pcm.AsSpan(28), sampleRate * 2);
-        BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(32), 2);
-        BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(34), 16);
-        System.Text.Encoding.ASCII.GetBytes("data").CopyTo(pcm, 36);
-        BinaryPrimitives.WriteInt32LittleEndian(pcm.AsSpan(40), length);
+        var wav = new byte[HeaderBytes + length];
+        WriteHeader(wav, sampleRate, 1, length);
         for (var i = 0; i < samples.Length; i++)
-            BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(44 + i * 2), samples[i]);
-        return pcm;
+            BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(HeaderBytes + i * 2), samples[i]);
+        return wav;
     }
 
     // Little-endian fourccs: avoids Encoding.ASCII.GetString on every chunk of a long file.
