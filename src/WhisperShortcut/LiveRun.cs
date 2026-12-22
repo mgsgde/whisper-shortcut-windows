@@ -33,7 +33,7 @@ internal sealed class LiveRun : IDisposable
             caret: caret);
         _retryTimer.Tick += (_, _) =>
         {
-            if (Session.HasHeldText && ClipboardPaster.ForegroundRoot() == Target) Session.RetryHeld();
+            if (Session.HasHeldText && ForegroundWindow.Root() == Target) Session.RetryHeld();
         };
     }
 
