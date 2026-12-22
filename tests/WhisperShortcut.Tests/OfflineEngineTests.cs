@@ -324,6 +324,34 @@ public class LocalLlmTests
     }
 
     [Fact]
+    public async Task ServerPings_DoNotHideAStall()
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            await Send(s, Chunk("Hal"), ct);
+            while (true)
+            {
+                await Send(s, ":\n\n", ct); // llama-server's keep-alive
+                await Task.Delay(50, ct);
+            }
+        });
+        c.IdleTimeout = TimeSpan.FromMilliseconds(400);
+        c.RequestTimeout = TimeSpan.FromSeconds(20);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var e = await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+        Assert.Equal(NoAnswer, e.Message);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "the idle limit must fire, not the total cap");
+    }
+
+    [Fact]
+    public async Task UsageChunkWithEmptyChoices_IsIgnored()
+    {
+        var (c, h) = Make();
+        h.Responses.Enqueue((HttpStatusCode.OK, Chunk("Hallo", "stop") + "data: {\"choices\":[],\"usage\":{}}\n\ndata: [DONE]\n\n"));
+        Assert.Equal("Hallo", await c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task TotalCap_Throws()
     {
         var c = SlowClient(async (s, ct) =>

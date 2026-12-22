@@ -87,7 +87,7 @@ public sealed class LocalLlmClient
     public TimeSpan FirstTokenTimeout { get; set; } = TimeSpan.FromMinutes(3);
 
     /// <summary>
-    /// Limit between two received stream lines once the first content token has arrived. WHY: a model that writes slowly
+    /// Limit between two received data events once the first content token has arrived. WHY: a model that writes slowly
     /// but steadily is working and must not be cut off by a total limit; only a model that stops producing is a failure.
     /// </summary>
     public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromSeconds(60);
@@ -151,9 +151,10 @@ public sealed class LocalLlmClient
                 {
                     var line = await reader.ReadLineAsync(idle.Token).ConfigureAwait(false);
                     if (line == null) break;
-                    if (contentSeen) idle.CancelAfter(IdleTimeout);
                     if (line.Length == 0 || line[0] == ':') continue;
                     if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+                    // Only data counts as life: llama-server sends a ":" ping every 30 s even when the model is stuck.
+                    if (contentSeen) idle.CancelAfter(IdleTimeout);
                     var data = line.AsSpan(5).Trim();
                     if (data.SequenceEqual("[DONE]")) break;
 
@@ -163,7 +164,8 @@ public sealed class LocalLlmClient
                         Log.Error("local LLM stream error");
                         throw Failure(null);
                     }
-                    var choice = node?["choices"]?[0];
+                    // A usage chunk carries an empty choices array.
+                    var choice = node?["choices"] is JsonArray { Count: > 0 } choices ? choices[0] : null;
                     var piece = choice?["delta"]?["content"]?.GetValue<string>();
                     if (!string.IsNullOrEmpty(piece))
                     {
