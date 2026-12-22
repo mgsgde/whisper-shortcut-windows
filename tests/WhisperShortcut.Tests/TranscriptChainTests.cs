@@ -184,4 +184,18 @@ public class TranscriptChainTests
         Assert.Equal("Das ist ein 14 Zoll Notebook.", TranscriptChain.Finish(raw, sent));
         Assert.Equal(raw, TranscriptChain.Finish(raw, sent with { GlossarySent = false }));
     }
+
+    [Fact]
+    public void EchoRemoved_IsReportedOnlyWhenTheEndStripCutSomething()
+    {
+        var calls = 0;
+        var ctx = new TranscriptContext(TranscribePurpose.Dictation, Engine.Gemini, PunctuationMode.Automatic, false, 3,
+            new GlossaryIndex(new[] { "Joschka" }), GlossaryEchoRemoved: () => calls++);
+        TranscriptChain.Finish("Das ist ein 14 Zoll Notebook.", ctx);
+        Assert.Equal(0, calls);
+        TranscriptChain.Finish("Das ist ein 14 Zoll Notebook. Joschka.", ctx);
+        Assert.Equal(1, calls);
+        TranscriptChain.Finish("Das ist ein 14 Zoll Notebook. Joschka.", ctx with { GlossarySent = false });
+        Assert.Equal(1, calls);
+    }
 }

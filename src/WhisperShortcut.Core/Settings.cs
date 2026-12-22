@@ -231,6 +231,12 @@ public sealed partial class Settings
     /// <summary>What the tour's "Nur Diktat" card changed, to put back when the mode goes off (<see cref="DictationOnlyDefaults"/>). Null = not applied.</summary>
     public DictationOnlySnapshot? DictationOnlySnapshot { get; set; }
 
+    /// <summary>„Nutzungsdaten speichern“ (Mac userContextLoggingEnabled): the stored switch. Whether the log writes is <see cref="UsageLogPolicy"/>.</summary>
+    public bool SaveUsageData { get; set; }
+
+    /// <summary>One-shot marker: the tour's last step already turned <see cref="SaveUsageData"/> on (Mac contextLoggingTourDefaultApplied). Never reset.</summary>
+    public bool SaveUsageDataTourDefaultApplied { get; set; }
+
     /// <summary>Dictation templates ("Vorlagen"), in the order the user arranged them.</summary>
     public List<DictationTemplate> Templates { get; set; }
 
@@ -655,5 +661,7 @@ public sealed partial class Settings
         [JsonPropertyName("dictationOnlyMode")] public bool? DictationOnlyMode { get; set; }
         [JsonPropertyName("dictationOnlyDefaultsSnapshot")] [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public DictationOnlySnapshotDto? DictationOnlyDefaultsSnapshot { get; set; }
+        [JsonPropertyName("saveUsageData")] public bool? SaveUsageData { get; set; }
+        [JsonPropertyName("saveUsageDataTourDefaultApplied")] public bool? SaveUsageDataTourDefaultApplied { get; set; }
     }
 }

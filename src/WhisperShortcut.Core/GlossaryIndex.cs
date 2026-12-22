@@ -85,9 +85,11 @@ public sealed class GlossaryIndexCache
 public static class GlossaryBackstops
 {
     /// <param name="echoStrip">False for a recognizer that was given no prompt to echo (Parakeet): only the spelling fixes run.</param>
-    public static string Apply(string raw, GlossaryIndex g, bool echoStrip)
+    /// <param name="echoRemoved">Called when a glossary list tacked onto the end was cut off (Mac glossaryEchoRemoved).</param>
+    public static string Apply(string raw, GlossaryIndex g, bool echoStrip, Action? echoRemoved = null)
     {
         var stripped = echoStrip ? TextCleanup.StripTrailingGlossaryEcho(raw, g) : raw;
+        if (stripped != raw) echoRemoved?.Invoke();
         var corrected = GlossaryPrompt.CorrectRejectedSpellings(stripped, g);
         return GlossaryPrompt.ApplyTermSpellings(corrected, g);
     }

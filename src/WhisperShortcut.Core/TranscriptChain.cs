@@ -7,9 +7,10 @@ namespace WhisperShortcut.Core;
 /// gates. <paramref name="Glossary"/> is read when the chain runs, so a term added during the recognition counts.
 /// <paramref name="GlossarySent"/>: the recognizer was handed the glossary; a model that was not (3.5 Transcribe,
 /// gpt-transcribe without keywords) cannot have echoed it, so the end strip is off (<see cref="TranscriptionPolicy.ForGlossarySent"/>, Mac R287).
+/// <paramref name="GlossaryEchoRemoved"/>: called when that end strip cut something off (the usage log counts it).
 /// </summary>
 public sealed record TranscriptContext(TranscribePurpose Purpose, Engine Engine, PunctuationMode Punctuation, bool TimedMarks,
-    double AudioSeconds, GlossaryIndex Glossary, bool GlossarySent = true)
+    double AudioSeconds, GlossaryIndex Glossary, bool GlossarySent = true, Action? GlossaryEchoRemoved = null)
 {
     public bool IsLocal => Engine == Engine.Local;
 }
@@ -38,7 +39,7 @@ public static class TranscriptChain
                 ? OfflineTranscriptFinisher.Finish(text, ctx.Punctuation, ctx.TimedMarks, policy.KeepsEdgeBreaks)
                 : SpokenPunctuationOnly(text, ctx.Punctuation, ctx.TimedMarks);
         }
-        if (policy.GlossaryBackstops) text = GlossaryBackstops.Apply(text, ctx.Glossary, policy.EchoStrip);
+        if (policy.GlossaryBackstops) text = GlossaryBackstops.Apply(text, ctx.Glossary, policy.EchoStrip, ctx.GlossaryEchoRemoved);
         var kept = text;
 
         if (policy.Shape != DictationShape.None)

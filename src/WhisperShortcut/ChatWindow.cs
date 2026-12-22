@@ -53,6 +53,9 @@ internal sealed partial class ChatWindow : FastShowForm
     // Chats the user deleted while an answer was still running. The cancel handler must not save them again.
     private readonly HashSet<Guid> _discarded = new();
     private CancellationTokenSource? _cts;
+    // Why the running answer is being cancelled (usage log chatStopped): user, newChat, offline, quit.
+    private string _stopReason = "user";
+    private readonly Core.UsageLog? _usage;
     // Engine of the running answer (null while idle).
     private Core.Engine? _runningEngine;
     private bool _pinned;
@@ -66,8 +69,9 @@ internal sealed partial class ChatWindow : FastShowForm
     public ChatWindow(Core.Settings settings, Core.ChatClient client, OfflineEngine offline, Core.MeetingStore meetings,
         Action toggleMeeting, Func<bool> meetingActive, Action openSettings, Action save,
         Func<Func<Core.ChatApprovalRequest, CancellationToken, Task<bool>>, Core.IChatToolbox> toolboxFactory,
-        Func<IReadOnlyList<Core.Mcp.McpSetting>> catalog)
+        Func<IReadOnlyList<Core.Mcp.McpSetting>> catalog, Core.UsageLog? usage = null)
     {
+        _usage = usage;
         _settings = settings;
         _client = client;
         _offline = offline;
@@ -220,6 +224,7 @@ internal sealed partial class ChatWindow : FastShowForm
             Hide();
             return;
         }
+        _stopReason = "quit";
         _cts?.Cancel();
         base.OnFormClosing(e);
     }
@@ -230,6 +235,7 @@ internal sealed partial class ChatWindow : FastShowForm
         if (_cts != null && _settings.OfflineMode && _runningEngine != Core.Engine.Local)
         {
             Core.Log.Info("Chat: stopped, offline mode switched on");
+            _stopReason = "offline";
             _cts.Cancel();
         }
     }
@@ -239,7 +245,7 @@ internal sealed partial class ChatWindow : FastShowForm
         if (keyData == Keys.Escape)
         {
             if (_approval != null) _approval.TrySetResult(false); // Esc on the card refuses (Mac), it does not stop the turn
-            else if (_cts != null) _cts.Cancel();
+            else if (_cts != null) { _stopReason = "user"; _cts.Cancel(); }
             else if (_commands.Visible) HideCommands();
             else Hide();
             return true;
@@ -502,6 +508,7 @@ internal sealed partial class ChatWindow : FastShowForm
         var window = Core.ChatText.Window(session.Messages, engine == Core.Engine.Local ? Core.ChatText.LocalWindowChars : 200_000);
 
         var cts = _cts = new CancellationTokenSource();
+        _stopReason = "user";
         _runningEngine = engine;
         _send.Enabled = false;
         UpdateStarters();
@@ -543,11 +550,18 @@ internal sealed partial class ChatWindow : FastShowForm
             if (IsDisposed) return;
             session.Add(new Core.ChatMessage(Core.ChatRole.Model, reply.Text.Trim(), DateTimeOffset.Now, reply.Sources, modelName));
             Persist(session);
+            _usage?.LogChat(text, reply.Text.Trim(), modelName, Core.InteractionContext.PromptVersionOf(_settings.ChatSystemPrompt));
             SetStatus(engine == Core.Engine.Local && window.Any(m => m.Attachments?.Any(a => !Core.ChatAttachments.IsText(a)) == true)
                 ? "Bilder und PDFs kann das Modell auf diesem PC nicht lesen; es hat nur den Text bekommen." : "", Tone.Secondary);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+            _usage?.LogSignal(Core.OutcomeSignal.ChatStopped, Core.InteractionMode.Chat, new Dictionary<string, string>
+            {
+                ["reason"] = _stopReason,
+                ["partialChars"] = partial.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["model"] = model,
+            });
             Core.Log.Info("Chat: stopped by the user");
             if (IsDisposed) return;
             // New chat keeps the partial answer. A deleted chat must not be written back by this cancel.
@@ -562,6 +576,8 @@ internal sealed partial class ChatWindow : FastShowForm
         {
             if (e is Core.CloudException g) Core.Log.Error($"Chat: {g.Provider} {g.Kind}");
             else if (e is not (Core.OfflineNotReadyException or Core.LocalLlmException)) Core.Log.Error("Chat failed", e);
+            if (e is Core.CloudException { Kind: Core.CloudErrorKind.Timeout })
+                _usage?.LogSignal(Core.OutcomeSignal.RequestTimedOut, Core.InteractionMode.Chat, new Dictionary<string, string> { ["phase"] = "chatting", ["model"] = model });
             if (IsDisposed) return;
             SetStatus(Core.RunOutcomes.ForFailure(e, audioKept: false, Core.FailureContext.Chat).Text, Tone.Bad);
         }
@@ -588,6 +604,7 @@ internal sealed partial class ChatWindow : FastShowForm
         // Quitting while an answer streams: stop the request.
         if (disposing)
         {
+            _stopReason = "quit";
             _cts?.Cancel();
             _approval?.TrySetCanceled();
         }
@@ -631,6 +648,8 @@ internal sealed partial class ChatWindow : FastShowForm
 
     private void NewChat()
     {
+        NoteLeaving("newChat");
+        _stopReason = "newChat";
         _cts?.Cancel();
         _lastImproveRequest = null;
         _session = Core.ChatSession.New(DateTimeOffset.Now);
@@ -641,8 +660,17 @@ internal sealed partial class ChatWindow : FastShowForm
         _input.Focus();
     }
 
+    /// <summary>Mac chatAbandoned: leaving a chat after exactly one question. Meeting chats are not counted.</summary>
+    private void NoteLeaving(string reason)
+    {
+        if (_session.MeetingId != null || _session.Messages.Count(m => m.Role == Core.ChatRole.User) != 1) return;
+        _usage?.LogSignal(Core.OutcomeSignal.ChatAbandoned, Core.InteractionMode.Chat,
+            new Dictionary<string, string> { ["reason"] = reason, ["model"] = _settings.EffectiveChat.Model });
+    }
+
     private void Open(Core.ChatSession session)
     {
+        NoteLeaving("switched");
         _lastImproveRequest = null;
         _session = _store.Load(session.Id) ?? session;
         Render();

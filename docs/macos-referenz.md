@@ -345,6 +345,9 @@ Nicht „angleichen“, ohne Magnus zu fragen:
   entsteht (Leer = ohne Vorlage). Bleibt neben „Vorlagen“ (Magnus, 10.12.2026, PR #124).
 - **Nur Diktat:** kein 🌐- und kein Sprachschritt in der Einführung (rechte Strg ist Standard, Parakeet erkennt die Sprache
   selbst); Satzzeichen-Standard nach der Windows-Anzeigesprache; Live immer (keine Hardware-Grenze).
+- **Nutzungsdaten:** aus in Nur Diktat (Mac: nur ausgeblendet); Löschen entfernt nur die Logdateien (Mac setzt zusätzlich die
+  System-Prompts zurück, weil sie im selben Ordner liegen); der Ordner liegt lokal unter `%LOCALAPPDATA%` (`UsageData`),
+  nicht im Roaming-Profil; keine KI-App liest sie.
 - **Anrede:** Windows duzt durchgehend, der Mac siezt. Wortlaut sonst aus `Localizable.xcstrings`.
 - **Bewusst noch nicht da:** Was Windows absichtlich nicht hat (Smart Improvement, Schreibstil,
   weitere Anbieter, im Chat Ordner, Gedächtnis und verbundene Dienste), steht in Abschnitt C der Paritätsliste.
