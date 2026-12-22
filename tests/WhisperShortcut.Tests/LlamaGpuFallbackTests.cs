@@ -26,7 +26,7 @@ public sealed class LlamaGpuFallbackTests : IDisposable
     }
 
     /// <summary>A stand-in server. "none" is only in the arguments of a CPU start (--device none).</summary>
-    private string Script(bool gpuStarts, bool cpuStarts = true)
+    private string Script(bool gpuStarts, bool cpuStarts)
     {
         string Sh(bool ok) => ok ? "exec sleep 120" : "exit 1";
         string Cmd(bool ok) => ok ? "ping -n 120 127.0.0.1 >nul" : "exit 1";
@@ -43,18 +43,19 @@ public sealed class LlamaGpuFallbackTests : IDisposable
         return sh;
     }
 
-    private LlamaServerHost Host(string script, Action? remember = null) => new(script, "model.gguf", p =>
-    {
-        _started.Add(p);
-        var args = p.StartInfo.ArgumentList;
-        _args.Add(string.Join(" ", args));
-        // A start that dies must not look healthy: only answer for a process that stays.
-        if (p.WaitForExit(700)) return;
-        var listener = new TcpListener(IPAddress.Loopback, int.Parse(args[args.IndexOf("--port") + 1]));
-        listener.Start();
-        _listeners.Enqueue(listener);
-        _ = Task.Run(() => AnswerOkAsync(listener));
-    }, onFellBackToCpu: remember ?? (() => Interlocked.Increment(ref _remembered)));
+    private LlamaServerHost Host(bool gpuStarts, bool cpuStarts = true, Action? remember = null) =>
+        new(Script(gpuStarts, cpuStarts), "model.gguf", p =>
+        {
+            _started.Add(p);
+            var args = p.StartInfo.ArgumentList;
+            _args.Add(string.Join(" ", args));
+            // A start that is meant to die must not look healthy.
+            if (!(args.Contains("--device") ? cpuStarts : gpuStarts)) return;
+            var listener = new TcpListener(IPAddress.Loopback, int.Parse(args[args.IndexOf("--port") + 1]));
+            listener.Start();
+            _listeners.Enqueue(listener);
+            _ = AnswerOkAsync(listener);
+        }, onFellBackToCpu: remember ?? (() => Interlocked.Increment(ref _remembered)));
 
     private static async Task AnswerOkAsync(TcpListener listener)
     {
@@ -74,7 +75,7 @@ public sealed class LlamaGpuFallbackTests : IDisposable
     [Fact]
     public async Task ConnectionErrorWithRunningServer_StaysOnGpu()
     {
-        using var host = Host(Script(gpuStarts: true));
+        using var host = Host(gpuStarts: true);
         await host.EnsureStartedAsync(CancellationToken.None);
         var url = host.BaseUrl!;
         foreach (var l in _listeners) l.Stop(); // the port is gone, the process lives
@@ -95,7 +96,7 @@ public sealed class LlamaGpuFallbackTests : IDisposable
     [Fact]
     public async Task CrashDuringRequest_UsesCpuForThisSession_ButIsNotRemembered()
     {
-        using var host = Host(Script(gpuStarts: true));
+        using var host = Host(gpuStarts: true);
         await host.EnsureStartedAsync(CancellationToken.None);
         var url = host.BaseUrl!;
         _started[0].Kill(entireProcessTree: true);
@@ -118,7 +119,7 @@ public sealed class LlamaGpuFallbackTests : IDisposable
     public async Task FailedGpuStart_FallsBackToCpu_AndIsRememberedInTheMarkerFile()
     {
         var marker = new LlmGpuFallbackMarker(Path.Combine(_dir, "llm-gpu-fallback.txt"));
-        using var host = Host(Script(gpuStarts: false), () => marker.Write("0.7.24", "model.gguf"));
+        using var host = Host(gpuStarts: false, remember: () => marker.Write("0.7.24", "model.gguf"));
         await host.EnsureStartedAsync(CancellationToken.None);
 
         Assert.True(host.IsRunning);
@@ -131,7 +132,7 @@ public sealed class LlamaGpuFallbackTests : IDisposable
     [Fact]
     public async Task StartThatFailsOnCpuToo_IsNotRemembered_AndTriesTheGpuNextTime()
     {
-        using var host = Host(Script(gpuStarts: false, cpuStarts: false));
+        using var host = Host(gpuStarts: false, cpuStarts: false);
         await Assert.ThrowsAsync<LlamaStartupExitException>(() => host.EnsureStartedAsync(CancellationToken.None));
         await Assert.ThrowsAsync<LlamaStartupExitException>(() => host.EnsureStartedAsync(CancellationToken.None));
         Assert.Equal(4, _args.Count);
