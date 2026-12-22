@@ -5,7 +5,7 @@ namespace WhisperShortcut.Core;
 /// (what a transcriber writes for a breath), or <see cref="NoSpokenInstructionMarker"/>. Nothing
 /// was asked, so the turn must not edit a selection or write text (Mac #510,
 /// <c>DictatePromptSelectionDecision.isFillerOnlyInstruction</c>).
-/// The hesitation words are <see cref="LiveDictation.FillerRegex"/> (Mac #507), not a second list.
+/// The hesitation words are <see cref="Fillers.Pattern"/> (Mac #507), not a second list.
 /// "oh", "ah" and "0" are instruction-only: inside a transcript they stay, as whole words.
 /// Empty input is not a filler. The timeout placeholder <see cref="PromptConversationMemory.SpokenPlaceholder"/>
 /// is not a filler either. A quick action's text is typed, and a template turn formats its selection,
@@ -51,7 +51,7 @@ public static class FillerOnlyInstruction
         // "Oh." and "Ah." as the whole instruction are breaths. "0" is the transcriber's breath.
         // They are not in the #507 list: that list keeps them inside a real sentence.
         if (token is "oh" or "ah" or "0") return true;
-        var match = LiveDictation.FillerRegex.Match(token);
+        var match = Fillers.Pattern.Match(token);
         return match.Success && match.Index == 0 && match.Length == token.Length;
     }
 }
