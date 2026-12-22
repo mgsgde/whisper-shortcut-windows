@@ -37,6 +37,7 @@ internal sealed partial class SettingsForm
         _mcpSwitch = new ToggleSwitch { Checked = mcp.Config.Enabled, AccessibleName = "Verbindung für KI-Apps" };
         var switchCard = new Card();
         switchCard.AddRow(SettingRow("KI-Apps auf diesem PC die Verbindung erlauben", "", _mcpSwitch, ToggleWidth, out _mcpStatus));
+        // Stays true with „Nutzungsdaten speichern“: the usage log is read only by the in-app chat (slice 3), never over MCP.
         var privacy = Block();
         privacy.Controls.Add(Wrap("Nur Apps auf diesem PC kommen heran, und nur mit dem Zugangsschlüssel. Was Claude hier liest (Glossar, "
             + "Anweisungen, Einstellungen), geht an Anthropic. Diktierte Texte, Aufnahmen und API-Schlüssel gibt WhisperShortcut nie heraus. "

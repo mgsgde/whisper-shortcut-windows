@@ -18,7 +18,7 @@ public class FeedbackLinksTests
     public void MailtoUrl_carries_subject_and_the_paste_hint_and_stays_short()
     {
         var mail = FeedbackLinks.MailtoUrl("0.6.0 & co").OriginalString;
-        Assert.StartsWith("mailto:mgsgde@gmail.com?subject=" + Uri.EscapeDataString("Feedback zu WhisperShortcut (0.6.0 & co)") + "&body=", mail);
+        Assert.StartsWith("mailto:mail@magnus-goedde.de?subject=" + Uri.EscapeDataString("Feedback zu WhisperShortcut (0.6.0 & co)") + "&body=", mail);
         Assert.EndsWith(Uri.EscapeDataString(FeedbackLinks.PasteHint), mail);
         Assert.Contains("Strg+V", FeedbackLinks.PasteHint);
         Assert.Equal(1, mail.Count(c => c == '&'));
