@@ -133,23 +133,6 @@ internal sealed partial class SettingsForm
             : $" · Spracherkennung: {speech.Name} mit deinem Glossar, beides unter Diktieren.";
     }
 
-    /// <summary>Port of the Mac's systemPromptIgnoredReason: shown only while an audio-only Gemini model is the online dictation model.</summary>
-    private void RefreshDictateAudioOnlyNote()
-    {
-        if (_dictateAudioOnlyNote == null) return;
-        bool offline = _offlineMode?.Checked ?? _settings.OfflineMode;
-        string id = SelectedModel(_dictateStep.Gemini);
-        bool show = !offline && !DictationOnlyOn && _dictateStep.SelectedEngine == Core.Engine.Gemini && Core.GeminiModels.IsAudioOnly(id);
-        if (show)
-        {
-            var name = Core.GeminiModels.Transcription.FirstOrDefault(m => m.Id == id.Trim())?.Name ?? id;
-            _dictateAudioOnlyNote.Text = $"{name} ignoriert den System-Prompt unten: Es ist ein reines Spracherkennungsmodell, das nur Audio annimmt. "
-                + "Auch dein Glossar wird nicht mitgeschickt, und Regeln zu Füllwörtern, Satzzeichen und Formatierung wirken nicht. "
-                + "Wähle ein anderes Gemini-Modell, wenn Prompt und Glossar beachtet werden sollen.";
-        }
-        _dictateAudioOnlyNote.Visible = show;
-    }
-
     private void RefreshPicker(Picker p)
     {
         var models = p.Models();
@@ -172,7 +155,7 @@ internal sealed partial class SettingsForm
               + (shown.Engine == Core.Engine.Local && !p.LocalReady() ? " · Muss einmal geladen werden (unten)." : "");
         // WHY null check: the Diktieren picker is built (and refreshed) before _promptStep exists.
         if (shown != null && _promptStep != null && p.Engine == _promptStep.Engine) p.Description.Text += PromptSpeechNote(shown, offline);
-        if (_dictateStep != null && p.Engine == _dictateStep.Engine) RefreshDictateAudioOnlyNote();
+        if (_dictateStep != null && p.Engine == _dictateStep.Engine) UpdateEngineSections();
         ResumeLayout(true);
         // WHY: an auto-size flow panel keeps the height it had when it was laid out narrower (more wrapped rows).
         p.Tiles.Parent?.PerformLayout();

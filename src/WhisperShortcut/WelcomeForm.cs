@@ -306,7 +306,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         privacyBlock.Controls.Add(Row(Wrap("Hört der Balken nichts? Unter Windows → Datenschutz und Sicherheit → Mikrofon müssen „Mikrofonzugriff“ und "
             + "„Desktop-Apps den Zugriff auf das Mikrofon erlauben“ eingeschaltet sein.", 2 * 16 + 260, small: true), privacyButton));
         privacyBlock.Controls.Add(Wrap("Das falsche Mikrofon? Wähl oben das richtige, etwa dein Headset. Später änderbar unter "
-            + "Einstellungen → Allgemein → Mikrofon.", 2 * 16, small: true, top: 6));
+            + "Einstellungen → Diktieren → Mikrofon.", 2 * 16, small: true, top: 6));
         micCard.AddRow(privacyBlock);
         mic.Controls.Add(micCard);
         _micTimer.Tick += (_, _) => UpdateMicTest();
