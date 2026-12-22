@@ -339,7 +339,7 @@ public class ChatTests : IDisposable
                 "/new", "/screenshot", "/attach", "/model", "/gemini",
                 "/gemini35flashlite", "/gemini31flashlite", "/gemini4hydrogen", "/gemini4neon",
                 "/gpt", "/gpt61terra", "/gpt6luna", "/gpt54mini",
-                "/think", "/settings", "/pin", "/unpin", "/meeting", "/copy", "/feedback",
+                "/think", "/improve", "/settings", "/pin", "/unpin", "/meeting", "/copy", "/feedback",
             },
             ChatCommands.All.Select(c => c.Command));
         Assert.Equal("Zu Gemini 3.5 Flash-Lite wechseln", ChatCommands.All.Single(c => c.Command == "/gemini35flashlite").Description);
@@ -347,6 +347,37 @@ public class ChatTests : IDisposable
         Assert.Equal("Denktiefe für diesen Chat festlegen: minimal | low | medium | high | default",
             ChatCommands.All.Single(c => c.Command == "/think").Description);
         Assert.All(ChatCommands.All, c => Assert.False(string.IsNullOrWhiteSpace(c.Description)));
+    }
+
+    [Fact]
+    public void Improve_command_parses_and_sits_between_think_and_settings()
+    {
+        Assert.True(ChatCommands.TryParse("/improve", out var kind, out var arg));
+        Assert.Equal(ChatCommandKind.Improve, kind);
+        Assert.Equal("", arg);
+        var all = ChatCommands.All.Select(c => c.Command).ToList();
+        Assert.Equal(all.IndexOf("/think") + 1, all.IndexOf("/improve"));
+        Assert.Equal(all.IndexOf("/improve") + 1, all.IndexOf("/settings"));
+        Assert.Equal("Einstellungen und letzte Diktate prüfen und die besten Verbesserungen vorschlagen",
+            ChatCommands.All.Single(c => c.Command == "/improve").Description);
+    }
+
+    [Fact]
+    public void Store_round_trips_the_model_override_and_old_files_load_it_as_null()
+    {
+        var s = Session("Hallo", T0);
+        Assert.Null(s.ModelOverride);
+        s.ModelOverride = new ChatModelRef(Engine.Gemini, "gemini-4-neon");
+        _store.Save(s);
+        Assert.Equal(new ChatModelRef(Engine.Gemini, "gemini-4-neon"), _store.Load(s.Id)!.ModelOverride);
+
+        var old = Session("Alt", T0);
+        _store.Save(old);
+        var path = Path.Combine(_root, old.Id.ToString("D") + ".json");
+        var json = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        json.Remove("modelOverride");
+        File.WriteAllText(path, json.ToJsonString());
+        Assert.Null(_store.Load(old.Id)!.ModelOverride);
     }
 
     [Fact]
@@ -522,5 +553,63 @@ public class ChatTests : IDisposable
         var plain = ChatSession.New(DateTimeOffset.Now);
         plain.Add(new ChatMessage(ChatRole.User, "Hallo Welt", DateTimeOffset.Now));
         Assert.Equal("Hallo Welt", plain.Title);
+    }
+
+    [Fact]
+    public void Tool_turns_round_trip_through_the_store_and_old_files_still_load()
+    {
+        var s = ChatSession.New(T0);
+        s.Add(U("Zeit?"));
+        s.Add(new ChatMessage(ChatRole.Model, "Moment.", T0, ToolCalls: new[] { new ChatToolCall("c-1", "get_time", "{}") },
+            GeminiParts: "[{\"text\":\"Moment.\",\"thoughtSignature\":\"SIG\"}]"));
+        s.Add(new ChatMessage(ChatRole.Tool, "", T0, ToolResults: new[]
+            { new ChatToolResult("c-1", "get_time", "{\"t\":1}", ChatToolOutcome.Denied, "Zeit gelesen") }));
+        s.Add(M("Es ist spät."));
+        _store.Save(s);
+
+        var loaded = _store.Load(s.Id)!;
+        Assert.Equal(ChatRole.Tool, loaded.Messages[2].Role);
+        Assert.Equal(new ChatToolCall("c-1", "get_time", "{}"), loaded.Messages[1].ToolCalls![0]);
+        Assert.Contains("SIG", loaded.Messages[1].GeminiParts);
+        var result = loaded.Messages[2].ToolResults![0];
+        Assert.Equal(ChatToolOutcome.Denied, result.Outcome);
+        Assert.Equal("Zeit gelesen", result.Label);
+        Assert.Null(loaded.Messages[0].ToolCalls);
+
+        var raw = File.ReadAllText(Path.Combine(_root, s.Id.ToString("D") + ".json"));
+        Assert.Contains("\"role\": \"tool\"", raw);
+        Assert.Contains("\"outcome\": \"denied\"", raw);
+
+        // A file written before tool turns existed has none of the new properties.
+        var old = ChatSession.New(T0);
+        old.Add(U("Hallo"));
+        _store.Save(old);
+        Assert.Null(_store.Load(old.Id)!.Messages[0].GeminiParts);
+    }
+
+    [Fact]
+    public void ToMarkdown_and_Flatten_skip_tool_turns_and_empty_model_turns()
+    {
+        var s = ChatSession.New(T0);
+        s.Add(U("Zeit?"));
+        s.Add(new ChatMessage(ChatRole.Model, "", T0, ToolCalls: new[] { new ChatToolCall("c-1", "get_time", "{}") }));
+        s.Add(new ChatMessage(ChatRole.Tool, "", T0, ToolResults: new[] { new ChatToolResult("c-1", "get_time", "{}") }));
+        s.Add(M("Spät."));
+        s.Add(U("Danke"));
+
+        var md = ChatText.ToMarkdown(s);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(md, "## Assistant"));
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(md, "## User").Count);
+
+        var flat = ChatText.Flatten("S", s.Messages);
+        Assert.Equal("S\n\nBisheriger Verlauf:\nNutzer: Zeit?\nAssistent: Spät.\n\nAktuelle Nachricht:\nDanke", flat);
+    }
+
+    [Fact]
+    public void SizeOf_counts_tool_results_call_arguments_and_gemini_parts()
+    {
+        var m = new ChatMessage(ChatRole.Model, "ab", T0, ToolCalls: new[] { new ChatToolCall("c", "n", "12345") },
+            ToolResults: new[] { new ChatToolResult("c", "n", "1234567") }, GeminiParts: "123");
+        Assert.Equal(2 + 5 + 7 + 3, ChatText.SizeOf(m));
     }
 }

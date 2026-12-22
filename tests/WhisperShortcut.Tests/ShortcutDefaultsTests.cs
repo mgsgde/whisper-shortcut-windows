@@ -168,6 +168,15 @@ public class ShortcutDefaultsTests
     }
 
     [Fact]
+    public void CapsLockDictation_DefaultsOff()
+    {
+        var dir = NewDir();
+        Assert.False(LoadJson(dir, "{}").CapsLockDictation);
+        Assert.True(LoadJson(dir, "{\"capsLockDictation\":true}").CapsLockDictation);
+        Directory.Delete(dir, true);
+    }
+
+    [Fact]
     public void ExistingInstall_RightCtrlDictationDefaultsOn()
     {
         var dir = NewDir();
