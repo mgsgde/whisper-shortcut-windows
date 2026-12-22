@@ -28,7 +28,7 @@ internal sealed class OfflineEngine : IDisposable
     private readonly object _llmGate = new();
     private Core.LlamaServerHost? _server;
     private string? _serverModelId;
-    private Task? _llmStart;
+    private bool _llmClosed;
     private Download? _download;
 
     public OfflineEngine(Core.Settings settings)
@@ -61,6 +61,9 @@ internal sealed class OfflineEngine : IDisposable
     public static bool LlmUnsupportedCpu => File.Exists(UnsupportedCpuMarker);
 
     private static string UnsupportedCpuMarker => Path.Combine(Core.OfflineCatalog.Root, "llm-unsupported-cpu.txt");
+
+    /// <summary>Remembers that the GPU start failed, so the next start goes to the CPU at once.</summary>
+    private static Core.LlmGpuFallbackMarker GpuFallbackMarker => new(Path.Combine(Core.OfflineCatalog.Root, "llm-gpu-fallback.txt"));
 
     public static bool LlmInstalled(Core.LocalLlm llm) =>
         Core.ModelDownloader.IsInstalled(llm.Component)
@@ -263,12 +266,25 @@ internal sealed class OfflineEngine : IDisposable
         }
         catch (Core.LocalLlmException e)
         {
-            // Give the process a moment to report its exit code; it dies while answering.
-            await Task.Delay(500, CancellationToken.None).ConfigureAwait(false);
-            if (!server.CrashedOnUnsupportedCpu) throw;
-            RememberUnsupportedCpu();
-            throw new Core.LocalLlmException(Core.LlamaServerHost.UnsupportedCpuMessage, e);
+            // Give the process a moment to report its exit code; it dies while answering. A lost connection makes that likely.
+            var lostConnection = e.InnerException is HttpRequestException or IOException;
+            await server.WaitForExitAsync(TimeSpan.FromMilliseconds(lostConnection ? 3000 : 500)).ConfigureAwait(false);
+            if (server.CrashedOnUnsupportedCpu)
+            {
+                RememberUnsupportedCpu();
+                throw new Core.LocalLlmException(Core.LlamaServerHost.UnsupportedCpuMessage, e);
+            }
+            // Only a dead GPU process counts. A connection error with a running server stays an ordinary error.
+            if (!server.SwitchToCpuIfCrashed(baseUrl)) throw;
         }
+        // The GPU server died under this request: start on CPU and ask once more.
+        ct.ThrowIfCancellationRequested();
+        server = await EnsureServerAsync(ct).ConfigureAwait(false);
+        server.MarkUsed();
+        baseUrl = server.BaseUrl ?? throw new Core.LocalLlmException("Das Sprachmodell wurde beendet. Bitte noch einmal versuchen.");
+        var retried = await _llm.CompleteAsync(baseUrl, systemPrompt, userText, ct, maxTokens, deadline).ConfigureAwait(false);
+        server.MarkUsed();
+        return retried;
     }
 
     private static void RememberUnsupportedCpu()
@@ -396,22 +412,18 @@ internal sealed class OfflineEngine : IDisposable
         while (true)
         {
             Core.LlamaServerHost? retiring = null;
-            Task? retiringStart = null;
             lock (_llmGate)
             {
                 var llm = SelectedLlm;
                 if (_server != null && _serverModelId != llm.Id)
                 {
                     retiring = _server;
-                    retiringStart = _llmStart;
                     _server = null;
                     _serverModelId = null;
-                    _llmStart = null;
                 }
             }
             if (retiring != null)
             {
-                await FinishStart(retiringStart).ConfigureAwait(false);
                 DisposeHost(retiring);
                 continue;
             }
@@ -419,13 +431,24 @@ internal sealed class OfflineEngine : IDisposable
             Core.LlamaServerHost server;
             lock (_llmGate)
             {
+                // The app is quitting or resetting: a server started now would outlive it.
+                if (_llmClosed) throw new Core.LocalLlmException("Das Sprachmodell wurde beendet. Bitte noch einmal versuchen.");
                 var llm = SelectedLlm;
                 if (_server != null && _serverModelId != llm.Id) continue;
                 if (_server == null)
                 {
                     var exe = Core.OfflineCatalog.LlamaServerExe(Arch);
                     PlaceVcRuntime(Path.GetDirectoryName(exe)!);
-                    _server = new Core.LlamaServerHost(exe, llm.GgufPath, _job.Assign);
+                    var file = Path.GetFileName(llm.GgufPath);
+                    var version = UpdateService.CurrentVersion;
+                    var remembered = GpuFallbackMarker.Matches(version, file);
+                    var adapters = DisplayAdapters.Names();
+                    var slowGpu = Core.LlmGpuChoice.PrefersCpu(adapters);
+                    Core.Log.Info($"Display adapters: {string.Join(", ", adapters)}");
+                    _server = new Core.LlamaServerHost(exe, llm.GgufPath, _job.Assign,
+                        remembered || slowGpu ? Core.LlamaStartMode.Cpu : Core.LlamaStartMode.Auto,
+                        remembered ? Core.LlamaStartReason.Remembered : slowGpu ? Core.LlamaStartReason.SlowGpu : Core.LlamaStartReason.Default,
+                        () => GpuFallbackMarker.Write(version, file));
                     _serverModelId = llm.Id;
                 }
                 server = _server;
@@ -438,7 +461,6 @@ internal sealed class OfflineEngine : IDisposable
             {
                 if (!ReferenceEquals(_server, server)) continue;
                 start = server.EnsureStartedAsync(ct);
-                _llmStart = start;
             }
             var started = false;
             try
@@ -468,13 +490,6 @@ internal sealed class OfflineEngine : IDisposable
                     throw new Core.LocalLlmException("Das Sprachmodell wurde beendet. Bitte noch einmal versuchen.");
             }
         }
-    }
-
-    private static async Task FinishStart(Task? start)
-    {
-        if (start == null) return;
-        try { await start.ConfigureAwait(false); }
-        catch (Exception) { /* failed, replaced, or stopped: the host is disposed next either way */ }
     }
 
     private static void DisposeHost(Core.LlamaServerHost host)
@@ -517,30 +532,22 @@ internal sealed class OfflineEngine : IDisposable
     private void StopServer()
     {
         Core.LlamaServerHost? old;
-        Task? start;
         lock (_llmGate)
         {
             old = _server;
-            start = _llmStart;
             _server = null;
             _serverModelId = null;
-            _llmStart = null;
         }
-        if (old == null) return;
-        // The start task may still be polling. Dispose (which kills the process) only after it has finished.
-        if (start != null && !start.IsCompleted)
-        {
-            _ = start.ContinueWith(_ => DisposeHost(old), CancellationToken.None,
-                TaskContinuationOptions.None, TaskScheduler.Default);
-            return;
-        }
-        DisposeHost(old);
+        // At once, also while the model is still loading: closing the job first would kill the process, and the start
+        // would take that for a failed GPU start and retry on CPU, outside the job.
+        if (old != null) DisposeHost(old);
     }
 
     public void Dispose()
     {
         _idleTimer.Dispose();
         _download?.Cancel.Cancel();
+        lock (_llmGate) _llmClosed = true;
         StopServer();
         _parakeet?.Dispose();
         _job.Dispose();
@@ -566,7 +573,9 @@ internal sealed class OfflineEngine : IDisposable
 /// </summary>
 internal sealed class KillOnCloseJob : IDisposable
 {
-    private readonly IntPtr _handle;
+    private readonly object _gate = new();
+    private IntPtr _handle;
+    private bool _closed;
 
     public KillOnCloseJob()
     {
@@ -585,15 +594,29 @@ internal sealed class KillOnCloseJob : IDisposable
         finally { Marshal.FreeHGlobal(ptr); }
     }
 
+    /// <summary>
+    /// Ties the process to the app; throws when that fails, and the caller kills it. Without a job at all (Windows
+    /// refused to create one, logged at start) the server still runs, only its cleanup after a crash of the app is missing.
+    /// </summary>
     public void Assign(System.Diagnostics.Process process)
     {
-        if (_handle == IntPtr.Zero) return;
-        if (!NativeMethods.AssignProcessToJobObject(_handle, process.Handle))
-            Core.Log.Error($"AssignProcessToJobObject failed ({Marshal.GetLastWin32Error()})");
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_handle == IntPtr.Zero) return;
+            if (!NativeMethods.AssignProcessToJobObject(_handle, process.Handle))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        }
     }
 
     public void Dispose()
     {
-        if (_handle != IntPtr.Zero) NativeMethods.CloseHandle(_handle);
+        lock (_gate)
+        {
+            if (_closed) return;
+            _closed = true;
+            if (_handle != IntPtr.Zero) NativeMethods.CloseHandle(_handle);
+            _handle = IntPtr.Zero;
+        }
     }
 }
