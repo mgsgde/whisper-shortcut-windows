@@ -64,6 +64,7 @@ public sealed class LlamaServerHost : IDisposable
     private Uri? _baseUrl;
     private Task<StartResult>? _startTask;
     private bool _ready;
+    private bool _disposed;
     private int _epoch;
     private LlamaStartMode _mode;
     private LlamaStartReason _reason;
@@ -73,7 +74,8 @@ public sealed class LlamaServerHost : IDisposable
 
     /// <summary>
     /// Creates the host. <paramref name="onStarted"/> runs right after the process starts (the app
-    /// attaches a Windows job object there so the server dies with the app).
+    /// attaches a Windows job object there so the server dies with the app). If it throws, the server is killed and
+    /// the start fails: a server that is not tied to the app could outlive it with several GB of RAM.
     /// <paramref name="onFellBackToCpu"/> runs once the CPU retry after a failed GPU <b>start</b> is
     /// healthy, so the caller can remember it. It runs on a thread-pool thread and never after a crash mid-request.
     /// </summary>
@@ -194,6 +196,7 @@ public sealed class LlamaServerHost : IDisposable
             Process? stale = null;
             lock (_gate)
             {
+                ObjectDisposedException.ThrowIf(_disposed, this);
                 if (IsRunningLocked) return;
                 // HasExited alone must not start a second process: the running start owns the retry onto CPU.
                 if (_startTask == null || _startTask.IsCompleted)
@@ -235,9 +238,13 @@ public sealed class LlamaServerHost : IDisposable
         Kill(p, wait: true);
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Stops the server for good, also in the middle of a start: that start ends as stopped (no CPU retry, nothing
+    /// remembered) and every later one throws <see cref="ObjectDisposedException"/>.
+    /// </summary>
     public void Dispose()
     {
+        lock (_gate) _disposed = true;
         Stop();
         _health.Dispose();
     }
@@ -376,7 +383,12 @@ public sealed class LlamaServerHost : IDisposable
             return lost;
         }
         try { _onStarted?.Invoke(p); }
-        catch (Exception ex) { Log.Error("llama-server onStarted failed", ex); }
+        catch (Exception ex)
+        {
+            Log.Error("llama-server onStarted failed", ex);
+            // Already dead: the loop below reads the exit code, so a GPU start that failed at once still gets its CPU retry.
+            if (!Exited(p)) return Fail(p, epoch, "llama-server could not be tied to the app", StartupFailure.NotTied);
+        }
 
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed < StartTimeout)
@@ -448,7 +460,7 @@ public sealed class LlamaServerHost : IDisposable
         return StartResult.Ready;
     }
 
-    private enum StartupFailure { Exited, UnsupportedCpu, MissingDll, Timeout }
+    private enum StartupFailure { Exited, UnsupportedCpu, MissingDll, Timeout, NotTied }
 
     private static StartupFailure Classify(int code) => code switch
     {
