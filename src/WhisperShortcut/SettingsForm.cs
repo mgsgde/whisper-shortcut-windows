@@ -1325,23 +1325,37 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             Warn(Core.UserCopy.TechnicalFallback("Die Datei konnte nicht gelesen werden.", e.Message));
             return;
         }
-        if (!TrySave()) return; // pending edits first, so the preview compares against what the window shows
-        var plan = Core.SettingsTransfer.Plan(_settings, file);
-        if (ChoiceDialog.Ask(this, "Einstellungen übernehmen?",
-                Core.SettingsTransfer.Summary(plan) + "\n\nVorlagen mit gleichem Namen werden ersetzt, ihre Kürzel bleiben. "
-                + "Das Glossar wird nur ergänzt. API-Schlüssel, Kürzel und Mikrofon ändern sich nicht.",
-                new[] { "Übernehmen", "Abbrechen" }) != 0) return;
-        var before = _settings.Capture();
-        Core.SettingsTransfer.Apply(_settings, file);
-        if (!_settings.TrySave(out var error))
+        Core.SettingsState? before = null;
+        var saved = false;
+        try
         {
-            _settings.Restore(before);
-            Warn(error ?? Core.UserCopy.TechnicalFallback("Die Einstellungen konnten nicht gespeichert werden.", null));
-            return;
+            if (!TrySave()) return; // pending edits first, so the preview compares against what the window shows
+            var plan = Core.SettingsTransfer.Plan(_settings, file);
+            if (ChoiceDialog.Ask(this, "Einstellungen übernehmen?",
+                    Core.SettingsTransfer.Summary(plan) + "\n\nVorlagen mit gleichem Namen werden ersetzt, ihre Kürzel bleiben. "
+                    + "Das Glossar wird nur ergänzt. API-Schlüssel, Kürzel und Mikrofon ändern sich nicht.",
+                    new[] { "Übernehmen", "Abbrechen" }) != 0) return;
+            before = _settings.Capture();
+            Core.SettingsTransfer.Apply(_settings, file);
+            if (!_settings.TrySave(out var error))
+            {
+                _settings.Restore(before);
+                Warn(error ?? Core.UserCopy.TechnicalFallback("Die Einstellungen konnten nicht gespeichert werden.", null));
+                return;
+            }
+            saved = true;
+            Core.Log.Info($"Settings: imported from {file.SourcePlatform} {file.SourceAppVersion}");
+            Pull();
+            Saved?.Invoke();
         }
-        Core.Log.Info($"Settings: imported from {file.SourcePlatform} {file.SourceAppVersion}");
-        Pull();
-        Saved?.Invoke();
+        catch (Exception e)
+        {
+            Core.Log.Error("Importing the settings file failed", e);
+            if (before != null && !saved) _settings.Restore(before);
+            Warn(Core.UserCopy.TechnicalFallback(saved
+                ? "Die Einstellungen wurden übernommen, aber nicht vollständig angewendet. Bitte WhisperShortcut neu starten."
+                : "Die Einstellungen konnten nicht übernommen werden.", e.Message));
+        }
     }
 
     private async Task CheckUpdateAsync()

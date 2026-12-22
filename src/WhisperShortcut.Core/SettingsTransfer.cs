@@ -144,6 +144,14 @@ public static class SettingsTransfer
         }
 
         JsonObject? windows = root["windows"] is JsonObject w ? (JsonObject)w.DeepClone()! : null;
+        // WHY the whole file is refused: a damaged or hand-edited file must not be taken over in part.
+        if (windows != null)
+        {
+            var wrong = WindowsKeys.Where(key => TryPresent(windows, key, out var node) && !Settings.FitsStoredType(key, node)).ToList();
+            if (wrong.Count > 0)
+                throw new SettingsImportException("Die Datei enthält ungültige Werte (" + string.Join(", ", wrong)
+                    + "). Es wurde nichts übernommen.");
+        }
         return new SettingsImport(
             source == null ? "" : ReadString(source, "platform") ?? "",
             source == null ? "" : ReadString(source, "appVersion") ?? "",
@@ -210,6 +218,7 @@ public static class SettingsTransfer
     /// <summary>
     /// Merges <paramref name="imp"/> into <paramref name="s"/> in memory. Does not save; the caller calls
     /// <see cref="Settings.TrySave"/>. Keys outside the allowlist, including API keys, the microphone and shortcuts, stay.
+    /// When it throws, <paramref name="s"/> is as before.
     /// </summary>
     public static void Apply(Settings s, SettingsImport imp)
     {
@@ -227,7 +236,15 @@ public static class SettingsTransfer
 
         MergeTemplates(obj, imp.Templates);
         MergeGlossary(obj, imp.Glossary);
-        s.Restore(new SettingsState(obj.ToJsonString(), state.RetainedApiKeyBlob, state.RetainedOpenAiKeyBlob));
+        try
+        {
+            s.Restore(new SettingsState(obj.ToJsonString(), state.RetainedApiKeyBlob, state.RetainedOpenAiKeyBlob));
+        }
+        catch
+        {
+            s.Restore(state);
+            throw;
+        }
     }
 
     private static (int Added, int Replaced) CountTemplates(

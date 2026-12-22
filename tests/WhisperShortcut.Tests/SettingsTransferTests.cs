@@ -51,6 +51,40 @@ public class SettingsTransferTests
         return s;
     }
 
+    [Theory]
+    [InlineData("readAloudSpeed", "\"abc\"")]
+    [InlineData("autoPaste", "\"ja\"")]
+    [InlineData("chatModel", "5")]
+    [InlineData("quickActions", "\"Kürzer\"")]
+    [InlineData("quickActions", "[null]")]
+    public void Import_WithWrongType_IsRefusedAndChangesNothing(string key, string value)
+    {
+        var s = Configured();
+        var before = s.Capture().Json;
+        var file = $$"""
+            {"format":"whispershortcut-settings","version":1,"glossary":["Neu"],
+             "windows":{"dictateSystemPrompt":"Anders","{{key}}":{{value}}} }
+            """;
+
+        var ex = Assert.Throws<SettingsImportException>(() => SettingsTransfer.Read(file));
+
+        Assert.Contains(key, ex.Message);
+        Assert.Equal(before, s.Capture().Json);
+    }
+
+    [Fact]
+    public void Apply_ThatThrows_LeavesSettingsUnchanged()
+    {
+        var s = Configured();
+        var before = s.Capture().Json;
+        var bad = new SettingsImport("windows", "0.7.23", [], ["Neu"],
+            new JsonObject { ["readAloudSpeed"] = "abc" }, false);
+
+        Assert.ThrowsAny<Exception>(() => SettingsTransfer.Apply(s, bad));
+
+        Assert.Equal(before, s.Capture().Json);
+    }
+
     [Fact]
     public void Export_WritesPortableFileWithoutSecrets()
     {

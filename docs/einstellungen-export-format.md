@@ -8,6 +8,8 @@ Settings → Allgemein → Daten & Zurücksetzen → „Einstellungen exportiere
 
 UTF-8 JSON with LF line endings, extension `.whispershortcut.json`, suggested name `WhisperShortcut-Einstellungen-YYYY-MM-DD.whispershortcut.json`.
 
+A value of the wrong type in the platform section refuses the whole file (nothing is imported).
+
 ```json
 {
   "format": "whispershortcut-settings",
