@@ -8,12 +8,13 @@ public class PromptsTests
     private static string Multi(string t, string name) =>
         Regex.Match(t, "static let " + name + @" =\n\s*""""""\n(.*?)\n""""""", RegexOptions.Singleline).Groups[1].Value;
 
-    // Unescapes a single-line Swift string literal (only \" and \n occur).
+    // Unescapes a single-line Swift string literal (only \" and \n occur) and resolves \(name) from the same file.
     private static string Single(string t, string name)
     {
-        var m = Regex.Match(t, "static let " + name + @" =\n\s*""((?:[^""\\\n]|\\.)*)""\n");
+        var m = Regex.Match(t, "static let " + name + @" =\s*""((?:[^""\\\n]|\\.)*)""\n");
         Assert.True(m.Success, name);
-        return m.Groups[1].Value.Replace("\\\"", "\"").Replace("\\n", "\n");
+        var value = Regex.Replace(m.Groups[1].Value, @"\\\((\w+)\)", i => Single(t, i.Groups[1].Value));
+        return value.Replace("\\\"", "\"").Replace("\\n", "\n");
     }
 
     [SwiftSourceFact]
