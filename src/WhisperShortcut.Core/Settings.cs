@@ -520,6 +520,17 @@ public sealed partial class Settings
         ApiKey.Length == 0 ? _retainedApiKeyBlob : null,
         OpenAiKey.Length == 0 ? _retainedOpenAiKeyBlob : null);
 
+    /// <summary>Where these settings are stored.</summary>
+    internal string FilePath => _path;
+
+    /// <summary>A separate instance with the same saved values, to try a change on. Never save it: it has the same file.</summary>
+    internal Settings Copy()
+    {
+        var copy = new Settings(_path, _protector);
+        copy.Restore(Capture());
+        return copy;
+    }
+
     /// <summary>Puts every saved setting back as it was at <see cref="Capture"/>. Not saved; settings that are not persisted stay as they are.</summary>
     public void Restore(SettingsState state)
     {

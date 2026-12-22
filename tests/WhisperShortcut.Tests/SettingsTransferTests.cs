@@ -363,6 +363,82 @@ public class SettingsTransferTests
             SettingsTransfer.Summary(new SettingsImportPlan(0, 0, 0, 0, true)));
     }
 
+    private static SettingsImport WindowsFile(string windows) =>
+        SettingsTransfer.Read($$"""{"format":"whispershortcut-settings","version":1,"windows":{{windows}}}""");
+
+    private static Settings LocalWithoutScreenshots()
+    {
+        var s = Fresh();
+        s.Dictate = s.Dictate with { Engine = Engine.Local };
+        s.Prompt = s.Prompt with { Engine = Engine.Gemini };
+        s.SendScreenshots = false;
+        return s;
+    }
+
+    [Theory]
+    [InlineData("gemini", "Gemini")]
+    [InlineData("openai", "OpenAI")]
+    public void Preview_NamesRecognitionMovingToTheCloud(string engine, string name)
+    {
+        var s = LocalWithoutScreenshots();
+        var before = s.Capture().Json;
+
+        var summary = SettingsTransfer.Summary(SettingsTransfer.Plan(s, WindowsFile($$"""{"speechEngine":"{{engine}}"}""")));
+
+        // Meetings follow dictation until an engine was picked for them.
+        Assert.Contains($"Achtung: Diktate und Meetings werden danach nicht mehr auf diesem PC erkannt, sondern in der Cloud ({name}).", summary);
+        Assert.DoesNotContain("Bildschirmfotos", summary);
+        Assert.Equal(before, s.Capture().Json);
+    }
+
+    [Fact]
+    public void Preview_NamesOnlyMeetings_WhenOnlyTheyMoveToTheCloud()
+    {
+        var plan = SettingsTransfer.Plan(LocalWithoutScreenshots(),
+            WindowsFile("""{"meetingSpeechEngine":"gemini","meetingSpeechEngineExplicit":true}"""));
+
+        Assert.Null(plan.DictationToCloud);
+        Assert.Contains("Achtung: Meetings werden danach nicht mehr", SettingsTransfer.Summary(plan));
+    }
+
+    [Fact]
+    public void Preview_NamesScreenshotsBeingSwitchedOn()
+    {
+        var summary = SettingsTransfer.Summary(SettingsTransfer.Plan(LocalWithoutScreenshots(), WindowsFile("""{"sendScreenshots":true}""")));
+
+        Assert.Contains("Achtung: Das Mitschicken von Bildschirmfotos ist danach eingeschaltet.", summary);
+        Assert.DoesNotContain("Cloud", summary);
+    }
+
+    /// <summary>The switch was on already, but the local text model never got a picture: the cloud model would.</summary>
+    [Fact]
+    public void Preview_NamesScreenshots_WhenTheTextEngineMakesThemTakeEffect()
+    {
+        var s = LocalWithoutScreenshots();
+        s.SendScreenshots = true;
+        s.Prompt = s.Prompt with { Engine = Engine.Local };
+
+        Assert.True(SettingsTransfer.Plan(s, WindowsFile("""{"textEngine":"gemini"}""")).ScreenshotsTurnedOn);
+    }
+
+    [Fact]
+    public void Preview_DoesNotWarn_WhenNothingNewLeavesThePc()
+    {
+        var file = WindowsFile("""{"speechEngine":"gemini","textEngine":"gemini","sendScreenshots":true}""");
+        var cloud = LocalWithoutScreenshots();
+        cloud.Dictate = cloud.Dictate with { Engine = Engine.Gemini };
+        cloud.SendScreenshots = true;
+        Assert.DoesNotContain("Achtung", SettingsTransfer.Summary(SettingsTransfer.Plan(cloud, file)));
+
+        // Offline mode is not in the file and still keeps recognition on this PC.
+        var offline = LocalWithoutScreenshots();
+        offline.OfflineMode = true;
+        Assert.Null(SettingsTransfer.Plan(offline, file).DictationToCloud);
+
+        var toLocal = SettingsTransfer.Plan(cloud, WindowsFile("""{"speechEngine":"local","sendScreenshots":false}"""));
+        Assert.DoesNotContain("Achtung", SettingsTransfer.Summary(toLocal));
+    }
+
     private static void CollectJsonNames(Type type, HashSet<string> names)
     {
         foreach (var prop in type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))

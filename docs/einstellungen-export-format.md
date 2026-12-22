@@ -38,6 +38,8 @@ onboarding/update/window state, last-used template.
 ## Import
 
 1. Pick the file. 2. Preview: what it adds and replaces, and what is skipped. 3. „Übernehmen“.
+   Windows names it in the preview when recognition would move from the PC to the cloud or screenshots would be switched on,
+   and keeps the replaced dictation and prompt instructions in „Frühere Fassungen“.
 
 - **Templates:** matched by name (trimmed, case-insensitive). Same name → instructions replaced, its id and
   shortcut kept. New name → added without shortcut. Templates not in the file stay.
