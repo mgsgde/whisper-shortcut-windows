@@ -45,8 +45,10 @@ public class ModelSelectionTests
     public void Normalize_Transcription_MapsOldIdsAndKeepsTheProvider()
     {
         var n = new ModelSelection(Engine.Local, "gemini-4-argon", "whisper-1").Normalize(ModelStep.Transcription);
-        Assert.Equal(new ModelSelection(Engine.Local, Settings.DefaultTranscriptionModel, OpenAiModels.DefaultTranscriptionModel), n);
-        Assert.Equal("gemini-3.8-flash", new ModelSelection(Engine.Gemini, "gemini-3.7-flash", "").Normalize(ModelStep.Transcription).Gemini);
+        // A known retired id keeps a prompt-honouring model; only empty or unknown ids get the default (Mac #608).
+        Assert.Equal(new ModelSelection(Engine.Local, "gemini-3.1-flash-lite", OpenAiModels.DefaultTranscriptionModel), n);
+        Assert.Equal(Settings.DefaultTranscriptionModel, new ModelSelection(Engine.Local, "quatsch", "").Normalize(ModelStep.Transcription).Gemini);
+        Assert.Equal("gemini-3.1-flash-lite", new ModelSelection(Engine.Gemini, "gemini-3.7-flash", "").Normalize(ModelStep.Transcription).Gemini);
     }
 
     [Fact]
@@ -107,7 +109,7 @@ public class ModelSelectionTests
     public void Load_ReadsDictateAndPromptFromTheirKeys()
     {
         var s = LoadJson(OldFile);
-        Assert.Equal(new ModelSelection(Engine.OpenAI, "gemini-3.8-flash", "gpt-4o-mini-transcribe"), s.Dictate);
+        Assert.Equal(new ModelSelection(Engine.OpenAI, "gemini-3.1-flash-lite", "gpt-4o-mini-transcribe"), s.Dictate);
         Assert.Equal(new ModelSelection(Engine.Local, "gemini-3.5-flash-lite", "gpt-6-luna"), s.Prompt);
     }
 
@@ -142,7 +144,7 @@ public class ModelSelectionTests
               "meetingTextEngine": "local", "meetingSummaryModel": "gemini-4-argon", "meetingOpenAiSummaryModel": "gpt-5.4-mini",
               "chatEngine": "gemini", "chatModel": "gemini-2.5-flash", "chatOpenAiModel": "gpt-4o" }
             """);
-        Assert.Equal(new ModelSelection(Engine.Gemini, "gemini-3.8-flash", OpenAiModels.DefaultTranscriptionModel), s.MeetingTranscription);
+        Assert.Equal(new ModelSelection(Engine.Gemini, "gemini-3.1-flash-lite", OpenAiModels.DefaultTranscriptionModel), s.MeetingTranscription);
         Assert.Equal(new ModelSelection(Engine.Local, "gemini-4-neon", "gpt-5.4-mini"), s.MeetingText);
         Assert.Equal(new ModelSelection(Engine.Gemini, "gemini-3.8-flash", OpenAiModels.DefaultPromptModel), s.Chat);
     }

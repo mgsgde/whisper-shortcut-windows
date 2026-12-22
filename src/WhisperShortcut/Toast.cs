@@ -7,8 +7,11 @@ namespace WhisperShortcut;
 /// Notices like the Mac popups (PopupNotificationWindow, position "Center bottom"): a dark card at the bottom centre
 /// of the work area, above the recording overlay while that is visible, with an icon, a title, up to a few lines of
 /// text, a visible action button when the notice offers one, and ✕ to close. Info stays 3 s, warnings and errors 30 s,
-/// an error with an action stays until it is used or closed. A click elsewhere on the card closes it. Never takes
-/// focus, so a paste in the user's window is not disturbed. One notice at a time: a new one replaces the one on screen.
+/// an error with an action stays until it is used or closed, any other notice with a button 30 s (on the Mac only errors
+/// have buttons; 3 s is too short to reach one). While the pointer rests on the card it does not go away (better than
+/// the Mac). A title that starts with its own symbol („⚠️ Kein Schlüssel“) gets no drawn icon, like the Mac's error
+/// popups. A click elsewhere on the card closes it. Never takes focus, so a paste in the user's window is not disturbed.
+/// One notice at a time: a new one replaces the one on screen.
 /// </summary>
 internal sealed class Toast : OverlayForm
 {
@@ -21,6 +24,9 @@ internal sealed class Toast : OverlayForm
     private const float ShadowMargin = 24, CardW = 420, Pad = 18, IconCol = 44, FadeIn = 0.18f, FadeOut = 0.2f;
     private const float BottomMargin = 30, OverlayGap = 12, ButtonH = 30, ButtonGap = 12, CloseSize = 24;
     private const int MaxLines = 5;
+
+    /// <summary>After the pointer leaves the card, it stays at least this long (time to read the last line).</summary>
+    public static readonly TimeSpan HoverGrace = TimeSpan.FromSeconds(2);
 
     private static readonly string BodyFace =
         FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
@@ -38,6 +44,8 @@ internal sealed class Toast : OverlayForm
     private string _title = "", _text = "";
     private string? _actionLabel;
     private ToolTipIcon _kind;
+    // The title brings its own symbol: no drawn icon, the text starts at the left padding.
+    private bool _titleSymbol;
     private Action? _onAction, _onReport;
 
     /// <summary>Mac: every error popup ends with „Problem melden …“ (PopupNotificationWindow.reportProblemClicked).</summary>
@@ -76,6 +84,7 @@ internal sealed class Toast : OverlayForm
     {
         ToolTipIcon.Error when hasAction => null,
         ToolTipIcon.Error or ToolTipIcon.Warning => ErrorShown,
+        _ when hasAction => ErrorShown,
         _ => InfoShown,
     };
 
@@ -88,6 +97,7 @@ internal sealed class Toast : OverlayForm
         _title = title;
         _text = text;
         _kind = kind;
+        _titleSymbol = StartsWithSymbol(title);
         _onAction = onAction;
         _onReport = kind == ToolTipIcon.Error ? onReport : null;
         _actionLabel = onAction == null ? null : string.IsNullOrWhiteSpace(actionLabel) ? "Öffnen" : actionLabel;
@@ -156,8 +166,17 @@ internal sealed class Toast : OverlayForm
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
     }
 
+    /// <summary>True when the title opens with a symbol or emoji („❌ Ungültiger Schlüssel“), not a letter or digit.</summary>
+    public static bool StartsWithSymbol(string title)
+    {
+        var t = title.TrimStart();
+        return t.Length > 0 && !char.IsLetterOrDigit(t, 0) && !char.IsPunctuation(t, 0);
+    }
+
+    private float IconWidth => _titleSymbol ? 0 : IconCol;
+
     // The text column leaves room for ✕ on the right.
-    private float BodyWidth => (CardW - Pad - IconCol - Pad - CloseSize / 2) * S;
+    private float BodyWidth => (CardW - Pad - IconWidth - Pad - CloseSize / 2) * S;
 
     private float BodyHeight(Graphics g)
     {
@@ -179,6 +198,12 @@ internal sealed class Toast : OverlayForm
     private void OnTick()
     {
         var now = DateTime.UtcNow;
+        // The pointer on the card holds it, even mid-fade (better than the Mac, whose popup leaves while you read it).
+        if (_until is { } held && Bounds.Contains(Cursor.Position))
+        {
+            if (held < now + HoverGrace) _until = now + HoverGrace;
+            if (_fadeStart != null) { _fadeStart = null; _settled = false; }
+        }
         if (_fadeStart == null && _until is { } until && now >= until) _fadeStart = now;
         if (_fadeStart != null && (now - _fadeStart.Value).TotalSeconds >= FadeOut)
         {
@@ -250,9 +275,9 @@ internal sealed class Toast : OverlayForm
         var primary = Hc ? SystemColors.WindowText : Color.FromArgb(247, 247, 250);
         var secondary = Hc ? SystemColors.WindowText : Color.FromArgb(200, 200, 208);
         float x = card.X + Pad * s, y = card.Y + Pad * s;
-        DrawIcon(g, new PointF(x + 12 * s, y + 10 * s), s);
+        if (!_titleSymbol) DrawIcon(g, new PointF(x + 12 * s, y + 10 * s), s);
 
-        float textX = card.X + (Pad + IconCol) * s;
+        float textX = card.X + (Pad + IconWidth) * s;
         using (var brush = new SolidBrush(primary))
             g.DrawString(_title, _titleFont!, brush, new RectangleF(textX, y, card.Right - textX - (Pad + CloseSize) * s, 22 * s), _line);
         float bodyH = BodyHeight(g);

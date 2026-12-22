@@ -582,4 +582,324 @@ public class ChatClientTests
         Assert.Equal("OpenAI hat keine Antwort geliefert. Bitte noch einmal versuchen.", ex.Message);
         Assert.Equal(1, empty.CallCount);
     }
+
+    // ---- tools ----
+
+    private static readonly ChatToolDeclaration[] Decls =
+    {
+        new("get_time", "Returns the time.", new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject { ["zone"] = new JsonObject { ["type"] = "string" } },
+        }),
+    };
+
+    private sealed class FakeToolbox(Func<ChatToolCall, ChatToolResult>? run = null) : IChatToolbox
+    {
+        public List<ChatToolCall> Calls { get; } = new();
+        public IReadOnlyList<ChatToolDeclaration> Declarations => Decls;
+        public Task<ChatToolResult> RunAsync(ChatToolCall call, CancellationToken ct)
+        {
+            Calls.Add(call);
+            return Task.FromResult(run?.Invoke(call) ?? new ChatToolResult(call.Id, call.Name, "{\"time\":\"12:00\"}"));
+        }
+    }
+
+    private static string GeminiPartsChunk(params JsonObject[] parts) =>
+        "data: " + new JsonObject
+        {
+            ["candidates"] = new JsonArray(new JsonObject
+            {
+                ["content"] = new JsonObject { ["role"] = "model", ["parts"] = new JsonArray(parts.Select(p => (JsonNode)p).ToArray()) },
+            }),
+        }.ToJsonString() + "\r\n\r\n";
+
+    private static JsonObject CallPart(string name, string? id = null, string? signature = null)
+    {
+        var fc = new JsonObject { ["name"] = name, ["args"] = new JsonObject { ["zone"] = "UTC" } };
+        if (id != null) fc["id"] = id;
+        var part = new JsonObject { ["functionCall"] = fc };
+        if (signature != null) part["thoughtSignature"] = signature;
+        return part;
+    }
+
+    private static string OpenAiCallChunk(int index, string? id, string? name, string? args) =>
+        "data: " + new JsonObject
+        {
+            ["choices"] = new JsonArray(new JsonObject
+            {
+                ["delta"] = new JsonObject
+                {
+                    ["tool_calls"] = new JsonArray(new JsonObject
+                    {
+                        ["index"] = index,
+                        ["id"] = id,
+                        ["function"] = new JsonObject { ["name"] = name, ["arguments"] = args },
+                    }),
+                },
+            }),
+        }.ToJsonString() + "\n\n";
+
+    [Fact]
+    public void Gemini_body_with_tools_has_search_declarations_and_tool_config()
+    {
+        var body = JsonNode.Parse(ChatClient.BuildGeminiBody("gemini-3.8-flash", "S", Conversation, true, null, Decls))!;
+        var tools = body["tools"]!.AsArray();
+        Assert.NotNull(tools[0]!["google_search"]);
+        var decl = tools[1]!["function_declarations"]![0]!;
+        Assert.Equal("get_time", (string?)decl["name"]);
+        Assert.Equal("Returns the time.", (string?)decl["description"]);
+        Assert.Equal("object", (string?)decl["parameters"]!["type"]);
+        Assert.True((bool?)body["tool_config"]!["include_server_side_tool_invocations"]);
+
+        var plain = JsonNode.Parse(ChatClient.BuildGeminiBody("gemini-3.8-flash", "S", Conversation, true))!;
+        Assert.Null(plain["tool_config"]);
+        Assert.Single(plain["tools"]!.AsArray());
+        Assert.Null(JsonNode.Parse(ChatClient.BuildGeminiBody("gemini-3.8-flash", "S", Conversation, false))!["tools"]);
+    }
+
+    [Fact]
+    public void Gemini_body_history_echoes_parts_and_answers_with_function_responses()
+    {
+        const string parts = "[{\"text\":\"Ich schaue nach.\",\"thoughtSignature\":\"SIG\"},{\"functionCall\":{\"name\":\"get_time\",\"args\":{},\"id\":\"c-1\"}},{\"functionCall\":{\"name\":\"get_time\",\"args\":{}}}]";
+        var messages = new ChatMessage[]
+        {
+            new(ChatRole.User, "Zeit?", T0),
+            new(ChatRole.Model, "Ich schaue nach.", T0, ToolCalls: new[] { new ChatToolCall("c-1", "get_time", "{}"), new ChatToolCall("call_1", "get_time", "{}") }, GeminiParts: parts),
+            new(ChatRole.Tool, "", T0, ToolResults: new[]
+            {
+                new ChatToolResult("c-1", "get_time", "{\"time\":\"12:00\"}"),
+                new ChatToolResult("call_1", "get_time", "plain text"),
+            }),
+        };
+        var contents = JsonNode.Parse(ChatClient.BuildGeminiBody("gemini-3.8-flash", "S", messages, false, null, Decls))!["contents"]!.AsArray();
+        Assert.Equal(3, contents.Count);
+        Assert.Equal("model", (string?)contents[1]!["role"]);
+        Assert.Equal("SIG", (string?)contents[1]!["parts"]![0]!["thoughtSignature"]);
+        Assert.Equal("c-1", (string?)contents[1]!["parts"]![1]!["functionCall"]!["id"]);
+        var responses = contents[2]!["parts"]!.AsArray();
+        Assert.Equal("user", (string?)contents[2]!["role"]);
+        Assert.Equal("c-1", (string?)responses[0]!["functionResponse"]!["id"]);
+        Assert.Equal("12:00", (string?)responses[0]!["functionResponse"]!["response"]!["time"]);
+        Assert.Null(responses[1]!["functionResponse"]!["id"]);
+        Assert.Equal("plain text", (string?)responses[1]!["functionResponse"]!["response"]!["result"]);
+    }
+
+    [Fact]
+    public void Gemini_body_sends_only_the_text_of_an_openai_made_tool_turn()
+    {
+        var messages = new ChatMessage[]
+        {
+            new(ChatRole.User, "Zeit?", T0),
+            new(ChatRole.Model, "Ich schaue nach.", T0, ToolCalls: new[] { new ChatToolCall("c-1", "get_time", "{}") }),
+            new(ChatRole.Tool, "", T0, ToolResults: new[] { new ChatToolResult("c-1", "get_time", "{}") }),
+            new(ChatRole.Model, "Es ist 12 Uhr.", T0),
+            new(ChatRole.User, "Danke", T0),
+        };
+        var contents = JsonNode.Parse(ChatClient.BuildGeminiBody("gemini-3.8-flash", "S", messages, false))!["contents"]!.AsArray();
+        Assert.Equal(4, contents.Count);
+        Assert.Equal("Ich schaue nach.", (string?)contents[1]!["parts"]![0]!["text"]);
+        Assert.Null(contents[1]!["parts"]![0]!["functionCall"]);
+        Assert.Equal("Es ist 12 Uhr.", (string?)contents[2]!["parts"]![0]!["text"]);
+    }
+
+    [Fact]
+    public void OpenAi_body_has_tools_assistant_tool_calls_tool_messages_and_tool_choice_none_on_the_final_round()
+    {
+        var messages = new ChatMessage[]
+        {
+            new(ChatRole.User, "Zeit?", T0),
+            new(ChatRole.Model, "", T0, ToolCalls: new[] { new ChatToolCall("c-1", "get_time", "{\"zone\":\"UTC\"}") }),
+            new(ChatRole.Tool, "", T0, ToolResults: new[] { new ChatToolResult("c-1", "get_time", "{\"time\":\"12:00\"}") }),
+        };
+        var body = JsonNode.Parse(ChatClient.BuildOpenAiBody("gpt-5", "S", messages, null, Decls))!;
+        Assert.Equal("function", (string?)body["tools"]![0]!["type"]);
+        Assert.Equal("get_time", (string?)body["tools"]![0]!["function"]!["name"]);
+        Assert.Null(body["tool_choice"]);
+        var list = body["messages"]!.AsArray();
+        Assert.Equal(4, list.Count); // system, user, assistant, tool
+        Assert.Equal("assistant", (string?)list[2]!["role"]);
+        Assert.Null(list[2]!["content"]);
+        Assert.Equal("c-1", (string?)list[2]!["tool_calls"]![0]!["id"]);
+        Assert.Equal("{\"zone\":\"UTC\"}", (string?)list[2]!["tool_calls"]![0]!["function"]!["arguments"]);
+        Assert.Equal("tool", (string?)list[3]!["role"]);
+        Assert.Equal("c-1", (string?)list[3]!["tool_call_id"]);
+        Assert.Equal("{\"time\":\"12:00\"}", (string?)list[3]!["content"]);
+
+        var last = JsonNode.Parse(ChatClient.BuildOpenAiBody("gpt-5", "S", messages, null, Decls, finalRound: true))!;
+        Assert.Equal("none", (string?)last["tool_choice"]);
+        Assert.Null(JsonNode.Parse(ChatClient.BuildOpenAiBody("gpt-5", "S", Conversation))!["tools"]);
+    }
+
+    [Fact]
+    public void ParseGeminiChunk_collects_calls_drops_thoughts_keeps_signatures_and_merges_text()
+    {
+        var turn = new GeminiTurn();
+        var sources = new List<ChatSource>();
+        var json1 = new JsonObject
+        {
+            ["candidates"] = new JsonArray(new JsonObject
+            {
+                ["content"] = new JsonObject
+                {
+                    ["parts"] = new JsonArray(
+                        new JsonObject { ["text"] = "grübel", ["thought"] = true },
+                        new JsonObject { ["text"] = "Ich " },
+                        new JsonObject { ["text"] = "schaue nach." }),
+                },
+            }),
+        }.ToJsonString();
+        var json2 = GeminiPartsChunk(CallPart("get_time", signature: "SIG"))[6..].TrimEnd();
+        Assert.Equal("Ich schaue nach.", ChatClient.ParseGeminiChunk(json1, sources, turn));
+        Assert.Equal("", ChatClient.ParseGeminiChunk(json2, sources, turn));
+
+        var parts = JsonNode.Parse(turn.PartsJson())!.AsArray();
+        Assert.Equal(2, parts.Count);
+        Assert.Equal("Ich schaue nach.", (string?)parts[0]!["text"]);
+        Assert.Equal("SIG", (string?)parts[1]!["thoughtSignature"]);
+        var call = Assert.Single(turn.Calls);
+        Assert.Equal(new ChatToolCall("call_0", "get_time", "{\"zone\":\"UTC\"}"), call);
+    }
+
+    [Fact]
+    public void GeminiTurn_replaces_a_resent_call_with_the_same_id()
+    {
+        var turn = new GeminiTurn();
+        foreach (var chunk in new[] { CallPart("get_time", "a"), CallPart("get_time", "a"), CallPart("get_time", "b") })
+            ChatClient.ParseGeminiChunk(GeminiPartsChunk(chunk)[6..].TrimEnd(), new List<ChatSource>(), turn);
+        Assert.Equal(new[] { "a", "b" }, turn.Calls.Select(c => c.Id));
+    }
+
+    [Fact]
+    public void ParseOpenAiChunk_builds_one_call_from_streamed_pieces()
+    {
+        var calls = new OpenAiCalls();
+        foreach (var chunk in new[]
+        {
+            OpenAiCallChunk(0, "call_abc", "get_time", ""),
+            OpenAiCallChunk(0, null, null, "{\"zone\":"),
+            OpenAiCallChunk(0, null, null, "\"UTC\"}"),
+        })
+            Assert.Equal("", ChatClient.ParseOpenAiChunk(chunk[6..].TrimEnd(), calls));
+        Assert.Equal(new ChatToolCall("call_abc", "get_time", "{\"zone\":\"UTC\"}"), Assert.Single(calls.Calls));
+    }
+
+    [Fact]
+    public async Task Gemini_tool_loop_runs_the_call_and_sends_the_function_response()
+    {
+        var h = new Handler((n, _, _, _) => Sse(n == 1
+            ? GeminiPartsChunk(new JsonObject { ["text"] = "Moment. " }, CallPart("get_time", "c-1", "SIG"))
+            : GeminiObject("Es ist 12 Uhr.", sources: new[] { "https://a.example|A" })));
+        var toolbox = new FakeToolbox();
+        var rounds = new List<(ChatMessage Model, ChatMessage Tool)>();
+        var reply = await Client(h).SendAsync(Engine.Gemini, "gemini-3.8-flash", "S", Conversation, null, false, CancellationToken.None,
+            tools: toolbox, onToolRound: (m, t) => rounds.Add((m, t)));
+
+        Assert.Equal("Es ist 12 Uhr.", reply.Text);
+        Assert.Equal("https://a.example", Assert.Single(reply.Sources).Url);
+        Assert.Equal(2, h.CallCount);
+        Assert.Equal("get_time", Assert.Single(toolbox.Calls).Name);
+        var (model, tool) = Assert.Single(rounds);
+        Assert.Equal("Moment.", model.Text);
+        Assert.Equal("c-1", Assert.Single(model.ToolCalls!).Id);
+        Assert.Contains("SIG", model.GeminiParts);
+        Assert.Equal(ChatRole.Tool, tool.Role);
+        Assert.Equal(ChatToolOutcome.Ok, Assert.Single(tool.ToolResults!).Outcome);
+
+        var second = JsonNode.Parse(h.Calls[1].Body)!;
+        var contents = second["contents"]!.AsArray();
+        Assert.Equal("SIG", (string?)contents[^2]!["parts"]![1]!["thoughtSignature"]);
+        Assert.Equal("c-1", (string?)contents[^1]!["parts"]![0]!["functionResponse"]!["id"]);
+    }
+
+    [Fact]
+    public async Task Openai_tool_loop_runs_the_call_and_sends_the_tool_message()
+    {
+        var h = new Handler((n, _, _, _) => Sse(n == 1
+            ? OpenAiCallChunk(0, "call_1", "get_time", "{}") + "data: [DONE]\n\n"
+            : OpenAiObject("Es ist 12 Uhr.") + "data: [DONE]\n\n"));
+        var toolbox = new FakeToolbox();
+        var rounds = 0;
+        var reply = await Client(h).SendAsync(Engine.OpenAI, "gpt-5", "S", Conversation, null, false, CancellationToken.None,
+            tools: toolbox, onToolRound: (_, _) => rounds++);
+
+        Assert.Equal("Es ist 12 Uhr.", reply.Text);
+        Assert.Equal(1, rounds);
+        var list = JsonNode.Parse(h.Calls[1].Body)!["messages"]!.AsArray();
+        Assert.Equal("tool", (string?)list[^1]!["role"]);
+        Assert.Equal("call_1", (string?)list[^1]!["tool_call_id"]);
+        Assert.Null(list[^2]!["content"]);
+    }
+
+    [Fact]
+    public async Task Tool_loop_answers_an_undeclared_tool_with_the_mac_error()
+    {
+        var h = new Handler((n, _, _, _) => Sse(n == 1
+            ? GeminiPartsChunk(CallPart("delete_everything", "x"))
+            : GeminiObject("Okay.")));
+        var toolbox = new FakeToolbox();
+        ChatMessage? toolTurn = null;
+        await Client(h).SendAsync(Engine.Gemini, "gemini-3.8-flash", "S", Conversation, null, false, CancellationToken.None,
+            tools: toolbox, onToolRound: (_, t) => toolTurn = t);
+
+        Assert.Empty(toolbox.Calls);
+        var result = Assert.Single(toolTurn!.ToolResults!);
+        Assert.Equal(ChatToolOutcome.Failed, result.Outcome);
+        Assert.Equal("{\"error\":\"The tool delete_everything is not available in this conversation.\"}", result.Content);
+    }
+
+    [Fact]
+    public async Task Tool_loop_turns_a_throwing_tool_into_a_failed_result()
+    {
+        var h = new Handler((n, _, _, _) => Sse(n == 1 ? GeminiPartsChunk(CallPart("get_time", "x")) : GeminiObject("Okay.")));
+        var toolbox = new ThrowingToolbox();
+        ChatMessage? toolTurn = null;
+        await Client(h).SendAsync(Engine.Gemini, "gemini-3.8-flash", "S", Conversation, null, false, CancellationToken.None,
+            tools: toolbox, onToolRound: (_, t) => toolTurn = t);
+        var result = Assert.Single(toolTurn!.ToolResults!);
+        Assert.Equal(ChatToolOutcome.Failed, result.Outcome);
+        Assert.Equal("{\"error\":\"Tool failed: boom\"}", result.Content);
+    }
+
+    private sealed class ThrowingToolbox : IChatToolbox
+    {
+        public IReadOnlyList<ChatToolDeclaration> Declarations => Decls;
+        public Task<ChatToolResult> RunAsync(ChatToolCall call, CancellationToken ct) => throw new InvalidOperationException("boom");
+    }
+
+    [Fact]
+    public async Task Tool_loop_forces_an_answer_on_the_final_round()
+    {
+        var h = new Handler((n, _, _, _) => Sse(n <= ChatClient.MaxToolRounds
+            ? OpenAiCallChunk(0, "call_" + n, "get_time", "{}") + "data: [DONE]\n\n"
+            : OpenAiObject("Fertig.") + "data: [DONE]\n\n"));
+        var reply = await Client(h).SendAsync(Engine.OpenAI, "gpt-5", "S", Conversation, null, false, CancellationToken.None,
+            tools: new FakeToolbox());
+
+        Assert.Equal("Fertig.", reply.Text);
+        Assert.Equal(ChatClient.MaxToolRounds + 1, h.CallCount);
+        Assert.Null(JsonNode.Parse(h.Calls[^2].Body)!["tool_choice"]);
+        Assert.Equal("none", (string?)JsonNode.Parse(h.Calls[^1].Body)!["tool_choice"]);
+    }
+
+    [Fact]
+    public async Task Gemini_final_round_sends_no_tools()
+    {
+        var h = new Handler((n, _, _, _) => Sse(n <= ChatClient.MaxToolRounds
+            ? GeminiPartsChunk(CallPart("get_time", "c" + n))
+            : GeminiObject("Fertig.")));
+        var reply = await Client(h).SendAsync(Engine.Gemini, "gemini-3.8-flash", "S", Conversation, null, false, CancellationToken.None,
+            tools: new FakeToolbox());
+        Assert.Equal("Fertig.", reply.Text);
+        Assert.NotNull(JsonNode.Parse(h.Calls[^2].Body)!["tools"]);
+        Assert.Null(JsonNode.Parse(h.Calls[^1].Body)!["tools"]);
+    }
+
+    [Fact]
+    public async Task A_round_without_text_and_without_calls_is_still_an_empty_answer_with_tools()
+    {
+        var h = new Handler((_, _, _, _) => Sse(GeminiObject(null, finish: "STOP")));
+        await Assert.ThrowsAsync<CloudException>(() => Client(h).SendAsync(Engine.Gemini, "gemini-3.8-flash", "S", Conversation, null, false,
+            CancellationToken.None, tools: new FakeToolbox()));
+    }
 }

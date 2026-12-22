@@ -49,8 +49,8 @@ public sealed class PlainSecretProtector : ISecretProtector
 /// <summary>User settings, stored as JSON. The API key is written only in protected form.</summary>
 public sealed partial class Settings
 {
-    /// <summary>Default transcription model.</summary>
-    public const string DefaultTranscriptionModel = "gemini-3.1-flash-lite";
+    /// <summary>Default transcription model: the Gemini default for new users (Mac #608, 0/9 invented transcripts on silence, faster than 3.1 Flash-Lite).</summary>
+    public const string DefaultTranscriptionModel = "gemini-3.5-transcribe";
 
     /// <summary>Default Dictate Prompt model.</summary>
     public const string DefaultPromptModel = "gemini-3.8-flash";
@@ -217,6 +217,25 @@ public sealed partial class Settings
     /// The keyboard hook that reads it comes separately.
     /// </summary>
     public bool RightCtrlDictation { get; set; }
+
+    /// <summary>
+    /// Caps Lock alone toggles dictation, like <see cref="RightCtrlDictation"/>. A Windows-only addition (no Mac counterpart):
+    /// a left-hand alternative to right Ctrl. Off by default. While on, Caps Lock no longer toggles capitals;
+    /// Shift+Caps Lock still does.
+    /// </summary>
+    public bool CapsLockDictation { get; set; }
+
+    /// <summary>"Nur Diktat" (Mac dictationOnlyMode): only dictation is shown; hides, never deletes. See <see cref="DictationOnly"/>.</summary>
+    public bool DictationOnlyMode { get; set; }
+
+    /// <summary>What the tour's "Nur Diktat" card changed, to put back when the mode goes off (<see cref="DictationOnlyDefaults"/>). Null = not applied.</summary>
+    public DictationOnlySnapshot? DictationOnlySnapshot { get; set; }
+
+    /// <summary>„Nutzungsdaten speichern“ (Mac userContextLoggingEnabled): the stored switch. Whether the log writes is <see cref="UsageLogPolicy"/>.</summary>
+    public bool SaveUsageData { get; set; }
+
+    /// <summary>One-shot marker: the tour's last step already turned <see cref="SaveUsageData"/> on (Mac contextLoggingTourDefaultApplied). Never reset.</summary>
+    public bool SaveUsageDataTourDefaultApplied { get; set; }
 
     /// <summary>Dictation templates ("Vorlagen"), in the order the user arranged them.</summary>
     public List<DictationTemplate> Templates { get; set; }
@@ -450,6 +469,21 @@ public sealed partial class Settings
         }
     }
 
+    /// <summary>
+    /// „Zurücksetzen“ (Mac: „API keys are preserved“): writes a fresh settings file at the same place that carries only
+    /// the API keys (a key Windows could not decrypt stays as its blob). Runs after <see cref="AppData.ResetKeepingKeysAndModels"/>
+    /// deleted the folder, so it bypasses the <see cref="AppData.ResetDone"/> stop in <see cref="Save"/>.
+    /// </summary>
+    internal void SaveKeysOnly()
+    {
+        var fresh = new Settings(_path, _protector)
+        {
+            _apiKey = _apiKey, _openAiKey = _openAiKey,
+            _retainedApiKeyBlob = _retainedApiKeyBlob, _retainedOpenAiKeyBlob = _retainedOpenAiKeyBlob,
+        };
+        fresh.SaveCore();
+    }
+
     private void SaveCore()
     {
         var dir = Path.GetDirectoryName(_path);
@@ -542,6 +576,16 @@ public sealed partial class Settings
         [JsonPropertyName("hotkey")] public string? Hotkey { get; set; }
     }
 
+    private sealed class DictationOnlySnapshotDto
+    {
+        [JsonPropertyName("offlineMode")] public bool OfflineMode { get; set; }
+        [JsonPropertyName("dictateMode")] public string DictateMode { get; set; } = "";
+        [JsonPropertyName("punctuationMode")] public string PunctuationMode { get; set; } = "";
+        [JsonPropertyName("appliedOfflineMode")] public bool AppliedOfflineMode { get; set; }
+        [JsonPropertyName("appliedDictateMode")] public string AppliedDictateMode { get; set; } = "";
+        [JsonPropertyName("appliedPunctuationMode")] public string AppliedPunctuationMode { get; set; } = "";
+    }
+
     private sealed partial class Dto
     {
         [JsonPropertyName("apiKeyProtected")] public string? ApiKeyProtected { get; set; }
@@ -589,6 +633,7 @@ public sealed partial class Settings
         [JsonPropertyName("readAloudSpeed")] public double? ReadAloudSpeed { get; set; }
         [JsonPropertyName("readAloudSmartRewrite")] public bool? ReadAloudSmartRewrite { get; set; }
         [JsonPropertyName("rightCtrlDictation")] public bool? RightCtrlDictation { get; set; }
+        [JsonPropertyName("capsLockDictation")] public bool? CapsLockDictation { get; set; }
         // One-time pin (Mac: shortcut_defaults_ctrl_option_v1). Missing in a file = written before the Alt+digit defaults.
         [JsonPropertyName("shortcutDefaultsAltV1")] public bool? ShortcutDefaultsAltV1 { get; set; }
         [JsonPropertyName("templates")] public List<TemplateDto?>? Templates { get; set; }
@@ -613,5 +658,10 @@ public sealed partial class Settings
         [JsonPropertyName("welcomeCompleted")] public bool? WelcomeCompleted { get; set; }
         [JsonPropertyName("welcomeStep")] public int? WelcomeStep { get; set; }
         [JsonPropertyName("moveOfferDismissed")] public List<string>? MoveOfferDismissed { get; set; }
+        [JsonPropertyName("dictationOnlyMode")] public bool? DictationOnlyMode { get; set; }
+        [JsonPropertyName("dictationOnlyDefaultsSnapshot")] [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public DictationOnlySnapshotDto? DictationOnlyDefaultsSnapshot { get; set; }
+        [JsonPropertyName("saveUsageData")] public bool? SaveUsageData { get; set; }
+        [JsonPropertyName("saveUsageDataTourDefaultApplied")] public bool? SaveUsageDataTourDefaultApplied { get; set; }
     }
 }
