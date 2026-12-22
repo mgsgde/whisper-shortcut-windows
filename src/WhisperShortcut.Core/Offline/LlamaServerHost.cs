@@ -26,6 +26,9 @@ public enum LlamaStartReason
     /// <summary>The marker file says the GPU start failed for this version and model (<see cref="LlmGpuFallbackMarker"/>).</summary>
     Remembered,
 
+    /// <summary>The only GPU is integrated Intel graphics, which is slower than the CPU (<see cref="LlmGpuChoice"/>).</summary>
+    SlowGpu,
+
     /// <summary>The GPU start just failed; this start is the one CPU retry.</summary>
     GpuStartFailed,
 

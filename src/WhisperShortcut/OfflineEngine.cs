@@ -430,9 +430,12 @@ internal sealed class OfflineEngine : IDisposable
                     var file = Path.GetFileName(llm.GgufPath);
                     var version = UpdateService.CurrentVersion;
                     var remembered = GpuFallbackMarker.Matches(version, file);
+                    var adapters = DisplayAdapters.Names();
+                    var slowGpu = Core.LlmGpuChoice.PrefersCpu(adapters);
+                    Core.Log.Info($"Display adapters: {string.Join(", ", adapters)}");
                     _server = new Core.LlamaServerHost(exe, llm.GgufPath, _job.Assign,
-                        remembered ? Core.LlamaStartMode.Cpu : Core.LlamaStartMode.Auto,
-                        remembered ? Core.LlamaStartReason.Remembered : Core.LlamaStartReason.Default,
+                        remembered || slowGpu ? Core.LlamaStartMode.Cpu : Core.LlamaStartMode.Auto,
+                        remembered ? Core.LlamaStartReason.Remembered : slowGpu ? Core.LlamaStartReason.SlowGpu : Core.LlamaStartReason.Default,
                         () => GpuFallbackMarker.Write(version, file));
                     _serverModelId = llm.Id;
                 }
