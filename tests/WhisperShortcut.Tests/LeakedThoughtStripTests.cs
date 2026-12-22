@@ -227,6 +227,13 @@ public class LeakedThoughtStripTests
         Assert.Equal("Hallo Mark,\n\nPlan: morgen", TextCleanup.StripLeakedPlanning("Hallo Mark,\n\nPlan: morgen"));
     }
 
+    [Theory]
+    [InlineData("Plan: MRT der LWS, Kontrolle in zwei Wochen.\n\nMit freundlichen Grüßen")]
+    [InlineData("Plan:\n- Ibuprofen 600\n- Physiotherapie\n\nWiedervorstellung bei Bedarf.")]
+    [InlineData("Details: siehe Anhang.\n\nViele Grüße")]
+    public void ASingleLabelIsARealAnswerAndStaysWhole(string answer) =>
+        Assert.Equal(answer, TextCleanup.NormalizeReply(answer));
+
     [Fact]
     public void ExampleBSeparatedByBlankLineKeepsTheEmail() =>
         Assert.Equal(ExampleBAnswer.Replace("\r\n", "\n"),
@@ -235,8 +242,8 @@ public class LeakedThoughtStripTests
     [Fact]
     public void GeminiSinglePartWithBlankLineIsCutByNormalizeReply()
     {
-        var json = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Plan: greet.\\n\\nHallo Mark\"}]}}]}";
-        Assert.Equal("Plan: greet.\n\nHallo Mark", GeminiClient.ExtractText(json));
+        var json = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Plan: greet.\\nTask: short.\\n\\nHallo Mark\"}]}}]}";
+        Assert.Equal("Plan: greet.\nTask: short.\n\nHallo Mark", GeminiClient.ExtractText(json));
         Assert.Equal("Hallo Mark", TextCleanup.NormalizeReply(GeminiClient.ExtractText(json)));
     }
 

@@ -250,8 +250,16 @@ public static class TextCleanup
         if (paragraphs.Count < 2 || !LooksLikePlanning(paragraphs[0])) return null;
         var start = paragraphs.FindIndex(p => !LooksLikePlanning(p));
         if (start <= 0) return null;
+        // Stricter than the Mac: "Plan: MRT, Kontrolle in zwei Wochen." is also how a doctor's note starts, and the
+        // answer replaces the selection. One label alone is no proof of a leak; "The user ..." or two header lines are.
+        if (!paragraphs[0].TrimStart().StartsWith("The user ", StringComparison.Ordinal)
+            && paragraphs.Take(start).SelectMany(p => p.Split('\n')).Count(l => IsPlanningHeaderLine(l.Trim())) < 2)
+            return null;
         return string.Join("\n\n", paragraphs.Skip(start));
     }
+
+    private static bool IsPlanningHeaderLine(string trimmedLine) =>
+        trimmedLine.StartsWith("The user ", StringComparison.Ordinal) || IsPlanningLabelLine(trimmedLine);
 
     private static bool IsPlanningLabelLine(string trimmedLine)
     {
