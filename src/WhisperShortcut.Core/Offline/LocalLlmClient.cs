@@ -81,10 +81,12 @@ public sealed class LocalLlmClient
     /// <summary>
     /// Limit until the first content token arrives (response headers plus prompt processing). WHY: llama-server sends
     /// nothing while it digests a long prompt, and on a slow CPU that takes minutes; a long dictated instruction or a
-    /// template must not be mistaken for a hang. An explicit <c>deadline</c> passed to
+    /// template must not be mistaken for a hang. Measured (2026-12-22, mini PC, CPU): 78 s with Qwen3 4B for a
+    /// two-minute instruction; Qwen3.5 9B is about twice as large, which left no room under the first limit of 3 min.
+    /// A server that died is noticed at once through the lost connection. An explicit <c>deadline</c> passed to
     /// <see cref="CompleteAsync"/> replaces this limit, so a summary keeps its old behaviour.
     /// </summary>
-    public TimeSpan FirstTokenTimeout { get; set; } = TimeSpan.FromMinutes(3);
+    public TimeSpan FirstTokenTimeout { get; set; } = TimeSpan.FromMinutes(6);
 
     /// <summary>
     /// Limit between two received data events once the first content token has arrived. WHY: a model that writes slowly
