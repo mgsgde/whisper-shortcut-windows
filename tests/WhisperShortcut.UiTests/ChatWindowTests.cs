@@ -77,7 +77,8 @@ public sealed class ChatWindowTests : IDisposable
     {
         var settings = Core.Settings.Load(Path.Combine(_dir, "settings.json"), new Core.PlainSecretProtector());
         return new ChatWindow(settings, new Core.ChatClient(() => "", () => ""), new OfflineEngine(settings),
-            new Core.MeetingStore(Path.Combine(_dir, "meetings")), () => { }, () => false, () => { }, () => { }, _ => new NoTools())
+            new Core.MeetingStore(Path.Combine(_dir, "meetings")), () => { }, () => false, () => { }, () => { }, _ => new NoTools(),
+            () => Array.Empty<Core.Mcp.McpSetting>())
         {
             ShowInTaskbar = false,
         };

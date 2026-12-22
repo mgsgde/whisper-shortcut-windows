@@ -16,6 +16,11 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private readonly Core.OpenAiClient _openAi;
     private readonly OptionButton _onlineMode;
     private readonly OptionButton _offlineMode;
+    private readonly Core.UsageLog? _usage;
+    private readonly ToggleSwitch _saveUsageData;
+    private Card _usageCard = null!;
+    private Control _usagePausedRow = null!;
+    private ThemedLabel _usageStatus = null!;
     private readonly ModelRow _speechRow;
     private readonly ModelRow _llmRow;
     private readonly FluentCombo _llmChoice;
@@ -44,6 +49,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private readonly Bar _micMeter;
     private readonly HotkeyBox _dictateKey;
     private readonly HotkeyBox _promptKey;
+    private readonly LinkLabel _promptGlossaryLink;
     private readonly HotkeyBox _glossaryKey;
     private readonly HotkeyBox _settingsKey;
     private readonly ToggleSwitch _rightCtrl;
@@ -62,7 +68,10 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private readonly TextBox _glossary;
     private readonly ThemedLabel _glossaryCount;
     private readonly TextBox _template;
-    private readonly TextBox[] _quick = new TextBox[Core.QuickActionList.Max];
+    // Dictate Prompt → Schnellanweisungen: one text box per row, rows added and removed like on the Mac (QuickPromptsSection).
+    private readonly List<TextBox> _quick = new();
+    private TableLayoutPanel _quickRows = null!;
+    private FluentButton _quickAdd = null!;
     // Vorlagen page: a working copy of the templates, written to the settings only on Save.
     private readonly List<Core.DictationTemplate> _templates;
     private readonly HotkeyBox _templateKey;
@@ -100,6 +109,10 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private bool _syncingDictationOnly;
     private readonly Func<bool, Core.DictationOnlySwitchOutcome>? _setDictationOnly;
     private readonly List<(Card Card, Control Row)> _dictationOnlyKeyRows = new();
+    // Allgemein: keys without a combination, folded behind „Weitere Tastenkürzel“ (Mac KeyboardShortcutsSection).
+    private LinkLabel _moreKeysToggle = null!;
+    private Card _moreKeysCard = null!;
+    private bool _moreKeysOutsideDictationOnly;
     private readonly List<Control> _dictationOnlyHidden = new();
     private (LinkLabel Toggle, Control[] Items) _dictateAdvanced;
     private readonly Dictionary<string, Control> _pages = new();
@@ -159,9 +172,11 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private const int KeyWidth = 200, ComboWidth = 300, ToggleWidth = 88, ButtonWidth = 120;
 
     public SettingsForm(Core.Settings settings, OfflineEngine offline, Core.GeminiClient gemini, Core.OpenAiClient openAi, UpdateService updates, McpService? mcp = null,
-        Func<bool, Core.DictationOnlySwitchOutcome>? setDictationOnly = null)
+        Func<bool, Core.DictationOnlySwitchOutcome>? setDictationOnly = null,
+        Core.UsageLog? usage = null)
     {
         _settings = settings;
+        _usage = usage;
         _setDictationOnly = setDictationOnly;
         _updates = updates;
         _offline = offline;
@@ -267,17 +282,46 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         var promptKeyRow = KeyRow("Dictate Prompt", "Markierten Text per Sprache bearbeiten. Ein Druck während der Verarbeitung bricht ab.", _promptKey);
         var screenshotKeyRow = KeyRow("Bildschirmfoto", "Bereich aufziehen; das Bild landet in der Zwischenablage.", _screenshotKey);
         var readAloudKeyRow = ReadAloudKeyRow(); // SettingsForm.ReadAloud.cs
-        keysCard.AddRow(promptKeyRow);
-        keysCard.AddRow(screenshotKeyRow);
-        keysCard.AddRow(readAloudKeyRow);
-        keysCard.AddRow(KeyRow("Ins Glossar", "Das richtig geschriebene Wort irgendwo markieren und das Kürzel drücken.", _glossaryKey));
-        keysCard.AddRow(KeyRow("Live diktieren", "Der Text erscheint schon beim Sprechen, nach jeder kurzen Pause. Nur mit der "
-            + "Spracherkennung auf diesem PC (Parakeet).", _liveKey));
+        var glossaryKeyRow = KeyRow("Ins Glossar", "Das richtig geschriebene Wort irgendwo markieren und das Kürzel drücken.", _glossaryKey);
+        var liveKeyRow = KeyRow("Live diktieren", "Der Text erscheint schon beim Sprechen, nach jeder kurzen Pause. Nur mit der "
+            + "Spracherkennung auf diesem PC (Parakeet).", _liveKey);
         var chatKeyRow = ChatKeyRow(); // SettingsForm.Chat.cs; Mac order: after Live diktieren, before Einstellungen
-        keysCard.AddRow(chatKeyRow);
-        foreach (var hiddenRow in new Control[] { promptKeyRow, screenshotKeyRow, readAloudKeyRow, chatKeyRow }) _dictationOnlyKeyRows.Add((keysCard, hiddenRow));
-        keysCard.AddRow(KeyRow("Einstellungen öffnen", "Öffnet dieses Fenster, ein zweiter Druck schließt es.", _settingsKey));
+        var settingsKeyRow = KeyRow("Einstellungen öffnen", "Öffnet dieses Fenster, ein zweiter Druck schließt es.", _settingsKey);
+        // Mac KeyboardShortcutsSection: after Diktieren, the set keys stay in the list; the empty ones sit behind
+        // „Weitere Tastenkürzel“, decided once when the window is built (a key set there stays there until next time).
+        var moreKeysCard = new Card();
+        var others = new (Control Row, HotkeyBox Key)[]
+        {
+            (promptKeyRow, _promptKey), (screenshotKeyRow, _screenshotKey), (readAloudKeyRow, _readAloudKey),
+            (glossaryKeyRow, _glossaryKey), (liveKeyRow, _liveKey), (chatKeyRow, _chatKey), (settingsKeyRow, _settingsKey),
+        };
+        var dictationOnlyRows = new HashSet<Control> { promptKeyRow, screenshotKeyRow, readAloudKeyRow, chatKeyRow };
+        var foldedRows = new List<Control>();
+        foreach (var (row, key) in others)
+        {
+            bool set = Hotkey.TryParse(key.Value, out _);
+            var card = set ? keysCard : moreKeysCard;
+            card.AddRow(row);
+            if (!set) foldedRows.Add(row);
+            // The rows of keys that do not register in "Nur Diktat" hide with it, in whichever card they are.
+            if (dictationOnlyRows.Contains(row)) _dictationOnlyKeyRows.Add((card, row));
+        }
         general.Controls.Add(keysCard);
+        _moreKeysToggle = new LinkLabel { Text = "▸ Weitere Tastenkürzel", AutoSize = true, Margin = new Padding(0, 8, 0, 4), AccessibleName = "Weitere Tastenkürzel zeigen" };
+        _moreKeysCard = moreKeysCard;
+        _moreKeysCard.Visible = false;
+        _moreKeysOutsideDictationOnly = foldedRows.Any(r => !dictationOnlyRows.Contains(r));
+        _moreKeysToggle.LinkClicked += (_, _) =>
+        {
+            bool open = !_moreKeysCard.Visible;
+            _moreKeysCard.Visible = open;
+            _moreKeysToggle.Text = open ? "▾ Weitere Tastenkürzel" : "▸ Weitere Tastenkürzel";
+            _moreKeysToggle.AccessibleName = open ? "Weitere Tastenkürzel verbergen" : "Weitere Tastenkürzel zeigen";
+            FitHints();
+        };
+        _moreKeysToggle.Visible = foldedRows.Count > 0;
+        general.Controls.Add(_moreKeysToggle);
+        general.Controls.Add(_moreKeysCard);
 
         // --- start ---
         general.Controls.Add(Section("Start", subtitle: "Ob WhisperShortcut mit Windows startet."));
@@ -354,11 +398,12 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         _geminiKey = new KeyField(settings.ApiKey ?? "", (k, ct) => _gemini.CheckKeyAsync(k, ct), GeminiKeyMessage, k => SaveCheckedKey(k, Core.CloudProviders.Gemini));
         AddKeyCard(accounts, _geminiKey, "Google-API-Schlüssel", "Für Gemini: Diktieren und Dictate Prompt. Bitte einen Schlüssel aus einem "
             + "Google-Projekt mit Abrechnung verwenden: Im kostenlosen Kontingent darf Google die Aufnahmen zum Training nutzen.",
-            "Schlüssel in Google AI Studio erstellen", Core.CloudProviders.Gemini.KeyUrl);
+            "AIza…", ("Schlüssel in Google AI Studio erstellen", Core.CloudProviders.Gemini.KeyUrl),
+            ("Limits einstellen unter console.cloud.google.com/…/quotas", "https://console.cloud.google.com/apis/api/generativelanguage.googleapis.com/quotas"));
         _openAiKey = new KeyField(settings.OpenAiKey ?? "", (k, ct) => _openAi.CheckKeyAsync(k, ct), OpenAiKeyMessage, k => SaveCheckedKey(k, Core.CloudProviders.OpenAi));
         AddKeyCard(accounts, _openAiKey, "OpenAI-API-Schlüssel", "Für die Transkriptions- und Textmodelle von OpenAI. Ein API-Schlüssel mit "
             + "Guthaben auf platform.openai.com; ein ChatGPT-Abo zählt dafür nicht.",
-            "Schlüssel bei OpenAI erstellen", Core.CloudProviders.OpenAi.KeyUrl);
+            "sk-…", ("Schlüssel bei OpenAI erstellen", Core.CloudProviders.OpenAi.KeyUrl));
 
         // ================= page: Diktieren =================
         // --- Modus (Mac SpeechToTextSettingsTab.dictateModeSection): above the model, because Live depends on it ---
@@ -534,7 +579,12 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             + "Auf diesem PC arbeitet das Sprachmodell darunter.");
         _promptOpenAiCard = ModelCard(_promptStep.OpenAi, "OpenAI-Modell", "Gilt, wenn Texte über OpenAI bearbeitet werden.");
         prompt.Controls.Add(Hidden(textEngineCard, _promptGeminiCard, _promptOpenAiCard));
-        prompt.Controls.Add(ModelPicker("Modell für Dictate Prompt", _promptStep));
+        var promptPicker = ModelPicker("Modell für Dictate Prompt", _promptStep);
+        prompt.Controls.Add(promptPicker);
+        // Mac #429: right under the speech note („Spracherkennung: … mit deinem Glossar“), inside the picker card, a way to that Glossary.
+        _promptGlossaryLink = new LinkLabel { Text = "Glossar bearbeiten", AutoSize = true, Margin = new Padding(0, 4, 0, 0), AccessibleName = "Glossar unter Diktieren bearbeiten" };
+        _promptGlossaryLink.LinkClicked += (_, _) => { ShowPage(DictatePage); _glossary.Focus(); };
+        promptPicker.Controls[0].Controls.Add(_promptGlossaryLink); // the card's one row: tiles, „Weitere Modelle“, note
 
         // --- offline language model (Mac: the local models in the Dictate Prompt picker) ---
         prompt.Controls.Add(Section("Offline-Sprachmodell"));
@@ -579,29 +629,22 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             + $"({Hotkey.Display(settings.ActiveKey(Core.HotkeyAction.Prompt).Length > 0 ? settings.ActiveKey(Core.HotkeyAction.Prompt) : settings.Key(Core.HotkeyAction.Prompt))}). "
             + $"Klick einen an oder drück {Core.QuickActionCard.KeyRange}, statt zu sprechen: Er wirkt auf die Markierung oder, ohne Markierung, "
             + "auf das gerade Diktierte. Bei Gleichstand gewinnt die obere. Leere Felder werden ausgelassen.", 0));
-        var quickTable = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0) };
-        quickTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
-        quickTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < _quick.Length; i++)
+        _quickRows = new TableLayoutPanel { ColumnCount = 1, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0) };
+        _quickAdd = new FluentButton("+ Anweisung hinzufügen") { MinimumSize = new Size(ButtonWidth, 32), Margin = new Padding(0, 4, 0, 0) };
+        _quickAdd.Click += (_, _) =>
         {
-            quickTable.Controls.Add(new ThemedLabel { Text = $"{i + 1}.", Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) }, 0, i);
-            _quick[i] = new TextBox
-            {
-                MaxLength = Core.QuickActionList.MaxLength, AccessibleName = $"Schnellanweisung {i + 1}",
-                Text = i < settings.QuickActions.Count ? settings.QuickActions[i] : "",
-                PlaceholderText = i == 0 ? "z. B. Als Arztbrief formulieren" : "",
-            };
-            quickTable.Controls.Add(new FieldFrame(_quick[i]) { Margin = new Padding(0, 3, 0, 3) }, 1, i);
-        }
-        var quickReset = new LinkLabel { Text = "Vorschläge wiederherstellen", AutoSize = true, Margin = new Padding(0, 8, 0, 0), AccessibleName = "Vorschläge wiederherstellen" };
-        quickReset.LinkClicked += (_, _) =>
-        {
-            for (int i = 0; i < _quick.Length; i++)
-                _quick[i].Text = i < Core.QuickActionList.Defaults.Count ? Core.QuickActionList.Defaults[i] : "";
+            ShowQuick(QuickTexts().Append("").ToList());
+            _quick[^1].Focus();
         };
+        var quickReset = new LinkLabel { Text = "Vorschläge wiederherstellen", AutoSize = true, Margin = new Padding(16, 12, 0, 0), AccessibleName = "Vorschläge wiederherstellen" };
+        quickReset.LinkClicked += (_, _) => ShowQuick(Core.QuickActionList.Defaults);
+        ShowQuick(settings.QuickActions);
         var quickBlock = Block();
-        quickBlock.Controls.Add(quickTable);
-        quickBlock.Controls.Add(quickReset);
+        quickBlock.Controls.Add(_quickRows);
+        var quickButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        quickButtons.Controls.Add(_quickAdd);
+        quickButtons.Controls.Add(quickReset);
+        quickBlock.Controls.Add(quickButtons);
         var quickCard = new Card();
         quickCard.AddRow(quickBlock);
         prompt.Controls.Add(quickCard);
@@ -809,6 +852,31 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         // „Schlüssel nötig“ on the tiles follows the key fields on Konten.
         _geminiKey.Box.TextChanged += (_, _) => RefreshPickers();
         _openAiKey.Box.TextChanged += (_, _) => RefreshPickers();
+
+        // --- Nutzungsdaten (Mac UsageDataSection). Hidden in Nur Diktat like on the Mac; paused, not hidden, in Offline Mode. ---
+        var usageSection = Section(Core.UsageDataCopy.Section);
+        privacy.Controls.Add(usageSection);
+        _saveUsageData = new ToggleSwitch { Checked = settings.SaveUsageData, AccessibleName = Core.UsageDataCopy.Title };
+        _usageCard = new Card();
+        _usageCard.AddRow(SettingRow(Core.UsageDataCopy.Title, Core.UsageDataCopy.SettingsCaption, _saveUsageData, ToggleWidth, out _));
+        var paused = Block();
+        var pausedText = new ThemedLabel { Text = Core.UsageDataCopy.PausedOffline, AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(0) };
+        Fit(pausedText, 2 * RowPadding);
+        paused.Controls.Add(pausedText);
+        _usagePausedRow = paused;
+        _usageCard.AddRow(paused);
+        _usageCard.SetRowVisible(paused, settings.OfflineMode);
+        var openUsage = new FluentButton(Core.UsageDataCopy.OpenButton) { MinimumSize = new Size(ButtonWidth + 40, 32), AccessibleName = Core.UsageDataCopy.OpenAccessible };
+        openUsage.Click += (_, _) => OpenFolder(_usage?.Folder ?? Core.UsageLog.DefaultDirectory);
+        var deleteUsage = new FluentButton(Core.UsageDataCopy.DeleteButton) { MinimumSize = new Size(ButtonWidth + 40, 32), Danger = true, AccessibleName = Core.UsageDataCopy.DeleteAccessible };
+        deleteUsage.Click += (_, _) => DeleteUsageData();
+        var usageButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        usageButtons.Controls.Add(openUsage);
+        usageButtons.Controls.Add(deleteUsage);
+        _usageCard.AddRow(SettingRow(Core.UsageDataCopy.FolderTitle, Core.UsageDataCopy.FolderCaption, usageButtons, 2 * (ButtonWidth + 40) + 8, out _usageStatus));
+        privacy.Controls.Add(_usageCard);
+        _dictationOnlyHidden.Add(usageSection);
+        _dictationOnlyHidden.Add(_usageCard);
 
         // Mac PrivacyPermissionsTab „Privacy“ (PrivacyCopy): what the app does and does not do with your data.
         privacy.Controls.Add(Section(Core.PrivacyCopy.SectionTitle, subtitle: Core.PrivacyCopy.SectionSubtitle));
@@ -1104,6 +1172,10 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             _updateButton = new FluentButton("Suchen");
             _updateStatus = new ThemedLabel();
             _autoUpdate = new ToggleSwitch { Checked = _settings.AutoUpdateCheck };
+            // The "updateChannel" binding reads this combo when the window loads; left null it threw in OnLoad,
+            // so the Dev window never finished loading and saved no change.
+            _updateChannel = new FluentCombo();
+            FillChoices(_updateChannel, Core.Choices.UpdateChannel, _settings.UpdateChannel);
             var note = new ThemedLabel
             {
                 Text = "Die Dev-Version wird über die Aufgabenplanung aktualisiert (tools/dev).",
@@ -1167,7 +1239,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         var dataCard = new Card();
         dataCard.AddRow(SettingRow("Einstellungen und Glossar", "Einstellungen, Glossar, eigene Anweisungen und der Schlüssel (verschlüsselt).",
             dataFolder, ButtonWidth, out _));
-        dataCard.AddRow(SettingRow("Offline-Modelle und Protokoll", "Die geladenen Modelle (Unterordner Offline) und das Protokoll. "
+        dataCard.AddRow(SettingRow("Offline-Modelle und Protokoll", "Die geladenen Modelle (Unterordner Offline), das Protokoll und, wenn du sie speicherst, die Nutzungsdaten (Unterordner UsageData). "
             + "Das Protokoll hilft bei Fehlermeldungen und enthält keine diktierten Texte und keinen Schlüssel.", logButtons, ButtonWidth + 104, out _));
         dataCard.AddRow(SettingRow("App zurücksetzen", "Löscht alle Einstellungen, das Glossar, die Anweisungen und das Protokoll. "
             + "API-Schlüssel und Offline-Modelle bleiben. Danach beendet sich WhisperShortcut und beginnt beim nächsten Start mit der Einführung.",
@@ -1213,12 +1285,34 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         _updateButton.Accent = true;
     }
 
+    /// <summary>„Kontextdaten löschen …“: only the usage-log files; prompts, chat commands and settings stay (Windows keeps prompts in settings.json).</summary>
+    private void DeleteUsageData()
+    {
+        if (ChoiceDialog.Ask(this, Core.UsageDataCopy.DeleteHeading, Core.UsageDataCopy.DeleteText,
+            new[] { Core.UsageDataCopy.DeleteConfirm, Core.UsageDataCopy.Cancel }, danger: true) != 0) return;
+        try
+        {
+            if (_usage != null) _usage.DeleteAll();
+            else Core.UsageLog.DeleteFiles(Core.UsageLog.DefaultDirectory);
+            _usageStatus.Text = Core.UsageDataCopy.Deleted;
+            _usageStatus.Tone = Tone.Good;
+        }
+        catch (Exception e)
+        {
+            Warn(Core.UserCopy.TechnicalFallback("Nicht alles konnte gelöscht werden, vermutlich ist eine Datei noch geöffnet.", e.Message));
+        }
+    }
+
+    internal bool UsageToggleEnabledForTests => _saveUsageData.Enabled;
+    internal bool UsagePausedVisibleForTests => _usagePausedRow.Visible;
+    internal bool UsageSectionVisibleForTests => _usageCard.Visible;
+
     private void ResetApp()
     {
         // Mac „Reset app to default?“: everything goes except the API keys (and, there as here, the downloaded models).
         if (ChoiceDialog.Ask(this, "App auf Standard zurücksetzen?",
             "Gelöscht werden alle Einstellungen, das Glossar, die Schnellanweisungen, die Vorlagen, die eigenen Anweisungen mit "
-            + "ihren früheren Fassungen und das Protokoll. Der Start mit Windows wird abgeschaltet. API-Schlüssel und geladene "
+            + "ihren früheren Fassungen, die Nutzungsdaten und das Protokoll. Der Start mit Windows wird abgeschaltet. API-Schlüssel und geladene "
             + "Offline-Modelle bleiben erhalten.\n\n"
             + "Danach beendet sich WhisperShortcut. Beim nächsten Start beginnt es mit der Einführung. Das lässt sich nicht rückgängig machen.",
             new[] { "Zurücksetzen und beenden", "Abbrechen" }, danger: true) != 0) return;
@@ -1278,6 +1372,77 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     }
 
     /// <summary>Controls that hold state but are not shown (the provider and model combos behind the model tiles).</summary>
+    /// <summary>For the UI tests: the Schnellanweisungen rows as shown.</summary>
+    internal IReadOnlyList<string> QuickTextsForTests => QuickTexts();
+
+    /// <summary>What the Schnellanweisungen rows hold, blank rows included (the binding drops them).</summary>
+    private List<string> QuickTexts() => _quick.Select(q => q.Text).ToList();
+
+    /// <summary>
+    /// Mac QuickPromptsSection: one row per instruction with its key (Strg+n), „nach oben“ and „entfernen“; at most
+    /// <see cref="Core.QuickActionList.Max"/>, one per Strg key.
+    /// </summary>
+    private void ShowQuick(IReadOnlyList<string> texts)
+    {
+        _quickRows.SuspendLayout();
+        foreach (Control c in _quickRows.Controls.Cast<Control>().ToList()) c.Dispose();
+        _quickRows.Controls.Clear();
+        _quick.Clear();
+        if (texts.Count == 0)
+            _quickRows.Controls.Add(Wrap("Noch keine Schnellanweisungen. Leg eine an oder hol die Vorschläge zurück.", 2 * RowPadding, small: true));
+        for (int i = 0; i < texts.Count && i < Core.QuickActionList.Max; i++)
+        {
+            int index = i;
+            var box = new TextBox
+            {
+                MaxLength = Core.QuickActionList.MaxLength, AccessibleName = $"Schnellanweisung {i + 1}", Text = texts[i],
+                PlaceholderText = "z. B. Als Arztbrief formulieren",
+            };
+            _quick.Add(box);
+            var row = new TableLayoutPanel { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 6) };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int c = 0; c < 3; c++) row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.Controls.Add(new FieldFrame(box) { Dock = DockStyle.Fill, Margin = new Padding(0) }, 0, 0);
+            row.Controls.Add(new ThemedLabel
+            {
+                Text = $"Strg+{i + 1}", Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.None, Margin = new Padding(8, 0, 4, 0),
+                AccessibleRole = AccessibleRole.None,
+            }, 1, 0);
+            var up = IconButton("\uE74A", $"Schnellanweisung {i + 1} nach oben", "Nach oben – eine kleinere Nummer");
+            up.Enabled = i > 0;
+            up.Click += (_, _) =>
+            {
+                var list = QuickTexts();
+                (list[index - 1], list[index]) = (list[index], list[index - 1]);
+                ShowQuick(list);
+                _quick[index - 1].Focus();
+            };
+            var remove = IconButton("\uE738", $"Schnellanweisung {i + 1} entfernen", "Diese Anweisung entfernen");
+            remove.Click += (_, _) =>
+            {
+                var list = QuickTexts();
+                list.RemoveAt(index);
+                ShowQuick(list);
+            };
+            row.Controls.Add(up, 2, 0);
+            row.Controls.Add(remove, 3, 0);
+            _quickRows.Controls.Add(row);
+        }
+        _quickAdd.Enabled = _quick.Count < Core.QuickActionList.Max;
+        new ToolTip().SetToolTip(_quickAdd, _quickAdd.Enabled ? "Eine eigene Anweisung hinzufügen"
+            : $"Höchstens {Core.QuickActionList.Max} Anweisungen, eine je Strg-Taste");
+        _quickRows.ResumeLayout(true);
+        Theme.Apply(_quickRows);
+        if (_loaded) FitHints();
+
+        FluentButton IconButton(string glyph, string name, string tip)
+        {
+            var b = new FluentButton(glyph) { Font = Theme.Icons, AutoSize = false, MinimumSize = new Size(36, 30), Size = new Size(36, 30), Margin = new Padding(4, 0, 0, 0), AccessibleName = name };
+            new ToolTip().SetToolTip(b, tip);
+            return b;
+        }
+    }
+
     private static Panel Hidden(params Control[] controls)
     {
         var holder = new Panel { Visible = false, Size = Size.Empty, Margin = new Padding(0) };
@@ -1452,6 +1617,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         ["Hilfe und Entwickler"] = "\uE897", ["Lizenz"] = "\uE8A5", ["Verbindung"] = "\uE71B", ["Was KI-Apps dürfen"] = "\uE72E",
         ["Mit Claude verbinden"] = "\uE8F2", ["Änderungen durch KI-Apps"] = "\uE81C",
         ["Google-API-Schlüssel"] = "\uE8D7", ["OpenAI-API-Schlüssel"] = "\uE8D7",
+        ["Nutzungsdaten"] = "\uE81C",
     };
 
     /// <summary>
@@ -1691,6 +1857,8 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     {
         public TextBox Box { get; }
         public ThemedLabel Status { get; } = new() { AutoSize = true, Margin = new Padding(0, 4, 0, 0), Text = "" };
+        /// <summary>Mac APIKeyStatusChip: the short state next to the section heading; <see cref="Status"/> says why.</summary>
+        public Pill Badge { get; } = new("Nicht festgelegt", Tone.Secondary);
         public Control Section { get; set; } = null!;
         public Card Card { get; set; } = null!;
         public string Value => Box.Text.Trim();
@@ -1709,10 +1877,12 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             _message = message;
             _commit = commit;
             Box = new TextBox { UseSystemPasswordChar = true, Text = value };
+            ShowUnchecked();
             // Pasting a key is the moment to know whether it works.
             Box.TextChanged += (_, _) =>
             {
                 SetStatus("", Tone.Secondary);
+                ShowUnchecked();
                 _debounce.Stop();
                 if (Value.Length >= 20) _debounce.Start();
             };
@@ -1727,9 +1897,11 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             if (key.Length == 0)
             {
                 SetStatus("", Tone.Secondary);
+                ShowUnchecked();
                 return;
             }
             SetStatus("Wird geprüft …", Tone.Secondary);
+            Badge.Set("Wird geprüft …", Tone.Secondary);
             Core.KeyCheck result;
             try { result = await _check(key, cts.Token); }
             catch (OperationCanceledException) { return; }
@@ -1743,6 +1915,23 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             // Value may have changed while Google answered: only the key that was checked is saved.
             if (result == Core.KeyCheck.Ok && key == Value && _commit(key)) text = "✓ Schlüssel funktioniert und ist gespeichert";
             SetStatus(text, tone);
+            var (badge, badgeTone, glyph) = BadgeFor(result);
+            Badge.Set(badge, badgeTone, glyph);
+        }
+
+        /// <summary>Mac APIKeyStatus: connected, invalid, or present but not verified (no connection, odd answer).</summary>
+        internal static (string Text, Tone Tone, string Glyph) BadgeFor(Core.KeyCheck result) => result switch
+        {
+            Core.KeyCheck.Ok => ("Verbunden", Tone.Good, "\uE73E"),
+            Core.KeyCheck.Invalid or Core.KeyCheck.Forbidden => ("Ungültiger Schlüssel", Tone.Bad, "\uE711"),
+            _ => ("Nicht geprüft", Tone.Caution, "\uE9CE"),
+        };
+
+        /// <summary>Before a check: „Nicht festgelegt“ for an empty field, otherwise „Nicht geprüft“.</summary>
+        private void ShowUnchecked()
+        {
+            if (Value.Length == 0) Badge.Set("Nicht festgelegt", Tone.Secondary);
+            else Badge.Set("Nicht geprüft", Tone.Secondary);
         }
 
         private void SetStatus(string text, Tone tone)
@@ -1756,19 +1945,40 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         {
             _debounce.Dispose();
             _cts?.Cancel();
+            Badge.Dispose(); // the tour shows no badge, so nothing else disposes it there
         }
     }
 
-    private void AddKeyCard(Control page, KeyField key, string title, string note, string linkText, string url)
+    /// <summary>
+    /// Mac APIKeyEntrySection: heading with the status capsule at its right, the field with the provider's key prefix as
+    /// placeholder and an eye to show the key, then the help links. Windows adds „Prüfen“ and a line that says why.
+    /// </summary>
+    private void AddKeyCard(Control page, KeyField key, string title, string note, string placeholder, params (string Text, string Url)[] links)
     {
-        key.Section = Section(title);
-        page.Controls.Add(key.Section);
+        var head = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0), Padding = new Padding(0) };
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var section = Section(title);
+        head.Controls.Add(section, 0, 0);
+        key.Badge.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+        key.Badge.Margin = new Padding(12, 0, 0, section.Margin.Bottom + 2);
+        head.Controls.Add(key.Badge, 1, 0);
+        key.Section = head;
+        page.Controls.Add(head);
         key.Box.AccessibleName = title;
-        var show = new FluentButton("Anzeigen") { MinimumSize = new Size(100, 32), AccessibleName = title + " anzeigen oder verbergen" };
+        key.Box.PlaceholderText = placeholder;
+        const string ShowGlyph = "\uE7B3", HideGlyph = "\uED1A";
+        var show = new FluentButton(ShowGlyph) { Font = Theme.Icons, AutoSize = false, MinimumSize = new Size(40, 32), Size = new Size(40, 32), AccessibleName = "API-Schlüssel anzeigen" };
+        var tip = new ToolTip();
+        tip.SetToolTip(show, "API-Schlüssel anzeigen");
+        show.Disposed += (_, _) => tip.Dispose();
         show.Click += (_, _) =>
         {
             key.Box.UseSystemPasswordChar = !key.Box.UseSystemPasswordChar;
-            show.Text = key.Box.UseSystemPasswordChar ? "Anzeigen" : "Verbergen";
+            bool hidden = key.Box.UseSystemPasswordChar;
+            show.Text = hidden ? ShowGlyph : HideGlyph;
+            show.AccessibleName = hidden ? "API-Schlüssel anzeigen" : "API-Schlüssel ausblenden";
+            tip.SetToolTip(show, show.AccessibleName);
         };
         var check = new FluentButton("Prüfen") { MinimumSize = new Size(100, 32), AccessibleName = title + " prüfen" };
         check.Click += (_, _) => _ = key.CheckAsync();
@@ -1777,9 +1987,12 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         Fit(key.Status, 2 * RowPadding);
         block.Controls.Add(key.Status);
         block.Controls.Add(Wrap(note, 2 * RowPadding, small: true));
-        var link = new LinkLabel { Text = linkText, AutoSize = true, Margin = new Padding(0, 2, 0, 0) };
-        link.LinkClicked += (_, _) => OpenWeb(url);
-        block.Controls.Add(link);
+        foreach (var (text, url) in links)
+        {
+            var link = new LinkLabel { Text = text, AutoSize = true, Margin = new Padding(0, 2, 0, 0) };
+            link.LinkClicked += (_, _) => OpenWeb(url);
+            block.Controls.Add(link);
+        }
         key.Card = new Card();
         key.Card.AddRow(block);
         page.Controls.Add(key.Card);
@@ -2001,6 +2214,10 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     {
         bool on = DictationOnlyOn;
         foreach (var (card, row) in _dictationOnlyKeyRows) card.SetRowVisible(row, !on);
+        // „Weitere Tastenkürzel“ only while one of its rows can show.
+        bool anyFolded = _moreKeysCard.Controls.Count > 0 && (!on || _moreKeysOutsideDictationOnly);
+        _moreKeysToggle.Visible = anyFolded;
+        if (!anyFolded) _moreKeysCard.Visible = false;
         foreach (var c in _dictationOnlyHidden) c.Visible = !on;
         RefreshDictateAudioOnlyNote();
         _dictateAdvanced.Toggle.Visible = !on;
@@ -2032,6 +2249,8 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         bool shotsPossible = online && _promptStep.SelectedEngine != Core.Engine.Local;
         _sendScreenshots.Enabled = _screenshotKey.Enabled = shotsPossible;
         _screenshotOff.Visible = !shotsPossible;
+        // Gemini online hears the instruction itself, without the Glossary (PromptSpeechNote): then no link.
+        _promptGlossaryLink.Visible = !online || _promptStep.SelectedEngine != Core.Engine.Gemini;
         _offlineState.Text = _offlineMode.Checked
             ? "Der Offline-Modus ist an: Aufnahmen und Texte bleiben auf diesem PC. Beides muss einmal geladen sein."
             : _dictateStep.SelectedEngine == Core.Engine.Local && _promptStep.SelectedEngine != Core.Engine.Local
@@ -2039,6 +2258,12 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             : _promptStep.SelectedEngine == Core.Engine.Local && _dictateStep.SelectedEngine != Core.Engine.Local
                 ? "Texte werden auf diesem PC bearbeitet, die Spracherkennung läuft online. Dafür muss das Sprachmodell geladen sein."
             : "Der Offline-Modus ist aus. Die Modelle lassen sich schon vorher laden (Diktieren, Dictate Prompt).";
+        // Mac: the switch keeps its value and is disabled while Offline Mode pauses the log.
+        if (_usageCard != null)
+        {
+            _saveUsageData.Enabled = !_offlineMode.Checked;
+            _usageCard.SetRowVisible(_usagePausedRow, _offlineMode.Checked);
+        }
         ApplyDictationOnly();
         ResumeLayout(true);
     }

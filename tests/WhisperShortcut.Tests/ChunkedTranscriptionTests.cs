@@ -4,6 +4,9 @@ namespace WhisperShortcut.Tests;
 
 public class ChunkedTranscriptionTests
 {
+    // Only guards against a hang; slow CI runners need plenty of room.
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);
+
     [Fact]
     public async Task OneChunk_IsReturnedUnchanged()
     {
@@ -43,18 +46,18 @@ public class ChunkedTranscriptionTests
         var pending = ChunkedTranscription.TranscribeAsync(chunks, Transcribe, maxParallel: 3, CancellationToken.None);
         try
         {
-            await allIn.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await allIn.Task.WaitAsync(Guard);
             release[2].SetResult();
-            await done[2].Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await done[2].Task.WaitAsync(Guard);
             release[1].SetResult();
-            await done[1].Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await done[1].Task.WaitAsync(Guard);
             release[0].SetResult();
         }
         finally
         {
             foreach (var gate in release) gate.TrySetResult();
         }
-        var text = await pending.WaitAsync(TimeSpan.FromSeconds(2));
+        var text = await pending.WaitAsync(Guard);
 
         Assert.Equal(new[] { 2, 1, 0 }, order);
         Assert.Equal("t0 t1 t2", text);
@@ -89,7 +92,7 @@ public class ChunkedTranscriptionTests
         var pending = ChunkedTranscription.TranscribeAsync(chunks, Transcribe, limit, CancellationToken.None);
         try
         {
-            var deadline = DateTime.UtcNow.AddSeconds(2);
+            var deadline = DateTime.UtcNow.AddSeconds(30);
             while (Volatile.Read(ref current) < limit && DateTime.UtcNow < deadline)
                 await Task.Delay(10);
 
@@ -102,7 +105,7 @@ public class ChunkedTranscriptionTests
         {
             release.TrySetResult();
         }
-        Assert.Equal(string.Join(" ", Enumerable.Repeat("x", count)), await pending.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(string.Join(" ", Enumerable.Repeat("x", count)), await pending.WaitAsync(Guard));
     }
 
     [Fact]

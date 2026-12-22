@@ -58,10 +58,12 @@ public readonly record struct TranscriptionPolicy(bool GlossaryBackstops, bool E
     /// then a spelling the user rejected (<c>Claude CLI (not "Cloud CLI")</c>) is corrected and a name written the common way
     /// is set to the glossary spelling. Without <see cref="GlossaryBackstops"/> the text is returned as is.
     /// </summary>
-    public string ApplyBackstops(string raw, IReadOnlyList<string> glossary)
+    /// <param name="echoRemoved">Called when a glossary list tacked onto the end was cut off (Mac glossaryEchoRemoved).</param>
+    public string ApplyBackstops(string raw, IReadOnlyList<string> glossary, Action? echoRemoved = null)
     {
         if (!GlossaryBackstops) return raw;
         var stripped = EchoStrip ? TextCleanup.StripTrailingGlossaryEcho(raw, GlossaryPrompt.EchoTerms(glossary)) : raw;
+        if (stripped != raw) echoRemoved?.Invoke();
         var corrected = GlossaryPrompt.CorrectRejectedSpellings(stripped, glossary);
         return GlossaryPrompt.ApplyTermSpellings(corrected, GlossaryPrompt.EchoTerms(glossary));
     }

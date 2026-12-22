@@ -99,9 +99,10 @@ public sealed class WelcomeWindowTests : IDisposable
 
     private WelcomeForm OpenTour() => OpenTour(out _);
 
-    private WelcomeForm OpenTour(out Core.Settings settings, Func<bool>? busy = null)
+    private WelcomeForm OpenTour(out Core.Settings settings, Func<bool>? busy = null, Action<Core.Settings>? configure = null)
     {
         settings = Core.Settings.Load(Path.Combine(_dir, "settings.json"), new Core.PlainSecretProtector());
+        configure?.Invoke(settings);
         var form = new WelcomeForm(settings, new OfflineEngine(settings), new Core.GeminiClient(settings), new Core.OpenAiClient(settings), busy)
         {
             ShowInTaskbar = false,
@@ -111,5 +112,77 @@ public sealed class WelcomeWindowTests : IDisposable
         form.Show();
         Application.DoEvents();
         return form;
+    }
+
+    // ---- Nutzungsdaten on the last step (Mac UsageDataTourToggle) ----
+
+    private WelcomeForm OpenDone(out Core.Settings settings, Action<Core.Settings>? configure = null) =>
+        OpenTour(out settings, configure: s => { configure?.Invoke(s); s.WelcomeStep = (int)Core.WelcomeStep.Done; });
+
+    [Fact]
+    public void Done_FreshAllFeatures_TurnsUsageDataOnVisibly()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenDone(out var settings);
+            Assert.Equal(Core.WelcomeStep.Done, form.StepForTests);
+            Assert.True(form.UsageCardVisibleForTests);
+            Assert.True(form.UsageToggleCheckedForTests);
+            Assert.True(form.UsageToggleEnabledForTests);
+            Assert.True(settings.SaveUsageData);
+            Assert.True(settings.SaveUsageDataTourDefaultApplied);
+        });
+    }
+
+    [Fact]
+    public void Done_TourCompletedBefore_StaysOff()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenDone(out var settings, s => s.WelcomeCompleted = true);
+            Assert.True(form.UsageCardVisibleForTests);
+            Assert.False(form.UsageToggleCheckedForTests);
+            Assert.False(settings.SaveUsageData);
+        });
+    }
+
+    [Fact]
+    public void Done_Offline_ToggleOffAndDisabled()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenDone(out var settings, s => s.OfflineMode = true);
+            Assert.False(form.UsageToggleCheckedForTests);
+            Assert.False(form.UsageToggleEnabledForTests);
+            Assert.False(settings.SaveUsageData);
+            Assert.False(settings.SaveUsageDataTourDefaultApplied);
+        });
+    }
+
+    [Fact]
+    public void Done_NurDiktat_NoCard()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenDone(out var settings, s => s.DictationOnlyMode = true);
+            Assert.False(form.UsageCardVisibleForTests);
+            Assert.False(settings.SaveUsageData);
+        });
+    }
+
+    [Fact]
+    public void Done_TurnedOffThenRevisited_StaysOff()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenDone(out var settings);
+            Assert.True(settings.SaveUsageData);
+            form.UsageToggleForTests.Checked = false; // the user turns it off
+            Assert.False(settings.SaveUsageData);
+            form.ShowStepForTests(Core.WelcomeStep.TryIt);
+            form.ShowStepForTests(Core.WelcomeStep.Done);
+            Assert.False(form.UsageToggleCheckedForTests);
+            Assert.False(settings.SaveUsageData);
+        });
     }
 }
