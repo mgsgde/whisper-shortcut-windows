@@ -363,11 +363,13 @@ public class LocalLlmTests
             }
         });
         c.RequestTimeout = TimeSpan.FromMilliseconds(500);
-        c.IdleTimeout = TimeSpan.FromSeconds(1);
+        // Idle and first-token limits are far above the cap: the bound proves the cap fired, with room for a loaded CI runner.
+        c.IdleTimeout = TimeSpan.FromSeconds(10);
+        c.FirstTokenTimeout = TimeSpan.FromSeconds(10);
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var e = await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(Url, "s", "u", CancellationToken.None));
         Assert.Equal(NoAnswer, e.Message);
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2));
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(8), "the total cap must fire, not the idle limit");
     }
 
     [Fact]
