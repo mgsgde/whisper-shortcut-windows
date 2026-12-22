@@ -1042,7 +1042,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         // A running mic test keeps the microphone (and the Windows mic indicator) busy in the background.
         Deactivate += (_, _) => { if (_probe != null) StopMicTest(); };
         // Light/dark switched in Windows while the window is open: follow it.
-        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        Theme.Follow(this);
         FormClosed += (_, _) =>
         {
             if (!_discard) RecordPromptHistory(_openedPrompts, Core.PromptTexts.Of(_settings));
@@ -1051,7 +1051,6 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         // being closed. Its subscriptions kept it alive and ran its handlers (download ticks, theme switches) forever.
         Disposed += (_, _) =>
         {
-            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             dirtyTimer.Dispose();
             _geminiKey.Dispose();
             _openAiKey.Dispose();
@@ -1076,20 +1075,6 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     {
         base.OnHandleCreated(e);
         Theme.TitleBar(this);
-    }
-
-    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
-    {
-        if (e.Category is not (Microsoft.Win32.UserPreferenceCategory.General
-                or Microsoft.Win32.UserPreferenceCategory.Color
-                or Microsoft.Win32.UserPreferenceCategory.Accessibility)
-            || IsDisposed || !IsHandleCreated) return;
-        BeginInvoke(() =>
-        {
-            if (!Theme.Refresh()) return;
-            Core.Log.Info($"Settings theme {(Theme.Dark ? "dark" : "light")}");
-            Theme.Apply(this);
-        });
     }
 
     /// <summary>Opens one of the pages (<see cref="General"/>, <see cref="DictatePage"/>, …).</summary>

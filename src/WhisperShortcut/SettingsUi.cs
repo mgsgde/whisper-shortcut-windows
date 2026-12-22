@@ -8,7 +8,8 @@ namespace WhisperShortcut;
 /// <summary>
 /// Colors and fonts of the settings window, following the Windows 11 settings app in light and dark.
 /// Only the settings window uses it: the tray menu and the recording overlay keep their own look.
-/// The controls below read the colors when they paint, so a theme switch only needs <see cref="Apply"/>.
+/// The controls below read the colors when they paint, so a theme switch only needs <see cref="Apply"/>
+/// (<see cref="Follow"/> does that for a window).
 /// </summary>
 internal static class Theme
 {
@@ -24,6 +25,47 @@ internal static class Theme
         Dark = dark;
         HighContrast = hc;
         return true;
+    }
+
+    private static Action? _changed;
+    private static bool _watching;
+
+    /// <summary>
+    /// Light/dark or high contrast switched in Windows; the colors here are the new ones already.
+    /// One Windows subscription for all windows, made with the first subscriber and kept for the life of the app.
+    /// </summary>
+    public static event Action? Changed
+    {
+        add
+        {
+            _changed += value;
+            if (_watching) return;
+            _watching = true;
+            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        }
+        remove => _changed -= value;
+    }
+
+    private static void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is not (UserPreferenceCategory.General
+                or UserPreferenceCategory.Color
+                or UserPreferenceCategory.Accessibility)
+            || !Refresh()) return;
+        Core.Log.Info($"Theme {(Dark ? "dark" : "light")}");
+        _changed?.Invoke();
+    }
+
+    /// <summary>Repaints <paramref name="form"/> in the new colors on every <see cref="Changed"/>, until it is disposed.</summary>
+    public static void Follow(Form form)
+    {
+        void Reapply()
+        {
+            if (!form.IsDisposed && form.IsHandleCreated) form.BeginInvoke(() => Apply(form));
+        }
+        Changed += Reapply;
+        // WHY on Disposed and not on FormClosed: a window built in advance can be disposed without ever being closed.
+        form.Disposed += (_, _) => Changed -= Reapply;
     }
 
     private static bool ReadDark()

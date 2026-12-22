@@ -13,6 +13,9 @@ namespace WhisperShortcut;
 internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
 {
     private const int ContentWidth = 680, PagePadX = 40;
+    // Shared by all tour windows: a font made per window was never disposed.
+    private static readonly Font HeaderIconFont = new(Theme.Icons.FontFamily, 24f);
+    private static readonly Font DoneIconFont = new(Theme.Icons.FontFamily, 32f);
 
     private readonly Core.Settings _settings;
     private readonly OfflineEngine _offline;
@@ -354,7 +357,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         var done = NewPage();
         done.Padding = new Padding(0, 16, 0, 0);
         // Mac WelcomeDoneStep: a large green seal when dictation can run, an orange mark when it cannot yet.
-        _doneIcon = new ThemedLabel { Font = new Font(Theme.Icons.FontFamily, 32f), AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
+        _doneIcon = new ThemedLabel { Font = DoneIconFont, AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
         done.Controls.Add(Centered(_doneIcon));
         _doneTitle = new ThemedLabel { Font = Theme.Title, AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
         done.Controls.Add(Centered(_doneTitle));
@@ -429,6 +432,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         };
         _host.Resize += (_, _) => FitWraps();
         HandleCreated += (_, _) => Theme.TitleBar(this);
+        Theme.Follow(this);
         FormClosed += (_, _) =>
         {
             StopMicTest();
@@ -1178,7 +1182,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         var header = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0) };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.Controls.Add(new ThemedLabel { Text = icon, Font = new Font(Theme.Icons.FontFamily, 24f), Tone = Tone.Accent, AutoSize = true, Margin = new Padding(0, 4, 14, 0) }, 0, 0);
+        header.Controls.Add(new ThemedLabel { Text = icon, Font = HeaderIconFont, Tone = Tone.Accent, AutoSize = true, Margin = new Padding(0, 4, 14, 0) }, 0, 0);
         var text = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         text.Controls.Add(new ThemedLabel { Text = title, Font = Theme.Section, AutoSize = true, Margin = new Padding(0) });
         var sub = Wrap(subtitle, 60, top: 4);

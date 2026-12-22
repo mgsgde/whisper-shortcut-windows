@@ -1,5 +1,3 @@
-using static WhisperShortcut.NativeMethods;
-
 namespace WhisperShortcut;
 
 /// <summary>
@@ -7,7 +5,7 @@ namespace WhisperShortcut;
 /// settings window: the meeting key is optional (none by default, the tray menu is enough for most),
 /// and the settings window's hotkey page is shared by several changes in flight.
 /// </summary>
-internal sealed class MeetingHotkeyDialog : Form
+internal sealed class MeetingHotkeyDialog : ThemedDialog
 {
     /// <summary>
     /// Shows the dialog. Returns the new stored hotkey, "" when the user removed it, or null when the
@@ -29,14 +27,8 @@ internal sealed class MeetingHotkeyDialog : Form
     private MeetingHotkeyDialog(string current, IReadOnlyCollection<(string Owner, string Key)> taken)
     {
         _taken = taken;
-        SuspendLayout();
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        AutoScaleMode = AutoScaleMode.Dpi;
         Text = Core.AppIdentity.Current.DisplayName;
-        Font = Theme.Body;
         FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
         ShowIcon = false;
         ShowInTaskbar = true; // opened from the tray: without a taskbar button it can vanish behind other windows
         StartPosition = FormStartPosition.CenterScreen;
@@ -47,7 +39,7 @@ internal sealed class MeetingHotkeyDialog : Form
         var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(24, 20, 24, 18) };
         root.Controls.Add(new ThemedLabel
         {
-            Text = "Tastenkürzel für Meetings", Font = new Font("Segoe UI Semibold", 14f), AutoSize = true, Margin = new Padding(0, 0, 0, 6),
+            Text = "Tastenkürzel für Meetings", Font = Theme.Section, AutoSize = true, Margin = new Padding(0, 0, 0, 6),
         });
         root.Controls.Add(new ThemedLabel
         {
@@ -74,14 +66,7 @@ internal sealed class MeetingHotkeyDialog : Form
         CancelButton = cancel;
         ResumeLayout(true);
 
-        Load += (_, _) => Theme.Apply(this);
         Shown += (_, _) => { Activate(); _box.Focus(); };
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        Theme.TitleBar(this);
     }
 
     private void Save()
