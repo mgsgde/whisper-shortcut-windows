@@ -101,7 +101,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     // Set while the editor fields are filled from a template, so their change events do not write back.
     private bool _loadingTemplate;
     private readonly ContextMenuStrip _sampleMenu, _starterMenu;
-    private readonly Core.PromptHistory _history = Core.PromptHistory.Load(Core.PromptHistory.DefaultPath);
+    private readonly Core.PromptHistory _history;
     private readonly HistoryLink _dictateHistory, _promptHistory, _templateHistory;
     private readonly ThemedLabel _dirty;
     private readonly List<(Label Label, int Inset)> _wraps = new();
@@ -147,7 +147,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private string? _keyProblem;
     private string? _lastSaveError;
     // The prompt texts when the window opened: replaced versions go into „Frühere Fassungen“ once, on close.
-    private (string Dictate, string PromptMode, string Template) _openedPrompts;
+    private Core.PromptTexts _openedPrompts;
 
     /// <summary>Raised after the settings were written; the window stays open.</summary>
     public event Action? Saved;
@@ -183,6 +183,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         Core.UsageLog? usage = null)
     {
         _settings = settings;
+        _history = Core.PromptHistory.Load(Core.PromptHistory.PathFor(settings));
         _usage = usage;
         _setDictationOnly = setDictationOnly;
         _updates = updates;
@@ -1007,7 +1008,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             FitHints();
             foreach (var b in _bindings) b.Rebase(_settings);
             _loaded = true;
-            _openedPrompts = (_settings.DictateSystemPrompt, _settings.PromptModeSystemPrompt, _settings.DictatePromptTemplate);
+            _openedPrompts = Core.PromptTexts.Of(_settings);
         };
         UpdateMode();
         UpdateModelRows();
@@ -1044,7 +1045,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         FormClosed += (_, _) =>
         {
-            if (!_discard) RecordPromptHistory(_openedPrompts.Dictate, _openedPrompts.PromptMode, _openedPrompts.Template);
+            if (!_discard) RecordPromptHistory(_openedPrompts, Core.PromptTexts.Of(_settings));
         };
         // WHY on Disposed and not on FormClosed: a window built in advance that went stale is disposed without ever
         // being closed. Its subscriptions kept it alive and ran its handlers (download ticks, theme switches) forever.
@@ -1267,7 +1268,17 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         reset.Click += (_, _) => ResetApp();
         var uninstall = new FluentButton("Deinstallieren …") { MinimumSize = new Size(ButtonWidth, 32), Danger = true, AccessibleName = "WhisperShortcut deinstallieren" };
         uninstall.Click += (_, _) => StartUninstall();
+        var export = new FluentButton("Exportieren …") { MinimumSize = new Size(ButtonWidth, 32), AccessibleName = "Einstellungen exportieren" };
+        export.Click += (_, _) => ExportSettings();
+        var import = new FluentButton("Importieren …") { MinimumSize = new Size(96, 32), AccessibleName = "Einstellungen importieren" };
+        import.Click += (_, _) => ImportSettings();
+        var transferButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        transferButtons.Controls.Add(export);
+        transferButtons.Controls.Add(import);
         var dataCard = new Card();
+        dataCard.AddRow(SettingRow("Einrichtung übertragen", "Vorlagen, Glossar, Anweisungen und Modellwahl als Datei, etwa um eine getestete "
+            + "Einrichtung auf einen anderen PC oder Mac zu bringen. API-Schlüssel, Kürzel und Mikrofon bleiben draußen.",
+            transferButtons, ButtonWidth + 104, out _));
         dataCard.AddRow(SettingRow("Einstellungen und Glossar", "Einstellungen, Glossar, eigene Anweisungen und der Schlüssel (verschlüsselt).",
             dataFolder, ButtonWidth, out _));
         dataCard.AddRow(SettingRow("Offline-Modelle und Protokoll", "Die geladenen Modelle (Unterordner Offline), das Protokoll und, wenn du sie speicherst, die Nutzungsdaten (Unterordner UsageData). "
@@ -1281,6 +1292,125 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     }
 
     private static string AppVersion => Application.ProductVersion.Split('+')[0];
+
+    private const string TransferFilter = "WhisperShortcut-Einstellungen (*" + Core.SettingsTransfer.FileExtension + ")|*"
+        + Core.SettingsTransfer.FileExtension + "|JSON-Dateien (*.json)|*.json";
+
+    /// <summary>„Exportieren …“: templates, glossary and the Windows settings as one file (docs/einstellungen-export-format.md).</summary>
+    private void ExportSettings()
+    {
+        TrySave(); // edits still waiting for the apply timer belong in the file
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Einstellungen exportieren",
+            Filter = TransferFilter,
+            FileName = $"WhisperShortcut-Einstellungen-{DateTime.Now:yyyy-MM-dd}{Core.SettingsTransfer.FileExtension}",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            OverwritePrompt = true,
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            File.WriteAllText(dialog.FileName, Core.SettingsTransfer.Export(_settings, AppVersion, DateTimeOffset.Now),
+                new System.Text.UTF8Encoding(false));
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Settings export failed", e);
+            Warn(Core.UserCopy.TechnicalFallback("Die Datei konnte nicht gespeichert werden.", e.Message));
+            return;
+        }
+        Core.Log.Info("Settings: exported");
+        if (ChoiceDialog.Ask(this, "Einstellungen exportiert",
+                $"Gespeichert als „{Path.GetFileName(dialog.FileName)}“. Auf dem anderen Rechner unter Einstellungen → Allgemein → "
+                + "„Importieren …“ wählen. Den API-Schlüssel trägt dort jeder selbst ein.",
+                new[] { "Im Ordner zeigen", "Fertig" }) == 0)
+        {
+            try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{dialog.FileName}\""); }
+            catch (Exception e) { Core.Log.Error("Showing the exported file failed", e); }
+        }
+    }
+
+    /// <summary>„Importieren …“: reads a file, shows what it changes, merges templates and glossary and takes the Windows settings over.</summary>
+    private void ImportSettings()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Einstellungen importieren",
+            Filter = TransferFilter,
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        Core.SettingsImport file;
+        try
+        {
+            file = Core.SettingsTransfer.Read(File.ReadAllText(dialog.FileName));
+        }
+        catch (Core.SettingsImportException e)
+        {
+            Warn(e.Message);
+            return;
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Reading the settings file failed", e);
+            Warn(Core.UserCopy.TechnicalFallback("Die Datei konnte nicht gelesen werden.", e.Message));
+            return;
+        }
+        try
+        {
+            if (!TrySave()) return; // pending edits first, so the preview compares against what the window shows
+            var plan = Core.SettingsTransfer.Plan(_settings, file);
+            if (ChoiceDialog.Ask(this, "Einstellungen übernehmen?",
+                    Core.SettingsTransfer.Summary(plan) + "\n\nVorlagen mit gleichem Namen werden ersetzt, ihre Kürzel bleiben. "
+                    + "Das Glossar wird nur ergänzt. API-Schlüssel, Kürzel und Mikrofon ändern sich nicht.",
+                    new[] { "Übernehmen", "Abbrechen" }) != 0) return;
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Previewing the settings file failed", e);
+            Warn(Core.UserCopy.TechnicalFallback("Die Einstellungen konnten nicht übernommen werden.", e.Message));
+            return;
+        }
+        TakeOver(file);
+    }
+
+    /// <summary>Applies a confirmed import, saves it and shows it in the window. The replaced prompts go into "Frühere Fassungen".</summary>
+    internal void TakeOver(Core.SettingsImport file)
+    {
+        Core.SettingsState? before = null;
+        var saved = false;
+        try
+        {
+            before = _settings.Capture();
+            var oldPrompts = Core.PromptTexts.Of(_settings);
+            Core.SettingsTransfer.Apply(_settings, file);
+            if (!_settings.TrySave(out var error))
+            {
+                _settings.Restore(before);
+                Warn(error ?? Core.UserCopy.TechnicalFallback("Die Einstellungen konnten nicht gespeichert werden.", null));
+                return;
+            }
+            saved = true;
+            Core.Log.Info($"Settings: imported from {file.SourcePlatform} {file.SourceAppVersion}");
+            // WHY here and not on close: Pull makes the imported texts the opened ones, so closing sees no change.
+            // The text from opening the window first: it may have been edited since.
+            var newPrompts = Core.PromptTexts.Of(_settings);
+            RecordPromptHistory(_openedPrompts, oldPrompts);
+            RecordPromptHistory(oldPrompts, newPrompts);
+            Pull();
+            _openedPrompts = newPrompts;
+            Saved?.Invoke();
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Importing the settings file failed", e);
+            if (before != null && !saved) _settings.Restore(before);
+            Warn(Core.UserCopy.TechnicalFallback(saved
+                ? "Die Einstellungen wurden übernommen, aber nicht vollständig angewendet. Bitte WhisperShortcut neu starten."
+                : "Die Einstellungen konnten nicht übernommen werden.", e.Message));
+        }
+    }
 
     private async Task CheckUpdateAsync()
     {
@@ -2764,14 +2894,10 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         return true;
     }
 
-    /// <summary>On close: the prompt texts that were replaced go into "Frühere Fassungen".</summary>
-    private void RecordPromptHistory(string dictate, string promptMode, string template)
+    /// <summary>On close and on import: the prompt texts that were replaced go into "Frühere Fassungen".</summary>
+    private void RecordPromptHistory(Core.PromptTexts previous, Core.PromptTexts current)
     {
-        var now = DateTime.UtcNow;
-        bool changed = _history.Record(Core.PromptField.Dictate, dictate, _settings.DictateSystemPrompt, now)
-            | _history.Record(Core.PromptField.PromptMode, promptMode, _settings.PromptModeSystemPrompt, now)
-            | _history.Record(Core.PromptField.Template, template, _settings.DictatePromptTemplate, now);
-        if (!changed) return;
+        if (!_history.Record(previous, current, DateTime.UtcNow)) return;
         try { _history.Save(); }
         catch (Exception e) { Core.Log.Error($"Saving prompt history failed: {e.GetType().Name}"); }
         _dictateHistory.Reload();

@@ -524,6 +524,41 @@ public sealed class SettingsWindowTests : IDisposable
         return form;
     }
 
+    /// <summary>An import replaces the user's own instructions: the old ones must be in „Frühere Fassungen“, at once and after closing.</summary>
+    [Fact]
+    public void Import_KeepsReplacedPromptsInHistory()
+    {
+        Sta.Run(() =>
+        {
+            Core.Settings settings = null!;
+            using (var form = OpenSettings(s =>
+            {
+                settings = s;
+                s.DictateSystemPrompt = "Diktat alt";
+                s.PromptModeSystemPrompt = "Prompt alt";
+                s.DictatePromptTemplate = "Vorlage alt";
+            }))
+            {
+                form.TakeOver(Core.SettingsTransfer.Read("""
+                    {"format":"whispershortcut-settings","version":1,"windows":{"dictateSystemPrompt":"Diktat neu",
+                     "promptModeSystemPrompt":"Prompt neu","dictatePromptTemplate":"Vorlage neu"}}
+                    """));
+                Assert.Equal("Diktat neu", settings.DictateSystemPrompt);
+                AssertHistory();
+                form.Close();
+            }
+            AssertHistory();
+
+            void AssertHistory()
+            {
+                var history = Core.PromptHistory.Load(Core.PromptHistory.PathFor(settings));
+                Assert.Equal("Diktat alt", Assert.Single(history.Versions(Core.PromptField.Dictate)).Text);
+                Assert.Equal("Prompt alt", Assert.Single(history.Versions(Core.PromptField.PromptMode)).Text);
+                Assert.Equal("Vorlage alt", Assert.Single(history.Versions(Core.PromptField.Template)).Text);
+            }
+        });
+    }
+
     // ---- Nutzungsdaten (Mac UsageDataSection) ----
 
     [Fact]
