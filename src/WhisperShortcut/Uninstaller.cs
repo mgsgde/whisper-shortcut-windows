@@ -120,7 +120,7 @@ internal static class Uninstaller
         var parts = new List<string> { "ping -n 4 127.0.0.1 >nul" };
         if (exe != null)
         {
-            parts.Add($"del /f /q \"{exe}\" \"{exe}.old\"");
+            parts.Add($"del /f /q \"{exe}\" \"{exe}.old*\"");
             parts.Add($"rmdir \"{Path.GetDirectoryName(exe)}\"");
         }
         if (extractRoot != null) parts.Add($"rmdir /s /q \"{extractRoot}\"");

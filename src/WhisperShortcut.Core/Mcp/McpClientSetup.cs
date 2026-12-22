@@ -135,6 +135,8 @@ public static class McpClientSetup
         if (IsLegacyNpxEntry(entry))
             return exePath == null ? null : MergeClaudeDesktop(existingJson, currentUrl, kept, exePath);
 
+        // Our own entry has exactly this one argument; anything else (a wrapper script, say) is the user's.
+        if (entry["args"] is not JsonArray { Count: 1 } bridgeArgs || TokenText(bridgeArgs[0]) != McpStdioBridge.Argument) return null;
         var bridgeUrl = TokenText(entry["env"]?[McpStdioBridge.UrlEnv]);
         if (bridgeUrl == null || (bridgeUrl != currentUrl && !IsOwnLoopbackMcpUrl(bridgeUrl))) return null;
         var existingCommand = TokenText(entry["command"]);

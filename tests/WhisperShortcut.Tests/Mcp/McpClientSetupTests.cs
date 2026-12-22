@@ -185,6 +185,14 @@ public class McpClientSetupTests
         Assert.Null(McpClientSetup.RewriteOwnUrl(json, Current, "t", claudeCode: false, exePath: Exe, fileExists: Exists));
 
     [Fact]
+    public void RewriteOwnUrl_LeavesAUserWrittenWrapperAroundTheBridge()
+    {
+        var json = "{\"mcpServers\":{\"whisper-shortcut\":{\"command\":\"cmd\",\"args\":[\"/c\",\"my-bridge.cmd\"],\"env\":{\"WHISPERSHORTCUT_MCP_URL\":\""
+            + Current + "\",\"WHISPERSHORTCUT_MCP_AUTH\":\"Bearer t\"}}}}";
+        Assert.Null(McpClientSetup.RewriteOwnUrl(json, Current, "t", claudeCode: false, exePath: Exe, fileExists: Missing));
+    }
+
+    [Fact]
     public void RewriteOwnUrl_BridgeEntry_CurrentUrlAndCommandExists_IsLeftAlone()
     {
         var json = McpClientSetup.MergeClaudeDesktop(null, Current, "t", Exe);
