@@ -66,6 +66,20 @@ public static class ModelPickers
         Build(GeminiModels.Prompt, OpenAiModels.Prompt, m => m.PromptSpeed,
             new PickerModel(Engine.Local, LocalId, localName, "Auf diesem PC, kostenlos, nichts verlässt den Rechner; langsamer"));
 
+    /// <summary>
+    /// Vorlesen (Mac TTSModelSelectionView): the voice models as picker entries; the Windows voice is the entry on this PC.
+    /// </summary>
+    public static IReadOnlyList<PickerModel> TextToSpeech() =>
+        ReadAloud.Models.Select(m => m.Provider switch
+        {
+            TtsProvider.Gemini => new PickerModel(Engine.Gemini, m.Id, m.Name, m.Description),
+            TtsProvider.OpenAI => new PickerModel(Engine.OpenAI, m.Id, m.Name, m.Description),
+            _ => new PickerModel(Engine.Local, LocalId, "Windows-Stimme", m.Description),
+        }).ToList();
+
+    /// <summary>The stored Vorlesen model id for a picker entry (the entry on this PC is the Windows voice).</summary>
+    public static string TextToSpeechId(PickerModel model) => model.Engine == Engine.Local ? ReadAloud.SystemModel : model.Id;
+
     /// <summary>The recommendations in order: Gemini first (the Windows default), then OpenAI.</summary>
     public static IReadOnlyList<PickerModel> Recommended(IReadOnlyList<PickerModel> models, string geminiDefault, string openAiDefault) =>
         new[] { Find(models, Engine.Gemini, geminiDefault), Find(models, Engine.OpenAI, openAiDefault) }

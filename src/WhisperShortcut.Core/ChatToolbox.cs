@@ -27,13 +27,37 @@ public sealed class ChatToolbox : IChatToolbox
         "CHANGING THE APP'S BEHAVIOR: The user can reconfigure WhisperShortcut by asking you, instead of opening Settings. " +
         "Route each kind of request to the right tool: a lasting rule for how a mode should behave → `update_app_instructions` " +
         "(sections 'dictation', 'dictate_prompt'); the correct spelling of a name or term for dictation → `update_app_instructions` " +
-        "section 'whisper_glossary' or `remember_dictation_term`; a setting such as a model or a shortcut → `get_settings`, then " +
-        "`update_settings`. With `update_app_instructions` ALWAYS read first and then replace or remove a conflicting rule instead " +
+        "section 'whisper_glossary' or `remember_dictation_term`; a setting such as a model or a shortcut → `app_settings` (action='review' with a category to see the settings, then " +
+        "action='set'). With `update_app_instructions` ALWAYS read first and then replace or remove a conflicting rule instead " +
         "of appending a contradictory second one — two rules that fight each other degrade the mode in ways the user cannot trace " +
         "back. Change one thing at a time: one glossary term or one rule, not a rewrite. Never delete glossary entries the user did " +
         "not ask you to remove. Every change waits for the user to allow it on a card in this chat. Never claim you changed the " +
-        "app's behavior unless the tool call succeeded.";
+        "app's behavior unless the tool call succeeded.\n\n" + GeneralReviewBlock;
 
+    /// <summary>The /improve playbook (Mac "GENERAL REVIEW"; rule 7 adapted to whole-prompt sections), part of <see cref="SystemPromptBlock"/>.</summary>
+    public const string GeneralReviewBlock =
+        "GENERAL REVIEW: When the user asks to improve, tune or check the app (the /improve request included), give the whole setup a once-over. " +
+        "1) Call `app_settings` action='review' first. If usage_data is 'on', also call `read_recent_interactions`, and `read_config_history` before any glossary or rule change. " +
+        "For a finding with id prompt.*, read that section with `update_app_instructions` action='read' and compare it with `built_in_instructions`. " +
+        "Also read the dictation and dictate_prompt sections when they are customized, even without a finding, and check each rule against `built_in_instructions`: " +
+        "a rule that only repeats a built-in rule, or contradicts one, is a prompt fix like a finding. " +
+        "2) Answer with a ranked list of at most 3 items, one or two lines each: what it is and what the user gains. " +
+        "Order: blockers first, then at most one usage-log fix (a recurring mistake with at least 2 examples, naming the rows), then prompt findings, then recommended settings, then optional ones. " +
+        "3) Propose only item 1 in this turn, as an approval card: `app_settings` action='set' for a setting, `update_app_instructions` or `remember_dictation_term` for a usage-log fix, " +
+        "`update_app_instructions` action='replace' for a prompt finding. After the user answers, offer the next item. Batch several changes into one card only when the user says to do all. " +
+        "4) For a finding whose fix is a user_action (except prompt.* findings, which get a card as in 7), say exactly where to click and never claim it was changed. " +
+        "5) If the user declines or says a choice is deliberate, call `app_settings` action='dismiss' with that id and do not raise it again. " +
+        "6) Suggest a different dictation language only with clear evidence from the usage log. " +
+        "7) For a prompt finding, propose replacing the section: a customized section replaces the built-in instructions entirely, so keep every built-in rule the user did not mean to change, " +
+        "drop only the lines the user added that repeat a built-in rule, and name any rule that contradicts one instead of silently deleting it. Never drop a user's personal fact, term or style rule. " +
+        "8) If there are no findings and no recurring mistake, say the setup looks good in one sentence; do not invent improvements. " +
+        "9) Tone: a colleague's tip, not an audit. No scores, no lists of settings that are already fine.";
+
+    private const string BuiltInNote =
+        "WhisperShortcut's default instructions for this section. The customized text replaces them entirely: a default rule it drops no longer applies, a rule that repeats one is fine, and a rule that contradicts one changes the result on purpose or by mistake.";
+
+    private const string AppSettings = "app_settings";
+    private const int MaxChangesPerSet = 5;
     private const string UpdateInstructions = "update_app_instructions";
     private const string RememberTerm = "remember_dictation_term";
     private const string ReadHistory = "read_config_history";
@@ -44,17 +68,20 @@ public sealed class ChatToolbox : IChatToolbox
     private readonly McpConfigTools _configTools;
     private readonly McpSettingsTools _settingsTools;
     private readonly Func<ChatApprovalRequest, CancellationToken, Task<bool>> _approve;
+    private readonly ImproveState _improve;
     private readonly List<ChatToolDeclaration> _declarations;
 
     /// <summary>
     /// <paramref name="settings"/>, <paramref name="host"/>, <paramref name="config"/>, <paramref name="log"/> and
     /// <paramref name="applier"/> are the app's MCP objects (McpService); the chat gets its own in-memory proposal store
     /// and a ForChat <see cref="McpToolContext"/> over them. <paramref name="approve"/> shows the card and returns the choice.
+    /// <paramref name="improve"/> holds what /improve remembers (declined findings); null = in memory only.
     /// </summary>
     public ChatToolbox(Settings settings, IMcpHost host, McpConfig config, McpChangeLog log, McpConfigApplier applier,
-        Func<ChatApprovalRequest, CancellationToken, Task<bool>> approve)
+        Func<ChatApprovalRequest, CancellationToken, Task<bool>> approve, ImproveState? improve = null)
     {
         _approve = approve;
+        _improve = improve ?? new ImproveState(null);
         var store = new McpProposalStore { Applier = applier };
         _ctx = new McpToolContext(settings, host, config, store, log, applier) { ForChat = true };
         _configTools = new McpConfigTools(_ctx);
@@ -88,16 +115,12 @@ public sealed class ChatToolbox : IChatToolbox
                     if (req[i] is JsonValue v && v.TryGetValue<string>(out var s) && s == "rationale") req.RemoveAt(i);
                 if (req.Count == 0) schema.Remove("required");
             }
-            // WHY only here: Gemini rejects an OBJECT parameter without properties, so the chat gets the Mac's id/value list
-            // instead of the MCP "id → value" object (MCP clients keep theirs; RunAsync converts back).
-            if (name == "update_settings" && schema["properties"] is JsonObject sp) sp["changes"] = ChangesListSchema();
             return new ChatToolDeclaration(name, def["description"]!.GetValue<string>(), schema);
         }
 
         return new List<ChatToolDeclaration>
         {
-            FromMcp("get_settings"),
-            FromMcp("update_settings"),
+            AppSettingsDeclaration(),
             FromMcp("update_quick_instructions"),
             InstructionsDeclaration(),
             TermDeclaration(),
@@ -105,22 +128,50 @@ public sealed class ChatToolbox : IChatToolbox
         };
     }
 
-    /// <summary>The chat's shape of update_settings.changes (Mac app_settings): a list of {id, value} pairs.</summary>
-    private static JsonObject ChangesListSchema() => new()
-    {
-        ["type"] = "array",
-        ["description"] = "Settings to change, at most 20. Ids come from get_settings.",
-        ["items"] = new JsonObject
+    // WHY changes is a list of {id, value} and value a string: Gemini rejects an OBJECT parameter without properties and a
+    // property without a type, so the chat gets the Mac's id/value list instead of the MCP "id → value" object (RunAsync converts back).
+    private static ChatToolDeclaration AppSettingsDeclaration() => new(AppSettings,
+        "Reviews WhisperShortcut's settings and changes them with the user's approval. Call action='review' first when the user asks to improve or check their setup.",
+        new JsonObject
         {
             ["type"] = "object",
             ["properties"] = new JsonObject
             {
-                ["id"] = new JsonObject { ["type"] = "string", ["description"] = "Setting id, as in get_settings." },
-                ["value"] = new JsonObject { ["type"] = "string", ["description"] = "The new value: true/false for a switch, the option value for a choice, a shortcut like Ctrl+Shift+D." },
+                ["action"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["enum"] = new JsonArray("review", "set", "dismiss"),
+                    ["description"] = "'review' returns the findings worth raising. 'set' changes settings (the user approves on a card). 'dismiss' records that the user does not want a finding raised again.",
+                },
+                ["category"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["description"] = "For 'review' only: also return the raw settings of this category (models, shortcuts, read_aloud, clipboard, general).",
+                },
+                ["changes"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["description"] = $"For 'set': at most {MaxChangesPerSet} changes.",
+                    ["items"] = new JsonObject
+                    {
+                        ["type"] = "object",
+                        ["properties"] = new JsonObject
+                        {
+                            ["id"] = new JsonObject { ["type"] = "string", ["description"] = "Setting id, as in a finding's fix or the settings of a category." },
+                            ["value"] = new JsonObject { ["type"] = "string", ["description"] = "The new value: true/false for a switch, the option value for a choice, a shortcut like Ctrl+Shift+D." },
+                        },
+                        ["required"] = new JsonArray("id", "value"),
+                    },
+                },
+                ["ids"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["description"] = "For 'dismiss': the finding ids to stop raising.",
+                    ["items"] = new JsonObject { ["type"] = "string" },
+                },
             },
-            ["required"] = new JsonArray("id", "value"),
-        },
-    };
+            ["required"] = new JsonArray("action"),
+        });
 
     /// <summary>
     /// The chat's {id, value} list as the MCP "id → value" object: "true"/"false" become booleans, everything else stays a
@@ -235,10 +286,7 @@ public sealed class ChatToolbox : IChatToolbox
         {
             var result = call.Name switch
             {
-                "get_settings" => await RunMcpAsync(call, args, _settingsTools, "Einstellungen gelesen", null, ct),
-                "update_settings" => ChangesObject(args["changes"]) is { } changes
-                    ? await RunMcpAsync(call, new JsonObject { ["changes"] = changes }, _settingsTools, "Einstellungen geändert", null, ct)
-                    : Failed(call, Error("changes must list at least one {id, value}."), "Einstellungen geändert"),
+                AppSettings => await RunAppSettingsAsync(call, args, ct),
                 "update_quick_instructions" => await RunMcpAsync(call, args, _configTools, "Schnellanweisungen geändert", null, ct),
                 UpdateInstructions => await RunInstructionsAsync(call, args, ct),
                 RememberTerm => await RunTermAsync(call, args, ct),
@@ -275,10 +323,10 @@ public sealed class ChatToolbox : IChatToolbox
 
     // A tool that is just one MCP call (plus the card when it becomes a proposal).
     private async Task<ChatToolResult> RunMcpAsync(ChatToolCall call, JsonObject args, IMcpToolProvider provider, string label,
-        Func<McpProposal, ChatApprovalRequest>? describe, CancellationToken ct)
+        Func<McpProposal, ChatApprovalRequest>? describe, CancellationToken ct, string? mcpTool = null)
     {
         args["rationale"] = Rationale;
-        var r = provider.Call(call.Name, args, McpAccess.Write);
+        var r = provider.Call(mcpTool ?? call.Name, args, McpAccess.Write);
         return await FinishAsync(call, args, r, label, describe ?? (p => DescribeStandard(call.Name, args, p)), ct);
     }
 
@@ -374,6 +422,82 @@ public sealed class ChatToolbox : IChatToolbox
         }
     }
 
+    // ---- app_settings ------------------------------------------------------------------------------------------
+
+    private async Task<ChatToolResult> RunAppSettingsAsync(ChatToolCall call, JsonObject args, CancellationToken ct)
+    {
+        switch (Str(args, "action"))
+        {
+            case "review":
+                return RunReview(call, args);
+            case "set":
+            {
+                const string label = "Einstellungen geändert";
+                if (ChangesObject(args["changes"]) is not { } changes)
+                    return Failed(call, Error("changes must list at least one {id, value}."), label);
+                if (changes.Count > MaxChangesPerSet)
+                    return Failed(call, Error($"Send at most {MaxChangesPerSet} changes per call."), label);
+                var ids = changes.Select(c => c.Key).ToList();
+                var result = await RunMcpAsync(call, new JsonObject { ["changes"] = changes }, _settingsTools, label,
+                    p => DescribeStandard("update_settings", args, p) with { ToolName = AppSettings }, ct, "update_settings");
+                // Mac onDenied: a declined proposal is not raised again while the value stays as it is.
+                if (result.Outcome == ChatToolOutcome.Denied) Suppress(ids);
+                return result;
+            }
+            case "dismiss":
+            {
+                const string label = "Vorschlag ausgeblendet";
+                var ids = args["ids"] is JsonArray list
+                    ? list.Select(n => n is JsonValue v && v.TryGetValue<string>(out var id) ? id : null).Where(id => !string.IsNullOrEmpty(id)).Select(id => id!).ToList()
+                    : new List<string>();
+                if (ids.Count == 0) return Failed(call, Error("ids must list at least one finding id."), label);
+                var stored = Suppress(ids);
+                var ok = new JsonObject { ["status"] = "dismissed", ["ids"] = new JsonArray(stored.Select(i => (JsonNode)JsonValue.Create(i)!).ToArray()) };
+                return new ChatToolResult(call.Id, call.Name, ok.ToJsonString(), ChatToolOutcome.Ok, label);
+            }
+            default:
+                return Failed(call, Error("action must be review, set or dismiss."), null);
+        }
+    }
+
+    // Remembers each id with its current label; ids the catalog does not know are skipped. Returns the ones stored.
+    private List<string> Suppress(IEnumerable<string> ids)
+    {
+        var stored = new List<string>();
+        foreach (var id in ids)
+        {
+            if (SettingsAdvisor.CurrentLabel(id, _ctx.Applier.Catalog, _ctx.Settings) is not { } label) continue;
+            _improve.Suppress(id, label);
+            stored.Add(id);
+        }
+        return stored;
+    }
+
+    private ChatToolResult RunReview(ChatToolCall call, JsonObject args)
+    {
+        const string label = "Einstellungen geprüft";
+        var catalog = _ctx.Applier.Catalog;
+        var (findings, suppressed) = SettingsAdvisor.Review(catalog, _ctx.Settings, _improve);
+
+        string usage = "off";
+        if (_ctx.Settings.OfflineMode) usage = "offline";
+        else if (catalog.FirstOrDefault(c => c.Id == SettingsAdvisor.UsageDataId)?.Read() is JsonValue u && u.TryGetValue<bool>(out var on) && on) usage = "on";
+
+        var o = new JsonObject { ["usage_data"] = usage };
+        if (catalog.FirstOrDefault(c => c.Id == "dictation.language")?.Read() is JsonValue lv && lv.TryGetValue<string>(out var language))
+            o["language"] = language;
+        o["findings"] = new JsonArray(findings.Select(f => (JsonNode)SettingsAdvisor.Json(f)).ToArray());
+        o["suppressed_count"] = suppressed;
+
+        if (Str(args, "category") is { Length: > 0 } category)
+        {
+            var r = _settingsTools.Call("get_settings", new JsonObject { ["category"] = category }, McpAccess.Write);
+            if (!r.IsError && JsonNode.Parse(r.Text) is JsonObject read && read["settings"] is JsonArray settings)
+                o["settings"] = settings.DeepClone();
+        }
+        return new ChatToolResult(call.Id, call.Name, McpToolContext.Json(o), ChatToolOutcome.Ok, label);
+    }
+
     // ---- update_app_instructions -------------------------------------------------------------------------------
 
     private async Task<ChatToolResult> RunInstructionsAsync(ChatToolCall call, JsonObject args, CancellationToken ct)
@@ -397,7 +521,13 @@ public sealed class ChatToolbox : IChatToolbox
             else
             {
                 o["instructions"] = Effective(section);
-                o["is_default"] = string.IsNullOrWhiteSpace(_ctx.Applier.CurrentSystemPrompt(section));
+                var customized = !string.IsNullOrWhiteSpace(_ctx.Applier.CurrentSystemPrompt(section));
+                o["is_default"] = !customized;
+                if (customized)
+                {
+                    o["built_in_instructions"] = DefaultFor(section);
+                    o["built_in_note"] = BuiltInNote;
+                }
                 o["purpose"] = section == "dictation"
                     ? "How Gemini speech recognition turns speech into text."
                     : "How Dictate Prompt rewrites or writes text.";

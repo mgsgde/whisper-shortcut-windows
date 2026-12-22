@@ -18,6 +18,7 @@ internal sealed partial class ChatWindow : FastShowForm
     private readonly Func<bool> _meetingActive;
     private readonly Action _openSettings;
     private readonly Action _save;
+    private readonly Func<IReadOnlyList<Core.Mcp.McpSetting>> _catalog;
     private readonly Core.ChatSessionStore _store = new(Core.ChatSessionStore.DefaultRoot);
 
     private readonly ListBox _sessions = new()
@@ -52,6 +53,9 @@ internal sealed partial class ChatWindow : FastShowForm
     // Chats the user deleted while an answer was still running. The cancel handler must not save them again.
     private readonly HashSet<Guid> _discarded = new();
     private CancellationTokenSource? _cts;
+    // Why the running answer is being cancelled (usage log chatStopped): user, newChat, offline, quit.
+    private string _stopReason = "user";
+    private readonly Core.UsageLog? _usage;
     // Engine of the running answer (null while idle).
     private Core.Engine? _runningEngine;
     private bool _pinned;
@@ -61,10 +65,13 @@ internal sealed partial class ChatWindow : FastShowForm
     /// <param name="toggleMeeting">/meeting: starts or stops the Live-Meeting.</param>
     /// <param name="save">Writes the settings after /model, /gemini, /gpt.</param>
     /// <param name="toolboxFactory">Makes the chat's tools; they ask for the user's permission through the callback it is given.</param>
+    /// <param name="catalog">The settings the MCP layer knows; /improve reviews them offline without a model.</param>
     public ChatWindow(Core.Settings settings, Core.ChatClient client, OfflineEngine offline, Core.MeetingStore meetings,
         Action toggleMeeting, Func<bool> meetingActive, Action openSettings, Action save,
-        Func<Func<Core.ChatApprovalRequest, CancellationToken, Task<bool>>, Core.IChatToolbox> toolboxFactory)
+        Func<Func<Core.ChatApprovalRequest, CancellationToken, Task<bool>>, Core.IChatToolbox> toolboxFactory,
+        Func<IReadOnlyList<Core.Mcp.McpSetting>> catalog, Core.UsageLog? usage = null)
     {
+        _usage = usage;
         _settings = settings;
         _client = client;
         _offline = offline;
@@ -73,6 +80,7 @@ internal sealed partial class ChatWindow : FastShowForm
         _meetingActive = meetingActive;
         _openSettings = openSettings;
         _save = save;
+        _catalog = catalog;
         _tools = new UiToolbox(this, toolboxFactory(ShowApprovalAsync));
 
         Text = "Chat";
@@ -111,6 +119,7 @@ internal sealed partial class ChatWindow : FastShowForm
         // --- main column ---
         var header = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 6) };
         header.Controls.Add(_model);
+        AddReviewChip(header); // ChatWindow.Improve.cs: the /improve review model
         header.Controls.Add(_pin);
         AddHeaderExtras(header); // ChatWindow.Meeting.cs: thinking depth, meeting chat
         _model.LinkClicked += (_, _) => ShowModelMenu();
@@ -136,9 +145,10 @@ internal sealed partial class ChatWindow : FastShowForm
         _commands.DrawItem += DrawCommand;
         _commands.MouseClick += (_, _) => AcceptCommand();
 
-        var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(12, 12, 16, 12) };
+        var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8, Padding = new Padding(12, 12, 16, 12) };
         main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         main.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -148,11 +158,12 @@ internal sealed partial class ChatWindow : FastShowForm
         var transcriptFrame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 10, 6, 10), Margin = new Padding(0) };
         transcriptFrame.Controls.Add(_transcript);
         main.Controls.Add(transcriptFrame, 0, 1);
-        main.Controls.Add(commandsHolder, 0, 2);
-        main.Controls.Add(BuildComposerExtras(), 0, 3); // ChatWindow.Attachments.cs / .Meeting.cs: attachment chips, meeting buttons
-        main.Controls.Add(BuildApprovalCard(), 0, 4); // ChatWindow.Tools.cs: the permission card, right above the input
-        main.Controls.Add(inputRow, 0, 5);
-        main.Controls.Add(_status, 0, 6);
+        main.Controls.Add(BuildStarters(), 0, 2); // ChatWindow.Improve.cs: command chips of an empty chat
+        main.Controls.Add(commandsHolder, 0, 3);
+        main.Controls.Add(BuildComposerExtras(), 0, 4); // ChatWindow.Attachments.cs / .Meeting.cs: attachment chips, meeting buttons
+        main.Controls.Add(BuildApprovalCard(), 0, 5); // ChatWindow.Tools.cs: the permission card, right above the input
+        main.Controls.Add(inputRow, 0, 6);
+        main.Controls.Add(_status, 0, 7);
         Controls.Add(main);
         Controls.Add(sidebar);
 
@@ -213,6 +224,7 @@ internal sealed partial class ChatWindow : FastShowForm
             Hide();
             return;
         }
+        _stopReason = "quit";
         _cts?.Cancel();
         base.OnFormClosing(e);
     }
@@ -223,6 +235,7 @@ internal sealed partial class ChatWindow : FastShowForm
         if (_cts != null && _settings.OfflineMode && _runningEngine != Core.Engine.Local)
         {
             Core.Log.Info("Chat: stopped, offline mode switched on");
+            _stopReason = "offline";
             _cts.Cancel();
         }
     }
@@ -232,7 +245,7 @@ internal sealed partial class ChatWindow : FastShowForm
         if (keyData == Keys.Escape)
         {
             if (_approval != null) _approval.TrySetResult(false); // Esc on the card refuses (Mac), it does not stop the turn
-            else if (_cts != null) _cts.Cancel();
+            else if (_cts != null) { _stopReason = "user"; _cts.Cancel(); }
             else if (_commands.Visible) HideCommands();
             else Hide();
             return true;
@@ -382,6 +395,9 @@ internal sealed partial class ChatWindow : FastShowForm
             case Core.ChatCommandKind.Screenshot:
                 _ = CaptureScreenshotAsync();
                 break;
+            case Core.ChatCommandKind.Improve:
+                HandleImprove(); // ChatWindow.Improve.cs
+                break;
             case Core.ChatCommandKind.Feedback:
                 SendFeedback();
                 break;
@@ -404,7 +420,10 @@ internal sealed partial class ChatWindow : FastShowForm
     private Core.PickerModel? CurrentModel() =>
         Core.ModelPickers.Find(ChatModels(), _settings.EffectiveChat.Engine, _settings.EffectiveChat.Model);
 
-    private string ModelName => CurrentModel()?.Name ?? _settings.EffectiveChat.Model;
+    /// <summary>The model that answers in this chat: the one /improve switched to, else the chat model from Settings.</summary>
+    private Core.ChatModelRef Effective => Core.ImproveModels.Effective(_settings, _session.ModelOverride);
+
+    private string ModelName => Core.ImproveModels.Name(Effective, _offline.SelectedLlm.DisplayName);
 
     /// <summary>„/model 3.1 flash“: the model whose name contains every word, else null.</summary>
     private Core.PickerModel? MatchModel(string query)
@@ -443,6 +462,12 @@ internal sealed partial class ChatWindow : FastShowForm
     {
         _settings.Chat = _settings.Chat.Choose(Core.ModelStep.Text, model.Engine, model.Id);
         _save();
+        if (_session.ModelOverride != null)
+        {
+            // Mac clearModelOverride: picking a model by hand ends the review model.
+            _session.ModelOverride = null;
+            if (_session.Messages.Count > 0) Persist(_session);
+        }
         UpdateHeader();
         SetStatus($"Es antwortet jetzt {ModelName}.", Tone.Secondary);
     }
@@ -452,6 +477,7 @@ internal sealed partial class ChatWindow : FastShowForm
         _model.Text = ModelName + " ▾";
         _pin.Text = _pinned ? "📌 Angeheftet (/unpin)" : "";
         UpdateHeaderExtras();
+        UpdateImproveUi();
         _defaultStatus = "Enter sendet · Umschalt+Enter neue Zeile · / für Befehle · Esc schließt";
         if (_cts == null) SetStatus(_defaultStatus, Tone.Secondary);
     }
@@ -469,8 +495,9 @@ internal sealed partial class ChatWindow : FastShowForm
         var session = _session;
         session.Add(new Core.ChatMessage(Core.ChatRole.User, text, DateTimeOffset.Now, Attachments: attachments is { Count: > 0 } ? attachments : null));
         Persist(session);
-        var engine = _settings.EffectiveChat.Engine;
-        var model = _settings.EffectiveChat.Model;
+        var effective = Effective;
+        var engine = effective.Engine;
+        var model = effective.Model;
         var modelName = ModelName;
         var system = Core.ChatPrompts.Effective(_settings.ChatSystemPrompt, offline: engine == Core.Engine.Local);
         system = WithMeetingContext(system, session); // ChatWindow.Meeting.cs
@@ -481,8 +508,10 @@ internal sealed partial class ChatWindow : FastShowForm
         var window = Core.ChatText.Window(session.Messages, engine == Core.Engine.Local ? Core.ChatText.LocalWindowChars : 200_000);
 
         var cts = _cts = new CancellationTokenSource();
+        _stopReason = "user";
         _runningEngine = engine;
         _send.Enabled = false;
+        UpdateStarters();
         SetStatus("Denkt nach … (Esc bricht ab)", Tone.Secondary);
         Render();
         AppendRun(modelName + "\n", Theme.Strong, Theme.Secondary);
@@ -521,11 +550,18 @@ internal sealed partial class ChatWindow : FastShowForm
             if (IsDisposed) return;
             session.Add(new Core.ChatMessage(Core.ChatRole.Model, reply.Text.Trim(), DateTimeOffset.Now, reply.Sources, modelName));
             Persist(session);
+            _usage?.LogChat(text, reply.Text.Trim(), modelName, Core.InteractionContext.PromptVersionOf(_settings.ChatSystemPrompt));
             SetStatus(engine == Core.Engine.Local && window.Any(m => m.Attachments?.Any(a => !Core.ChatAttachments.IsText(a)) == true)
                 ? "Bilder und PDFs kann das Modell auf diesem PC nicht lesen; es hat nur den Text bekommen." : "", Tone.Secondary);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+            _usage?.LogSignal(Core.OutcomeSignal.ChatStopped, Core.InteractionMode.Chat, new Dictionary<string, string>
+            {
+                ["reason"] = _stopReason,
+                ["partialChars"] = partial.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["model"] = model,
+            });
             Core.Log.Info("Chat: stopped by the user");
             if (IsDisposed) return;
             // New chat keeps the partial answer. A deleted chat must not be written back by this cancel.
@@ -540,6 +576,8 @@ internal sealed partial class ChatWindow : FastShowForm
         {
             if (e is Core.CloudException g) Core.Log.Error($"Chat: {g.Provider} {g.Kind}");
             else if (e is not (Core.OfflineNotReadyException or Core.LocalLlmException)) Core.Log.Error("Chat failed", e);
+            if (e is Core.CloudException { Kind: Core.CloudErrorKind.Timeout })
+                _usage?.LogSignal(Core.OutcomeSignal.RequestTimedOut, Core.InteractionMode.Chat, new Dictionary<string, string> { ["phase"] = "chatting", ["model"] = model });
             if (IsDisposed) return;
             SetStatus(Core.RunOutcomes.ForFailure(e, audioKept: false, Core.FailureContext.Chat).Text, Tone.Bad);
         }
@@ -547,10 +585,17 @@ internal sealed partial class ChatWindow : FastShowForm
         {
             // Captured before the rebuild: a reader who scrolled up, or who is selecting text, stays there (Mac #364).
             bool follow = !IsDisposed && ShouldFollow();
-            if (_cts == cts) { _cts = null; _runningEngine = null; }
+            bool ours = _cts == cts;
+            if (ours) { _cts = null; _runningEngine = null; }
             cts.Dispose();
             if (!IsDisposed) _send.Enabled = true;
             if (!IsDisposed && _session == session) Render(follow);
+            // The review model was switched while the answer ran: ask again with the new one (ChatWindow.Improve.cs).
+            if (ours && !IsDisposed && _session == session && _rerunImprove)
+            {
+                _rerunImprove = false;
+                PostToUi(RerunImprove);
+            }
         }
     }
 
@@ -559,6 +604,7 @@ internal sealed partial class ChatWindow : FastShowForm
         // Quitting while an answer streams: stop the request.
         if (disposing)
         {
+            _stopReason = "quit";
             _cts?.Cancel();
             _approval?.TrySetCanceled();
         }
@@ -602,7 +648,10 @@ internal sealed partial class ChatWindow : FastShowForm
 
     private void NewChat()
     {
+        NoteLeaving("newChat");
+        _stopReason = "newChat";
         _cts?.Cancel();
+        _lastImproveRequest = null;
         _session = Core.ChatSession.New(DateTimeOffset.Now);
         _sessions.ClearSelected();
         Render();
@@ -611,8 +660,18 @@ internal sealed partial class ChatWindow : FastShowForm
         _input.Focus();
     }
 
+    /// <summary>Mac chatAbandoned: leaving a chat after exactly one question. Meeting chats are not counted.</summary>
+    private void NoteLeaving(string reason)
+    {
+        if (_session.MeetingId != null || _session.Messages.Count(m => m.Role == Core.ChatRole.User) != 1) return;
+        _usage?.LogSignal(Core.OutcomeSignal.ChatAbandoned, Core.InteractionMode.Chat,
+            new Dictionary<string, string> { ["reason"] = reason, ["model"] = _settings.EffectiveChat.Model });
+    }
+
     private void Open(Core.ChatSession session)
     {
+        NoteLeaving("switched");
+        _lastImproveRequest = null;
         _session = _store.Load(session.Id) ?? session;
         Render();
         UpdateHeader();
@@ -704,6 +763,7 @@ internal sealed partial class ChatWindow : FastShowForm
 
     private void Render(bool pinToEnd = true)
     {
+        UpdateStarters();
         int anchor = -1, selStart = 0, selLen = 0;
         if (!pinToEnd && _transcript.IsHandleCreated && _transcript.TextLength > 0)
         {
