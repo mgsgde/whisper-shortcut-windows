@@ -101,7 +101,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     // Set while the editor fields are filled from a template, so their change events do not write back.
     private bool _loadingTemplate;
     private readonly ContextMenuStrip _sampleMenu, _starterMenu;
-    private readonly Core.PromptHistory _history = Core.PromptHistory.Load(Core.PromptHistory.DefaultPath);
+    private readonly Core.PromptHistory _history;
     private readonly HistoryLink _dictateHistory, _promptHistory, _templateHistory;
     private readonly ThemedLabel _dirty;
     private readonly List<(Label Label, int Inset)> _wraps = new();
@@ -147,7 +147,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private string? _keyProblem;
     private string? _lastSaveError;
     // The prompt texts when the window opened: replaced versions go into „Frühere Fassungen“ once, on close.
-    private (string Dictate, string PromptMode, string Template) _openedPrompts;
+    private Core.PromptTexts _openedPrompts;
 
     /// <summary>Raised after the settings were written; the window stays open.</summary>
     public event Action? Saved;
@@ -183,6 +183,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         Core.UsageLog? usage = null)
     {
         _settings = settings;
+        _history = Core.PromptHistory.Load(Core.PromptHistory.PathFor(settings));
         _usage = usage;
         _setDictationOnly = setDictationOnly;
         _updates = updates;
@@ -1007,7 +1008,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             FitHints();
             foreach (var b in _bindings) b.Rebase(_settings);
             _loaded = true;
-            _openedPrompts = (_settings.DictateSystemPrompt, _settings.PromptModeSystemPrompt, _settings.DictatePromptTemplate);
+            _openedPrompts = Core.PromptTexts.Of(_settings);
         };
         UpdateMode();
         UpdateModelRows();
@@ -1044,7 +1045,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         FormClosed += (_, _) =>
         {
-            if (!_discard) RecordPromptHistory(_openedPrompts.Dictate, _openedPrompts.PromptMode, _openedPrompts.Template);
+            if (!_discard) RecordPromptHistory(_openedPrompts, Core.PromptTexts.Of(_settings));
         };
         // WHY on Disposed and not on FormClosed: a window built in advance that went stale is disposed without ever
         // being closed. Its subscriptions kept it alive and ran its handlers (download ticks, theme switches) forever.
@@ -1353,8 +1354,6 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             Warn(Core.UserCopy.TechnicalFallback("Die Datei konnte nicht gelesen werden.", e.Message));
             return;
         }
-        Core.SettingsState? before = null;
-        var saved = false;
         try
         {
             if (!TrySave()) return; // pending edits first, so the preview compares against what the window shows
@@ -1363,7 +1362,25 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
                     Core.SettingsTransfer.Summary(plan) + "\n\nVorlagen mit gleichem Namen werden ersetzt, ihre Kürzel bleiben. "
                     + "Das Glossar wird nur ergänzt. API-Schlüssel, Kürzel und Mikrofon ändern sich nicht.",
                     new[] { "Übernehmen", "Abbrechen" }) != 0) return;
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Previewing the settings file failed", e);
+            Warn(Core.UserCopy.TechnicalFallback("Die Einstellungen konnten nicht übernommen werden.", e.Message));
+            return;
+        }
+        TakeOver(file);
+    }
+
+    /// <summary>Applies a confirmed import, saves it and shows it in the window. The replaced prompts go into "Frühere Fassungen".</summary>
+    internal void TakeOver(Core.SettingsImport file)
+    {
+        Core.SettingsState? before = null;
+        var saved = false;
+        try
+        {
             before = _settings.Capture();
+            var oldPrompts = Core.PromptTexts.Of(_settings);
             Core.SettingsTransfer.Apply(_settings, file);
             if (!_settings.TrySave(out var error))
             {
@@ -1373,7 +1390,13 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             }
             saved = true;
             Core.Log.Info($"Settings: imported from {file.SourcePlatform} {file.SourceAppVersion}");
+            // WHY here and not on close: Pull makes the imported texts the opened ones, so closing sees no change.
+            // The text from opening the window first: it may have been edited since.
+            var newPrompts = Core.PromptTexts.Of(_settings);
+            RecordPromptHistory(_openedPrompts, oldPrompts);
+            RecordPromptHistory(oldPrompts, newPrompts);
             Pull();
+            _openedPrompts = newPrompts;
             Saved?.Invoke();
         }
         catch (Exception e)
@@ -2868,14 +2891,10 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         return true;
     }
 
-    /// <summary>On close: the prompt texts that were replaced go into "Frühere Fassungen".</summary>
-    private void RecordPromptHistory(string dictate, string promptMode, string template)
+    /// <summary>On close and on import: the prompt texts that were replaced go into "Frühere Fassungen".</summary>
+    private void RecordPromptHistory(Core.PromptTexts previous, Core.PromptTexts current)
     {
-        var now = DateTime.UtcNow;
-        bool changed = _history.Record(Core.PromptField.Dictate, dictate, _settings.DictateSystemPrompt, now)
-            | _history.Record(Core.PromptField.PromptMode, promptMode, _settings.PromptModeSystemPrompt, now)
-            | _history.Record(Core.PromptField.Template, template, _settings.DictatePromptTemplate, now);
-        if (!changed) return;
+        if (!_history.Record(previous, current, DateTime.UtcNow)) return;
         try { _history.Save(); }
         catch (Exception e) { Core.Log.Error($"Saving prompt history failed: {e.GetType().Name}"); }
         _dictateHistory.Reload();

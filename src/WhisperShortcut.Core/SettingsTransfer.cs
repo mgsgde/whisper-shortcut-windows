@@ -174,13 +174,26 @@ public static class SettingsTransfer
                 if (!JsonNode.DeepEquals(have, incoming)) changed++;
             }
         }
-        return new SettingsImportPlan(added, replaced, glossaryAdded, changed, imp.HasOtherPlatformSection);
+        // WHY a trial run and not the file's keys: the engine in use also depends on offline mode and on meetings following dictation.
+        var after = current.Copy();
+        Apply(after, imp);
+        return new SettingsImportPlan(added, replaced, glossaryAdded, changed, imp.HasOtherPlatformSection)
+        {
+            DictationToCloud = LeavesPc(current.EffectiveSpeechEngine, after.EffectiveSpeechEngine),
+            MeetingsToCloud = LeavesPc(current.EffectiveMeetingSpeechEngine, after.EffectiveMeetingSpeechEngine),
+            ScreenshotsTurnedOn = (!current.SendScreenshots && after.SendScreenshots)
+                || (!ScreenshotPolicy.Allowed(current) && ScreenshotPolicy.Allowed(after)),
+        };
     }
+
+    /// <summary>The cloud engine that takes over from local recognition, or null when nothing changes in that direction.</summary>
+    private static Engine? LeavesPc(Engine before, Engine after) =>
+        before == Engine.Local && after != Engine.Local ? after : null;
 
     /// <summary>
     /// German preview of <paramref name="plan"/>, one line per kind of change, joined by a newline.
     /// A count of zero is left out. When every count is zero, the text is "Die Datei enthält nichts Neues."
-    /// A skipped Mac section adds its own line.
+    /// A skipped Mac section adds its own line. Recognition moving to the cloud and screenshots being switched on are named.
     /// </summary>
     public static string Summary(SettingsImportPlan plan)
     {
@@ -201,12 +214,25 @@ public static class SettingsTransfer
         else if (plan.PlatformSettingsChanged > 1)
             lines.Add($"{plan.PlatformSettingsChanged} Einstellungen für Windows (Modelle, Anweisungen …)");
 
+        if (plan.DictationToCloud is { } dictation && plan.MeetingsToCloud == dictation)
+            lines.Add(ToCloud("Diktate und Meetings", dictation));
+        else
+        {
+            if (plan.DictationToCloud is { } d) lines.Add(ToCloud("Diktate", d));
+            if (plan.MeetingsToCloud is { } m) lines.Add(ToCloud("Meetings", m));
+        }
+        if (plan.ScreenshotsTurnedOn)
+            lines.Add("Achtung: Das Mitschicken von Bildschirmfotos ist danach eingeschaltet.");
+
         if (lines.Count == 0)
             lines.Add("Die Datei enthält nichts Neues.");
         if (plan.OtherPlatformSkipped)
             lines.Add("Einstellungen vom Mac werden übersprungen, Vorlagen und Glossar passen für beide.");
         return string.Join("\n", lines);
     }
+
+    private static string ToCloud(string what, Engine engine) =>
+        $"Achtung: {what} werden danach nicht mehr auf diesem PC erkannt, sondern in der Cloud ({CloudProviders.For(engine)!.Name}).";
 
     private static string? TemplateClause(int count, string how) => count switch
     {
@@ -409,4 +435,14 @@ public sealed record SettingsImportPlan(
     int TemplatesReplaced,
     int GlossaryAdded,
     int PlatformSettingsChanged,
-    bool OtherPlatformSkipped);
+    bool OtherPlatformSkipped)
+{
+    /// <summary>Set when dictation is recognized on this PC now and would go to this cloud engine.</summary>
+    public Engine? DictationToCloud { get; init; }
+
+    /// <summary>Set when meetings are recognized on this PC now and would go to this cloud engine.</summary>
+    public Engine? MeetingsToCloud { get; init; }
+
+    /// <summary>True when sending screenshots would be switched on, or start to take effect.</summary>
+    public bool ScreenshotsTurnedOn { get; init; }
+}
