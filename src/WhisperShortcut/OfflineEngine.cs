@@ -28,7 +28,7 @@ internal sealed class OfflineEngine : IDisposable
     private readonly object _llmGate = new();
     private Core.LlamaServerHost? _server;
     private string? _serverModelId;
-    private Task? _llmStart;
+    private bool _llmClosed;
     private Download? _download;
 
     public OfflineEngine(Core.Settings settings)
@@ -412,22 +412,18 @@ internal sealed class OfflineEngine : IDisposable
         while (true)
         {
             Core.LlamaServerHost? retiring = null;
-            Task? retiringStart = null;
             lock (_llmGate)
             {
                 var llm = SelectedLlm;
                 if (_server != null && _serverModelId != llm.Id)
                 {
                     retiring = _server;
-                    retiringStart = _llmStart;
                     _server = null;
                     _serverModelId = null;
-                    _llmStart = null;
                 }
             }
             if (retiring != null)
             {
-                await FinishStart(retiringStart).ConfigureAwait(false);
                 DisposeHost(retiring);
                 continue;
             }
@@ -435,6 +431,8 @@ internal sealed class OfflineEngine : IDisposable
             Core.LlamaServerHost server;
             lock (_llmGate)
             {
+                // The app is quitting or resetting: a server started now would outlive it.
+                if (_llmClosed) throw new Core.LocalLlmException("Das Sprachmodell wurde beendet. Bitte noch einmal versuchen.");
                 var llm = SelectedLlm;
                 if (_server != null && _serverModelId != llm.Id) continue;
                 if (_server == null)
@@ -460,7 +458,6 @@ internal sealed class OfflineEngine : IDisposable
             {
                 if (!ReferenceEquals(_server, server)) continue;
                 start = server.EnsureStartedAsync(ct);
-                _llmStart = start;
             }
             var started = false;
             try
@@ -490,13 +487,6 @@ internal sealed class OfflineEngine : IDisposable
                     throw new Core.LocalLlmException("Das Sprachmodell wurde beendet. Bitte noch einmal versuchen.");
             }
         }
-    }
-
-    private static async Task FinishStart(Task? start)
-    {
-        if (start == null) return;
-        try { await start.ConfigureAwait(false); }
-        catch (Exception) { /* failed, replaced, or stopped: the host is disposed next either way */ }
     }
 
     private static void DisposeHost(Core.LlamaServerHost host)
@@ -539,30 +529,22 @@ internal sealed class OfflineEngine : IDisposable
     private void StopServer()
     {
         Core.LlamaServerHost? old;
-        Task? start;
         lock (_llmGate)
         {
             old = _server;
-            start = _llmStart;
             _server = null;
             _serverModelId = null;
-            _llmStart = null;
         }
-        if (old == null) return;
-        // The start task may still be polling. Dispose (which kills the process) only after it has finished.
-        if (start != null && !start.IsCompleted)
-        {
-            _ = start.ContinueWith(_ => DisposeHost(old), CancellationToken.None,
-                TaskContinuationOptions.None, TaskScheduler.Default);
-            return;
-        }
-        DisposeHost(old);
+        // At once, also while the model is still loading: closing the job first would kill the process, and the start
+        // would take that for a failed GPU start and retry on CPU, outside the job.
+        if (old != null) DisposeHost(old);
     }
 
     public void Dispose()
     {
         _idleTimer.Dispose();
         _download?.Cancel.Cancel();
+        lock (_llmGate) _llmClosed = true;
         StopServer();
         _parakeet?.Dispose();
         _job.Dispose();
@@ -588,7 +570,9 @@ internal sealed class OfflineEngine : IDisposable
 /// </summary>
 internal sealed class KillOnCloseJob : IDisposable
 {
-    private readonly IntPtr _handle;
+    private readonly object _gate = new();
+    private IntPtr _handle;
+    private bool _closed;
 
     public KillOnCloseJob()
     {
@@ -607,15 +591,29 @@ internal sealed class KillOnCloseJob : IDisposable
         finally { Marshal.FreeHGlobal(ptr); }
     }
 
+    /// <summary>
+    /// Ties the process to the app; throws when that fails, and the caller kills it. Without a job at all (Windows
+    /// refused to create one, logged at start) the server still runs, only its cleanup after a crash of the app is missing.
+    /// </summary>
     public void Assign(System.Diagnostics.Process process)
     {
-        if (_handle == IntPtr.Zero) return;
-        if (!NativeMethods.AssignProcessToJobObject(_handle, process.Handle))
-            Core.Log.Error($"AssignProcessToJobObject failed ({Marshal.GetLastWin32Error()})");
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            if (_handle == IntPtr.Zero) return;
+            if (!NativeMethods.AssignProcessToJobObject(_handle, process.Handle))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        }
     }
 
     public void Dispose()
     {
-        if (_handle != IntPtr.Zero) NativeMethods.CloseHandle(_handle);
+        lock (_gate)
+        {
+            if (_closed) return;
+            _closed = true;
+            if (_handle != IntPtr.Zero) NativeMethods.CloseHandle(_handle);
+            _handle = IntPtr.Zero;
+        }
     }
 }

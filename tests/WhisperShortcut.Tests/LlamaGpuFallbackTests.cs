@@ -141,6 +141,38 @@ public sealed class LlamaGpuFallbackTests : IDisposable
     }
 
     [Fact]
+    public async Task DisposeDuringStart_EndsTheStart_AndTheHostNeverStartsAgain()
+    {
+        var started = new List<Process>();
+        var host = new LlamaServerHost(Script(gpuStarts: true, cpuStarts: true), "model.gguf", started.Add, // never healthy
+            onFellBackToCpu: () => Interlocked.Increment(ref _remembered));
+        var start = host.EnsureStartedAsync(CancellationToken.None);
+        Assert.Single(started);
+        host.Dispose();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => start.WaitAsync(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => host.EnsureStartedAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Single(started);
+        Assert.Equal(0, _remembered);
+    }
+
+    [Fact]
+    public async Task ServerThatCannotBeTiedToTheApp_IsKilled_WithoutCpuRetry()
+    {
+        var pids = new List<int>();
+        using var host = new LlamaServerHost(Script(gpuStarts: true, cpuStarts: true), "model.gguf", p =>
+        {
+            pids.Add(p.Id);
+            throw new InvalidOperationException("no job object");
+        }, onFellBackToCpu: () => Interlocked.Increment(ref _remembered));
+
+        var e = await Assert.ThrowsAsync<LocalLlmException>(() => host.EnsureStartedAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.IsNotType<LlamaStartupExitException>(e);
+        Assert.Throws<ArgumentException>(() => Process.GetProcessById(Assert.Single(pids)));
+        Assert.Equal(0, _remembered);
+    }
+
+    [Fact]
     public void Marker_MatchesSameVersionAndModelOnly()
     {
         var path = Path.Combine(_dir, "marker.txt");

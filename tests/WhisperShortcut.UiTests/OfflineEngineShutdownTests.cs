@@ -45,7 +45,7 @@ public sealed class OfflineEngineShutdownTests : IDisposable
     {
         Sta.Run(() =>
         {
-            var engine = new OfflineEngine(Core.Settings.Load(Path.Combine(_root, "settings.json")));
+            var engine = new OfflineEngine(Core.Settings.Load(Path.Combine(_root, "settings.json"), new Core.PlainSecretProtector()));
             engine.PrewarmLlm();
             Assert.True(SpinWait.SpinUntil(() => Starts().Length == 1, TimeSpan.FromSeconds(20)), "the stand-in never started");
 
