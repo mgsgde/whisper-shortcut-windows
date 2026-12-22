@@ -16,6 +16,11 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private readonly Core.OpenAiClient _openAi;
     private readonly OptionButton _onlineMode;
     private readonly OptionButton _offlineMode;
+    private readonly Core.UsageLog? _usage;
+    private readonly ToggleSwitch _saveUsageData;
+    private Card _usageCard = null!;
+    private Control _usagePausedRow = null!;
+    private ThemedLabel _usageStatus = null!;
     private readonly ModelRow _speechRow;
     private readonly ModelRow _llmRow;
     private readonly FluentCombo _llmChoice;
@@ -167,9 +172,11 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private const int KeyWidth = 200, ComboWidth = 300, ToggleWidth = 88, ButtonWidth = 120;
 
     public SettingsForm(Core.Settings settings, OfflineEngine offline, Core.GeminiClient gemini, Core.OpenAiClient openAi, UpdateService updates, McpService? mcp = null,
-        Func<bool, Core.DictationOnlySwitchOutcome>? setDictationOnly = null)
+        Func<bool, Core.DictationOnlySwitchOutcome>? setDictationOnly = null,
+        Core.UsageLog? usage = null)
     {
         _settings = settings;
+        _usage = usage;
         _setDictationOnly = setDictationOnly;
         _updates = updates;
         _offline = offline;
@@ -846,6 +853,31 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         _geminiKey.Box.TextChanged += (_, _) => RefreshPickers();
         _openAiKey.Box.TextChanged += (_, _) => RefreshPickers();
 
+        // --- Nutzungsdaten (Mac UsageDataSection). Hidden in Nur Diktat like on the Mac; paused, not hidden, in Offline Mode. ---
+        var usageSection = Section(Core.UsageDataCopy.Section);
+        privacy.Controls.Add(usageSection);
+        _saveUsageData = new ToggleSwitch { Checked = settings.SaveUsageData, AccessibleName = Core.UsageDataCopy.Title };
+        _usageCard = new Card();
+        _usageCard.AddRow(SettingRow(Core.UsageDataCopy.Title, Core.UsageDataCopy.SettingsCaption, _saveUsageData, ToggleWidth, out _));
+        var paused = Block();
+        var pausedText = new ThemedLabel { Text = Core.UsageDataCopy.PausedOffline, AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(0) };
+        Fit(pausedText, 2 * RowPadding);
+        paused.Controls.Add(pausedText);
+        _usagePausedRow = paused;
+        _usageCard.AddRow(paused);
+        _usageCard.SetRowVisible(paused, settings.OfflineMode);
+        var openUsage = new FluentButton(Core.UsageDataCopy.OpenButton) { MinimumSize = new Size(ButtonWidth + 40, 32), AccessibleName = Core.UsageDataCopy.OpenAccessible };
+        openUsage.Click += (_, _) => OpenFolder(_usage?.Folder ?? Core.UsageLog.DefaultDirectory);
+        var deleteUsage = new FluentButton(Core.UsageDataCopy.DeleteButton) { MinimumSize = new Size(ButtonWidth + 40, 32), Danger = true, AccessibleName = Core.UsageDataCopy.DeleteAccessible };
+        deleteUsage.Click += (_, _) => DeleteUsageData();
+        var usageButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        usageButtons.Controls.Add(openUsage);
+        usageButtons.Controls.Add(deleteUsage);
+        _usageCard.AddRow(SettingRow(Core.UsageDataCopy.FolderTitle, Core.UsageDataCopy.FolderCaption, usageButtons, 2 * (ButtonWidth + 40) + 8, out _usageStatus));
+        privacy.Controls.Add(_usageCard);
+        _dictationOnlyHidden.Add(usageSection);
+        _dictationOnlyHidden.Add(_usageCard);
+
         // Mac PrivacyPermissionsTab „Privacy“ (PrivacyCopy): what the app does and does not do with your data.
         privacy.Controls.Add(Section(Core.PrivacyCopy.SectionTitle, subtitle: Core.PrivacyCopy.SectionSubtitle));
         privacy.Controls.Add(PrivacyPromise.Build(Fit, OpenWeb));
@@ -1207,7 +1239,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         var dataCard = new Card();
         dataCard.AddRow(SettingRow("Einstellungen und Glossar", "Einstellungen, Glossar, eigene Anweisungen und der Schlüssel (verschlüsselt).",
             dataFolder, ButtonWidth, out _));
-        dataCard.AddRow(SettingRow("Offline-Modelle und Protokoll", "Die geladenen Modelle (Unterordner Offline) und das Protokoll. "
+        dataCard.AddRow(SettingRow("Offline-Modelle und Protokoll", "Die geladenen Modelle (Unterordner Offline), das Protokoll und, wenn du sie speicherst, die Nutzungsdaten (Unterordner UsageData). "
             + "Das Protokoll hilft bei Fehlermeldungen und enthält keine diktierten Texte und keinen Schlüssel.", logButtons, ButtonWidth + 104, out _));
         dataCard.AddRow(SettingRow("App zurücksetzen", "Löscht alle Einstellungen, das Glossar, die Anweisungen und das Protokoll. "
             + "API-Schlüssel und Offline-Modelle bleiben. Danach beendet sich WhisperShortcut und beginnt beim nächsten Start mit der Einführung.",
@@ -1253,12 +1285,34 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         _updateButton.Accent = true;
     }
 
+    /// <summary>„Kontextdaten löschen …“: only the usage-log files; prompts, chat commands and settings stay (Windows keeps prompts in settings.json).</summary>
+    private void DeleteUsageData()
+    {
+        if (ChoiceDialog.Ask(this, Core.UsageDataCopy.DeleteHeading, Core.UsageDataCopy.DeleteText,
+            new[] { Core.UsageDataCopy.DeleteConfirm, Core.UsageDataCopy.Cancel }, danger: true) != 0) return;
+        try
+        {
+            if (_usage != null) _usage.DeleteAll();
+            else Core.UsageLog.DeleteFiles(Core.UsageLog.DefaultDirectory);
+            _usageStatus.Text = Core.UsageDataCopy.Deleted;
+            _usageStatus.Tone = Tone.Good;
+        }
+        catch (Exception e)
+        {
+            Warn(Core.UserCopy.TechnicalFallback("Nicht alles konnte gelöscht werden, vermutlich ist eine Datei noch geöffnet.", e.Message));
+        }
+    }
+
+    internal bool UsageToggleEnabledForTests => _saveUsageData.Enabled;
+    internal bool UsagePausedVisibleForTests => _usagePausedRow.Visible;
+    internal bool UsageSectionVisibleForTests => _usageCard.Visible;
+
     private void ResetApp()
     {
         // Mac „Reset app to default?“: everything goes except the API keys (and, there as here, the downloaded models).
         if (ChoiceDialog.Ask(this, "App auf Standard zurücksetzen?",
             "Gelöscht werden alle Einstellungen, das Glossar, die Schnellanweisungen, die Vorlagen, die eigenen Anweisungen mit "
-            + "ihren früheren Fassungen und das Protokoll. Der Start mit Windows wird abgeschaltet. API-Schlüssel und geladene "
+            + "ihren früheren Fassungen, die Nutzungsdaten und das Protokoll. Der Start mit Windows wird abgeschaltet. API-Schlüssel und geladene "
             + "Offline-Modelle bleiben erhalten.\n\n"
             + "Danach beendet sich WhisperShortcut. Beim nächsten Start beginnt es mit der Einführung. Das lässt sich nicht rückgängig machen.",
             new[] { "Zurücksetzen und beenden", "Abbrechen" }, danger: true) != 0) return;
@@ -1563,6 +1617,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         ["Hilfe und Entwickler"] = "\uE897", ["Lizenz"] = "\uE8A5", ["Verbindung"] = "\uE71B", ["Was KI-Apps dürfen"] = "\uE72E",
         ["Mit Claude verbinden"] = "\uE8F2", ["Änderungen durch KI-Apps"] = "\uE81C",
         ["Google-API-Schlüssel"] = "\uE8D7", ["OpenAI-API-Schlüssel"] = "\uE8D7",
+        ["Nutzungsdaten"] = "\uE81C",
     };
 
     /// <summary>
@@ -2203,6 +2258,12 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             : _promptStep.SelectedEngine == Core.Engine.Local && _dictateStep.SelectedEngine != Core.Engine.Local
                 ? "Texte werden auf diesem PC bearbeitet, die Spracherkennung läuft online. Dafür muss das Sprachmodell geladen sein."
             : "Der Offline-Modus ist aus. Die Modelle lassen sich schon vorher laden (Diktieren, Dictate Prompt).";
+        // Mac: the switch keeps its value and is disabled while Offline Mode pauses the log.
+        if (_usageCard != null)
+        {
+            _saveUsageData.Enabled = !_offlineMode.Checked;
+            _usageCard.SetRowVisible(_usagePausedRow, _offlineMode.Checked);
+        }
         ApplyDictationOnly();
         ResumeLayout(true);
     }

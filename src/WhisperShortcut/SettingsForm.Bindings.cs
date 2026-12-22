@@ -163,6 +163,7 @@ internal sealed partial class SettingsForm
         Bind("offlineMode", () => _offlineMode.Checked, v => (v ? _offlineMode : _onlineMode).Checked = true);
         Bind("offlineLlmId", () => SelectedLlmChoice.Id,
             v => _llmChoice.SelectedItem = _llmChoice.Items.Cast<LlmItem>().First(i => i.Llm.Id == Core.OfflineCatalog.LlmById(v).Id));
+        BindToggle(_saveUsageData, "saveUsageData");
         _geminiKeyBinding = Bind("apiKeyProtected", () => _geminiKey.Value, v => _geminiKey.Box.Text = v);
         _openAiKeyBinding = Bind("openAiKeyProtected", () => _openAiKey.Value, v => _openAiKey.Box.Text = v);
         Bind("microphone", () => SelectedMicrophone, ShowMicrophone);
