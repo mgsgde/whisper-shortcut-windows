@@ -28,15 +28,10 @@ public static class DictationFidelityCheck
 
     private static readonly Regex NewlineSplit = new(@"\r\n|[\n\r\u0085\u2028\u2029]", RegexOptions.Compiled);
 
-    // Dictation says "fünf", the output writes "5" (and the other way round). Keys are already folded.
+    // Dictation says "fünf", the output writes "5" (and the other way round). German number words come from
+    // GermanNumberWords (compounds like "einundzwanzig" included); these are the English ones. Keys are already folded.
     private static readonly Dictionary<string, string> NumberWords = new()
     {
-        ["null"] = "0", ["eins"] = "1", ["zwei"] = "2", ["drei"] = "3", ["vier"] = "4", ["funf"] = "5",
-        ["sechs"] = "6", ["sieben"] = "7", ["acht"] = "8", ["neun"] = "9", ["zehn"] = "10", ["elf"] = "11",
-        ["zwolf"] = "12", ["dreizehn"] = "13", ["vierzehn"] = "14", ["funfzehn"] = "15",
-        ["sechzehn"] = "16", ["siebzehn"] = "17", ["achtzehn"] = "18", ["neunzehn"] = "19",
-        ["zwanzig"] = "20", ["dreissig"] = "30", ["vierzig"] = "40", ["funfzig"] = "50",
-        ["sechzig"] = "60", ["siebzig"] = "70", ["achtzig"] = "80", ["neunzig"] = "90", ["hundert"] = "100",
         ["zero"] = "0", ["one"] = "1", ["two"] = "2", ["three"] = "3", ["four"] = "4", ["five"] = "5",
         ["six"] = "6", ["seven"] = "7", ["eight"] = "8", ["nine"] = "9", ["ten"] = "10", ["eleven"] = "11",
         ["twelve"] = "12", ["thirteen"] = "13", ["fourteen"] = "14", ["fifteen"] = "15",
@@ -227,6 +222,8 @@ public static class DictationFidelityCheck
     // Lowercased, diacritics folded, ß as "ss", and number words as digits.
     private static string Normalize(string token)
     {
+        // Before the folding: the German number words keep their umlauts ("fünf", "zwölf") or write them out ("fuenf").
+        if (GermanNumberWords.Value(token) is int german) return german.ToString(CultureInfo.InvariantCulture);
         var decomposed = token.ToLowerInvariant().Normalize(NormalizationForm.FormD);
         var sb = new StringBuilder(decomposed.Length);
         foreach (var ch in decomposed)

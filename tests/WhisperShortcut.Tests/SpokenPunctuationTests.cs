@@ -412,11 +412,8 @@ public class SpokenPunctuationTests
     }
 
     [Fact]
-    public void CommandWordsAndFunctionWords()
+    public void FunctionWords()
     {
-        Assert.Contains("doppelpunkt", SpokenPunctuation.CommandWords);
-        Assert.Contains("zeile", SpokenPunctuation.CommandWords);
-        Assert.Contains("klammer", SpokenPunctuation.CommandWords);
         Assert.Equal("und", SpokenPunctuation.LowercasingFunctionWord("Und"));
         Assert.Equal("diese", SpokenPunctuation.LowercasingFunctionWord("Diese"));
         Assert.Equal("keine", SpokenPunctuation.LowercasingFunctionWord("Keine"));
@@ -767,7 +764,6 @@ public class SpokenColonMishearingTests
             LiveDictation.FinishPiece("Oh, das ist gut.", PunctuationMode.SpokenOnly));
         Assert.Equal("Der Doppelgänger kam", SpokenPunctuation.Apply("Der Doppelgänger kam"));
         Assert.Equal("Die Doppelpunkte fehlen", SpokenPunctuation.Apply("Die Doppelpunkte fehlen"));
-        Assert.Contains("doppelgun", SpokenPunctuation.CommandWords);
     }
 }
 

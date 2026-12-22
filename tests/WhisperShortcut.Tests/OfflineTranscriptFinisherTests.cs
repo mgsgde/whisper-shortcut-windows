@@ -21,8 +21,8 @@ public class OfflineTranscriptFinisherTests
     [Fact]
     public void SpokenOnlyFinishDropsALeadingFillerAndSplitsAGluedPunkt()
     {
-        // Capitalising is TextCleanup.ForDictation's job on this PC (it runs after the finisher), as for Live pieces.
-        Assert.Equal("die Haut ist trocken.",
+        // The shared filler filter capitalises where a filler opened the sentence, as on the Mac.
+        Assert.Equal("Die Haut ist trocken.",
             OfflineTranscriptFinisher.Finish("äh die Haut ist trockenpunkt", PunctuationMode.SpokenOnly, timedMarks: false, keepsEdgeBreaks: false));
     }
 
@@ -46,9 +46,27 @@ public class OfflineTranscriptFinisherTests
         Assert.Equal("Einzel-GdB Psyche 20.",
             LiveDictation.FinishPiece("Einzel GdB Psyche zwanzig.", PunctuationMode.Automatic, timedMarks: true));
         Assert.Equal("Basistherapie.", LiveDictation.FinishPiece("Basistherapie ähm Punkt", PunctuationMode.SpokenOnly));
-        Assert.Equal("was ist das", LiveDictation.FinishPiece("Hmm, was ist das", PunctuationMode.Automatic));
+        Assert.Equal("Was ist das", LiveDictation.FinishPiece("Hmm, was ist das", PunctuationMode.Automatic));
         Assert.Equal("Ramipril 2,5 mg",
             LiveDictation.FinishPiece("Ramipril zwei Komma fünf mg", PunctuationMode.SpokenOnly, timedMarks: true));
         Assert.Equal("Befund\n\n", LiveDictation.FinishPiece("Befund neuer Absatz", PunctuationMode.Automatic));
+    }
+
+    [Fact]
+    public void FillerAfterASentenceCapitalisesTheNextWord_LikeTheMacsSharedFilter()
+    {
+        Assert.Equal("Gut. Und dann",
+            OfflineTranscriptFinisher.Finish("Gut. Ähm, und dann", PunctuationMode.Automatic, timedMarks: false, keepsEdgeBreaks: false));
+        // Mid-sentence a filler leaves the next word as it was.
+        Assert.Equal("Wir gehen dann los",
+            OfflineTranscriptFinisher.Finish("Wir gehen ähm dann los", PunctuationMode.Automatic, timedMarks: false, keepsEdgeBreaks: false));
+    }
+
+    [Fact]
+    public void LeadingOhBeforeASpokenColonGoesThenTheSharedFilterRuns()
+    {
+        // "Oh" only goes right before a spoken colon; the filler that follows is removed by the shared filter.
+        Assert.Equal(":", OfflineTranscriptFinisher.Finish("Oh, Doppelpunkt.", PunctuationMode.Automatic, timedMarks: false, keepsEdgeBreaks: false));
+        Assert.Equal("Oh gut", OfflineTranscriptFinisher.Finish("Oh gut", PunctuationMode.Automatic, timedMarks: false, keepsEdgeBreaks: false));
     }
 }

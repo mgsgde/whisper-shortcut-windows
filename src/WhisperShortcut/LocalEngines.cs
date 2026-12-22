@@ -28,36 +28,23 @@ internal sealed class LocalEngines(OfflineEngine offline) : Core.ISpeechProvider
     /// Parakeet, in 30-second pieces above 40 s, one at a time (the recognizer is serialized anyway).
     /// Spoken "Doppelpunkt" / "neuer Absatz" become punctuation; Gemini does that itself.
     /// </summary>
-    public Task<string> TranscribeAsync(byte[] wav, Core.PunctuationMode punctuation, CancellationToken ct) =>
-        TranscribeAsync(wav, punctuation, finishTranscript: false, ct);
+    public async Task<string> TranscribeAsync(byte[] wav, Core.PunctuationMode punctuation, CancellationToken ct)
+    {
+        var (joined, timed) = await DecodeJoinedAsync(wav, punctuation, ct);
+        return Core.TranscriptChain.SpokenPunctuationOnly(joined, punctuation, timed);
+    }
 
     /// <summary>
-    /// With <paramref name="finishTranscript"/> (plain Dictate) the joined text gets the same finisher as Live diktieren:
-    /// fillers dropped, a glued trailing "...punkt" split, GdB spelled, quantity number words as digits (Mac #525).
+    /// The recording decoded in 30-second pieces, one at a time, and joined: no finishing. "Nur gesprochen" (Mac #339/#347/#393):
+    /// each piece keeps Parakeet's marks only where the token timings show speech time behind them. A piece whose marks
+    /// cannot be matched keeps the model's commas, "?" and "!" and drops only semicolons. The joined text is Parakeet's, so a
+    /// comma before a spoken break stays. What happens to it next is <see cref="Core.TranscriptChain"/>'s.
     /// </summary>
-    public async Task<string> TranscribeAsync(byte[] wav, Core.PunctuationMode punctuation, bool finishTranscript, CancellationToken ct)
+    public async Task<(string Text, bool TimedMarks)> DecodeJoinedAsync(byte[] wav, Core.PunctuationMode punctuation, CancellationToken ct)
     {
-        if (punctuation != Core.PunctuationMode.SpokenOnly)
-        {
-            var joined = await Core.ChunkedTranscription.TranscribeAsync(Core.WavChunker.SplitForLocal(wav),
-                (chunk, c) => Offline.TranscribeAsync(chunk, c), maxParallel: 1, ct);
-            return finishTranscript
-                ? Core.OfflineTranscriptFinisher.Finish(joined, punctuation, timedMarks: false, keepsEdgeBreaks: false)
-                : Core.SpokenPunctuation.Apply(joined, punctuation);
-        }
-        // "Nur gesprochen" (Mac #339/#347/#393): each piece keeps Parakeet's marks only where the token timings
-        // show speech time behind them. A piece whose marks cannot be matched keeps the model's commas, "?" and
-        // "!" and drops only semicolons. The joined text is Parakeet's, so a comma before a spoken break stays.
-        var spoken = await Core.ChunkedTranscription.TranscribeAsync(Core.WavChunker.SplitForLocal(wav),
-            async (chunk, c) =>
-            {
-                var (text, _) = await Offline.TranscribeSpokenMarksAsync(chunk, c);
-                return text;
-            }, maxParallel: 1, ct);
-        if (finishTranscript)
-            return Core.OfflineTranscriptFinisher.Finish(spoken, punctuation, timedMarks: true, keepsEdgeBreaks: false);
-        return Core.SpokenPunctuation.Apply(
-            Core.SpokenPunctuation.StripModelPunctuation(spoken, timedMarks: true), punctuation, timedMarks: true);
+        var joined = await Core.ChunkedTranscription.TranscribeAsync(Core.WavChunker.SplitForLocal(wav),
+            async (chunk, c) => (await Offline.DecodeAsync(chunk, punctuation, c)).Text, maxParallel: 1, ct);
+        return (joined, punctuation == Core.PunctuationMode.SpokenOnly);
     }
 
     public Task<string> PromptTextAsync(string? selection, string instruction, string? customSystemPrompt,

@@ -192,11 +192,58 @@ public class LocalLlmTests
         return (new LocalLlmClient(new HttpClient(h)), h);
     }
 
-    private static string Reply(string content, string finish = "stop") =>
-        System.Text.Json.JsonSerializer.Serialize(new
+    /// <summary>One SSE data event with a content piece (or none) and a finish_reason (or null).</summary>
+    internal static string Chunk(string? content, string? finish = null) =>
+        "data: " + System.Text.Json.JsonSerializer.Serialize(new
         {
-            choices = new[] { new { message = new { content }, finish_reason = finish } },
-        });
+            choices = new[] { new { delta = content == null ? (object)new { } : new { content }, finish_reason = finish } },
+        }) + "\n\n";
+
+    /// <summary>A complete llama-server style stream: the pieces, a closing chunk with finish_reason, then [DONE].</summary>
+    internal static string Reply(string content, string finish = "stop")
+    {
+        var sb = new StringBuilder();
+        // Split in a few pieces so the test also covers the joining.
+        var mid = content.Length / 2;
+        sb.Append(Chunk(content[..mid])).Append(Chunk(content[mid..])).Append(Chunk(null, finish));
+        return sb.Append("data: [DONE]\n\n").ToString();
+    }
+
+    private static readonly Uri Url = new("http://127.0.0.1:9/");
+    private const string NoAnswer = "Das lokale Sprachmodell hat nicht geantwortet. Details im Protokoll.";
+
+    /// <summary>Answers 200 with a stream whose chunks arrive with delays; a null chunk text means "hang until cancelled".</summary>
+    private sealed class SlowStreamHandler(Func<Stream, CancellationToken, Task> produce) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var pipe = new System.IO.Pipelines.Pipe();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await produce(pipe.Writer.AsStream(), ct);
+                    await pipe.Writer.CompleteAsync();
+                }
+                catch (Exception ex)
+                {
+                    await pipe.Writer.CompleteAsync(ex);
+                }
+            });
+            var content = new StreamContent(pipe.Reader.AsStream());
+            content.Headers.ContentType = new("text/event-stream");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
+    }
+
+    private static async Task Send(Stream s, string text, CancellationToken ct)
+    {
+        await s.WriteAsync(Encoding.UTF8.GetBytes(text), ct);
+        await s.FlushAsync(ct);
+    }
+
+    private static LocalLlmClient SlowClient(Func<Stream, CancellationToken, Task> produce) =>
+        new(new HttpClient(new SlowStreamHandler(produce)) { Timeout = Timeout.InfiniteTimeSpan });
 
     [Fact]
     public async Task RequestShape_AndThinkStripping()
@@ -213,6 +260,7 @@ public class LocalLlmTests
         Assert.Equal(0, (int?)j["temperature"]);
         Assert.Equal(4096, (int?)j["max_tokens"]);
         Assert.False((bool?)j["chat_template_kwargs"]!["enable_thinking"]);
+        Assert.True((bool?)j["stream"]);
     }
 
     [Fact]
@@ -236,10 +284,168 @@ public class LocalLlmTests
     [Fact]
     public async Task Stall_ThrowsSameUserMessage()
     {
-        var c = new LocalLlmClient(new HttpClient(new HangHandler())) { RequestTimeout = TimeSpan.FromMilliseconds(200) };
+        var c = new LocalLlmClient(new HttpClient(new HangHandler())) { RequestTimeout = TimeSpan.FromMilliseconds(200), FirstTokenTimeout = TimeSpan.FromMilliseconds(100) };
         var e = await Assert.ThrowsAsync<LocalLlmException>(() =>
             c.CompleteAsync(new Uri("http://127.0.0.1:9/"), "s", "u", CancellationToken.None));
         Assert.Equal("Das lokale Sprachmodell hat nicht geantwortet. Details im Protokoll.", e.Message);
+    }
+
+    [Fact]
+    public async Task SlowButSteadyStream_IsNotCutOff()
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            for (var i = 0; i < 15; i++)
+            {
+                await Send(s, Chunk($"w{i} "), ct);
+                await Task.Delay(100, ct);
+            }
+            await Send(s, Chunk(null, "stop") + "data: [DONE]\n\n", ct);
+        });
+        // The stream outlasts the idle and first-token limits; the 10x margin per gap keeps it stable on a loaded CI runner.
+        c.IdleTimeout = TimeSpan.FromSeconds(1);
+        c.FirstTokenTimeout = TimeSpan.FromSeconds(1);
+        c.RequestTimeout = TimeSpan.FromSeconds(10);
+        var text = await c.CompleteAsync(Url, "s", "u", CancellationToken.None);
+        Assert.Equal(string.Join(" ", Enumerable.Range(0, 15).Select(i => $"w{i}")), text);
+    }
+
+    [Fact]
+    public async Task StallAfterFirstToken_Throws()
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            await Send(s, Chunk("Hal"), ct);
+            await Task.Delay(Timeout.Infinite, ct);
+        });
+        c.IdleTimeout = TimeSpan.FromMilliseconds(200);
+        var e = await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+        Assert.Equal(NoAnswer, e.Message);
+    }
+
+    [Fact]
+    public async Task ServerPings_DoNotHideAStall()
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            await Send(s, Chunk("Hal"), ct);
+            while (true)
+            {
+                await Send(s, ":\n\n", ct); // llama-server's keep-alive
+                await Task.Delay(50, ct);
+            }
+        });
+        c.IdleTimeout = TimeSpan.FromMilliseconds(400);
+        c.RequestTimeout = TimeSpan.FromSeconds(20);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var e = await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+        Assert.Equal(NoAnswer, e.Message);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "the idle limit must fire, not the total cap");
+    }
+
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("length")]
+    public async Task FinishReason_EndsTheAnswer_EvenWhenTheStreamStaysOpen(string finish)
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            await Send(s, Chunk("Hallo") + Chunk(null, finish), ct);
+            await Task.Delay(Timeout.Infinite, ct); // no [DONE], no end of the connection
+        });
+        c.IdleTimeout = TimeSpan.FromSeconds(3);
+        var answer = c.CompleteAsync(Url, "s", "u", CancellationToken.None);
+        if (finish == "stop")
+            Assert.Equal("Hallo", await answer);
+        else
+            Assert.Contains("zu lang", (await Assert.ThrowsAsync<LocalLlmException>(() => answer)).Message);
+    }
+
+    [Fact]
+    public async Task UsageChunkWithEmptyChoices_IsIgnored()
+    {
+        var (c, h) = Make();
+        h.Responses.Enqueue((HttpStatusCode.OK, Chunk("Hal") + "data: {\"choices\":[],\"usage\":{}}\n\n" + Chunk("lo", "stop") + "data: [DONE]\n\n"));
+        Assert.Equal("Hallo", await c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task TotalCap_Throws()
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            while (true)
+            {
+                await Send(s, Chunk("x"), ct);
+                await Task.Delay(100, ct);
+            }
+        });
+        c.RequestTimeout = TimeSpan.FromMilliseconds(500);
+        // Idle and first-token limits are far above the cap: the bound proves the cap fired, with room for a loaded CI runner.
+        c.IdleTimeout = TimeSpan.FromSeconds(10);
+        c.FirstTokenTimeout = TimeSpan.FromSeconds(10);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var e = await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+        Assert.Equal(NoAnswer, e.Message);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(8), "the total cap must fire, not the idle limit");
+    }
+
+    [Fact]
+    public async Task ConnectionDroppedMidStream_ThrowsLocalLlmException()
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            await Send(s, Chunk("Hal"), ct);
+            throw new IOException("connection reset");
+        });
+        var e = await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+        Assert.Equal(NoAnswer, e.Message);
+    }
+
+    [Fact]
+    public async Task ErrorEventInStream_Throws()
+    {
+        var (c, h) = Make();
+        h.Responses.Enqueue((HttpStatusCode.OK, Chunk("Hal") + "data: {\"error\":{\"message\":\"boom\"}}\n\n"));
+        var e = await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+        Assert.Equal(NoAnswer, e.Message);
+    }
+
+    [Fact]
+    public async Task StreamWithoutFinishReason_Throws()
+    {
+        var (c, h) = Make();
+        h.Responses.Enqueue((HttpStatusCode.OK, Chunk("Hal") + "data: [DONE]\n\n"));
+        h.Responses.Enqueue((HttpStatusCode.OK, Chunk("Hal")));
+        var e = await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+        Assert.Equal(NoAnswer, e.Message);
+        await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(Url, "s", "u", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task UserCancel_PropagatesOperationCanceled()
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            await Send(s, Chunk("Hal"), ct);
+            await Task.Delay(Timeout.Infinite, ct);
+        });
+        using var cts = new CancellationTokenSource();
+        cts.CancelAfter(300);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => c.CompleteAsync(Url, "s", "u", cts.Token));
+    }
+
+    [Fact]
+    public async Task ExplicitDeadline_AlsoCoversTheFirstToken()
+    {
+        var c = SlowClient(async (s, ct) =>
+        {
+            await Task.Delay(400, ct);
+            await Send(s, Chunk("Hallo") + Chunk(null, "stop") + "data: [DONE]\n\n", ct);
+        });
+        c.FirstTokenTimeout = TimeSpan.FromMilliseconds(100);
+        var text = await c.CompleteAsync(Url, "s", "u", CancellationToken.None, deadline: TimeSpan.FromSeconds(2));
+        Assert.Equal("Hallo", text);
     }
 
     [Fact]
@@ -247,7 +453,7 @@ public class LocalLlmTests
     {
         var (c, h) = Make();
         h.Responses.Enqueue((HttpStatusCode.InternalServerError, "boom"));
-        h.Responses.Enqueue((HttpStatusCode.OK, "not json"));
+        h.Responses.Enqueue((HttpStatusCode.OK, "data: not json\n\n"));
         var u = new Uri("http://127.0.0.1:9/");
         var e1 = await Assert.ThrowsAsync<LocalLlmException>(() => c.CompleteAsync(u, "s", "u", CancellationToken.None));
         Assert.Equal("Das lokale Sprachmodell hat nicht geantwortet. Details im Protokoll.", e1.Message);

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace WhisperShortcut.Core;
@@ -519,6 +520,17 @@ public sealed partial class Settings
         ApiKey.Length == 0 ? _retainedApiKeyBlob : null,
         OpenAiKey.Length == 0 ? _retainedOpenAiKeyBlob : null);
 
+    /// <summary>Where these settings are stored.</summary>
+    internal string FilePath => _path;
+
+    /// <summary>A separate instance with the same saved values, to try a change on. Never save it: it has the same file.</summary>
+    internal Settings Copy()
+    {
+        var copy = new Settings(_path, _protector);
+        copy.Restore(Capture());
+        return copy;
+    }
+
     /// <summary>Puts every saved setting back as it was at <see cref="Capture"/>. Not saved; settings that are not persisted stay as they are.</summary>
     public void Restore(SettingsState state)
     {
@@ -556,6 +568,24 @@ public sealed partial class Settings
         {
             _apiKey = "";
             _retainedApiKeyBlob = blob;
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="value"/> has the type settings.json stores under <paramref name="jsonKey"/>. A list
+    /// must not hold null entries either. Used to check an imported file before anything is taken over.
+    /// </summary>
+    internal static bool FitsStoredType(string jsonKey, JsonNode value)
+    {
+        if (value is JsonArray list && list.Any(item => item is null)) return false;
+        try
+        {
+            JsonSerializer.Deserialize<Dto>(new JsonObject { [jsonKey] = value.DeepClone() }.ToJsonString(), Json);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 

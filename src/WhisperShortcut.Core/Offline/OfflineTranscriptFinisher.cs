@@ -58,20 +58,11 @@ public static class OfflineTranscriptFinisher
     // that is only "Doppelpunkt"), which turned the colon into "Oh:". "Oh" stays a real word
     // everywhere else; it goes only at the start of a piece, right before a spoken colon.
     private static readonly Regex LeadingOhRegex = new(
-        @"^[ \t]*oh[,.]?[ \t]+(?=doppel[ \t-]?(?:punkt|gun)\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private static readonly Regex FillerSpaceRun = new(@"[ \t]{2,}");
+        $@"^[ \t]*oh[,.]?[ \t]+(?={SpokenPunctuation.Said.Colon}\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// Parakeet writes fillers ("Mm-hmm", "Ähm") into the record. Whole word, case-insensitive, plus one comma, period or
-    /// semicolon glued on, and the spaces around them. "Um", "ah", "aha", "achso" and "oh" stay: they are real German
-    /// words. A text of only fillers comes back "". A leading "Oh" right before a spoken colon is the exception.
+    /// A leading "Oh" right before a spoken colon goes first; then the shared filler filter, which capitalises where a
+    /// filler opened a sentence ("Gut. Ähm, und dann" gives "Gut. Und dann", as on the Mac). A text of only fillers comes back "".
     /// </summary>
-    private static string RemovingFillers(string text)
-    {
-        text = LeadingOhRegex.Replace(text, "");
-        if (!LiveDictation.FillerRegex.IsMatch(text)) return text;
-        var replaced = LiveDictation.FillerRegex.Replace(text, " ");
-        return FillerSpaceRun.Replace(replaced, " ").Trim(' ', '\t');
-    }
+    private static string RemovingFillers(string text) => Fillers.Remove(LeadingOhRegex.Replace(text, ""));
 }

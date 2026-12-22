@@ -70,10 +70,7 @@ public class HomoglyphFoldTests
     public async Task LocalDictatePromptFoldsAfterTheThinkStrip()
     {
         var h = new FakeHandler();
-        h.Responses.Enqueue((HttpStatusCode.OK, System.Text.Json.JsonSerializer.Serialize(new
-        {
-            choices = new[] { new { message = new { content = "<think>plan</think>Ich leg\u0435 die Briefe" }, finish_reason = "stop" } },
-        })));
+        h.Responses.Enqueue((HttpStatusCode.OK, LocalLlmTests.Reply("<think>plan</think>Ich leg\u0435 die Briefe")));
         var text = await new LocalLlmClient(new HttpClient(h)).CompleteAsync(
             new Uri("http://127.0.0.1:1234/"), "SYS", "USER", CancellationToken.None);
         Assert.Equal("Ich lege die Briefe", text);
