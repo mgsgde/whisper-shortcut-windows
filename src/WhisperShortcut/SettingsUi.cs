@@ -268,9 +268,24 @@ internal sealed class Card : TableLayoutPanel
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using var path = Theme.Rounded(r, LogicalToDeviceUnits(6));
         using var fill = new SolidBrush(Theme.Card);
-        using var pen = new Pen(Theme.CardBorder);
+        using var pen = new Pen(_highlighted ? Theme.Accent : Theme.CardBorder);
         g.FillPath(fill, path);
         g.DrawPath(pen, path);
+    }
+
+    private bool _highlighted;
+
+    /// <summary>Accent rim instead of the hairline, for a card whose switch is on (Mac Offline-Modus card).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Highlighted
+    {
+        get => _highlighted;
+        set
+        {
+            if (_highlighted == value) return;
+            _highlighted = value;
+            Invalidate();
+        }
     }
 
     private sealed class Divider : Control
@@ -320,6 +335,16 @@ internal sealed class FieldFrame : Panel
     private void FitHeight()
     {
         if (!_multiline) Height = _inner.Height + Padding.Vertical + 2;
+    }
+
+    /// <summary>
+    /// A multiline field fills the frame on every resize. Docking alone lost a resize made while the settings window was
+    /// still being built (the Vorlagen format box stayed at its first, taller height and ran over the line below).
+    /// </summary>
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (_multiline && _inner.Bounds != DisplayRectangle) _inner.Bounds = DisplayRectangle;
     }
 
     protected override void OnClick(EventArgs e)

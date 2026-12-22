@@ -14,6 +14,9 @@ internal sealed class LocalEngines(OfflineEngine offline) : Core.ISpeechProvider
     /// <summary>Parakeet's pieces: 30 s, because its cost grows faster than the length.</summary>
     public IReadOnlyList<byte[]> SplitForUpload(byte[] wav) => Core.WavChunker.SplitForLocal(wav);
 
+    // Parakeet's hotwords bias decoding but are no text it could echo (Mac canEchoGlossary). The local path never asks.
+    public bool SendsGlossary(bool sendKeywords) => false;
+
     // Parakeet gets the glossary as hotwords from the settings, not per call.
     public Task<string> TranscribeAsync(byte[] wav, IReadOnlyList<string> glossary, CancellationToken ct = default) =>
         TranscribeAsync(wav, Core.PunctuationMode.Automatic, ct);

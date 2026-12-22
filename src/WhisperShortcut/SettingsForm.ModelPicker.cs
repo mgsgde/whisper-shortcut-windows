@@ -40,13 +40,21 @@ internal sealed partial class SettingsForm
         var recommendedOpenAi = speech ? Core.OpenAiModels.DefaultTranscriptionModel : Core.OpenAiModels.DefaultPromptModel;
         recommendedGemini ??= Core.ModelSelection.Default(step.Step).Gemini;
         Func<bool> localReady = speech ? () => OfflineEngine.SpeechInstalled : () => _llmChoice != null && OfflineEngine.LlmInstalled(SelectedLlmChoice);
+        return ModelPicker(name, step.Engine, step.Gemini, step.OpenAi, models,
+            list => Core.ModelPickers.Recommended(list, recommendedGemini, recommendedOpenAi), localReady);
+    }
 
+    /// <summary>The picker card over any provider combo and Gemini / OpenAI model combos (Vorlesen has no model step).</summary>
+    private Card ModelPicker(string name, FluentCombo engine, FluentCombo gemini, FluentCombo openAi,
+        Func<IReadOnlyList<Core.PickerModel>> models, Func<IReadOnlyList<Core.PickerModel>, IReadOnlyList<Core.PickerModel>> recommended,
+        Func<bool> localReady)
+    {
         // WHY no wrapping: a table cell measures a wrapping flow panel as if every tile broke onto its own row, and keeps
         // that height. The top row has at most four tiles (narrower then), the rest is a list like the Mac's.
         var tiles = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), AccessibleName = name, AccessibleRole = AccessibleRole.Grouping };
         var more = new FlowLayoutPanel { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.TopDown, Margin = new Padding(0, 4, 0, 0), Visible = false };
         var toggle = new LinkLabel { AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
-        var description = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(0, 8, 0, 0) };
+        var description = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(0, 8, 0, 0), UseMnemonic = false }; // „Datenschutz & Berechtigungen“ keeps its &
         Fit(description, 2 * RowPadding);
         var block = Block();
         block.Controls.Add(tiles);
@@ -58,8 +66,7 @@ internal sealed partial class SettingsForm
         var picker = new Picker
         {
             Tiles = tiles, More = more, MoreToggle = toggle, Description = description, Models = models,
-            Recommended = list => Core.ModelPickers.Recommended(list, recommendedGemini, recommendedOpenAi),
-            Engine = step.Engine, Gemini = step.Gemini, OpenAi = step.OpenAi, LocalReady = localReady,
+            Recommended = recommended, Engine = engine, Gemini = gemini, OpenAi = openAi, LocalReady = localReady,
         };
         toggle.LinkClicked += (_, _) => { picker.MoreOpen = !picker.MoreOpen; RefreshPicker(picker); };
         _pickers.Add(picker);
@@ -120,7 +127,10 @@ internal sealed partial class SettingsForm
         if (dictate == null) return "";
         var models = dictate.Models();
         var speech = offline ? models.FirstOrDefault(m => m.Engine == Core.Engine.Local) : Current(dictate, models);
-        return speech == null ? "" : $" · Spracherkennung: {speech.Name} mit deinem Glossar, beides unter Diktieren.";
+        if (speech == null) return "";
+        return speech.Engine == Core.Engine.Gemini && Core.GeminiModels.IsAudioOnly(speech.Id)
+            ? $" · Spracherkennung: {speech.Name} (ohne Glossar), unter Diktieren."
+            : $" · Spracherkennung: {speech.Name} mit deinem Glossar, beides unter Diktieren.";
     }
 
     private void RefreshPicker(Picker p)
@@ -131,7 +141,8 @@ internal sealed partial class SettingsForm
         // Built before the Datenschutz page: no offline switch yet means the stored mode.
         bool offline = _offlineMode?.Checked ?? _settings.OfflineMode;
         SuspendLayout();
-        Fill(p.Tiles, curation.Featured.Select(f => (f.Model, f.Badges)), curation.Featured.Count > 3 ? 162 : TileWidth, TileHeight);
+        // WHY 190 for three: 3 × 214 plus the gaps is wider than the card (about 596 px inside).
+        Fill(p.Tiles, curation.Featured.Select(f => (f.Model, f.Badges)), curation.Featured.Count switch { > 3 => 162, 3 => 190, _ => TileWidth }, TileHeight);
         // „Weitere Modelle“: one list in the picker's order (provider by provider), the provider under each name.
         Fill(p.More, curation.More.Select(m => (m, (IReadOnlyList<Core.PickerBadge>)Array.Empty<Core.PickerBadge>())), 3 * TileWidth + 16, TileHeight - 6);
         p.MoreToggle.Visible = curation.More.Count > 0;
@@ -144,6 +155,7 @@ internal sealed partial class SettingsForm
               + (shown.Engine == Core.Engine.Local && !p.LocalReady() ? " · Muss einmal geladen werden (unten)." : "");
         // WHY null check: the Diktieren picker is built (and refreshed) before _promptStep exists.
         if (shown != null && _promptStep != null && p.Engine == _promptStep.Engine) p.Description.Text += PromptSpeechNote(shown, offline);
+        if (_dictateStep != null && p.Engine == _dictateStep.Engine) UpdateEngineSections();
         ResumeLayout(true);
         // WHY: an auto-size flow panel keeps the height it had when it was laid out narrower (more wrapped rows).
         p.Tiles.Parent?.PerformLayout();
