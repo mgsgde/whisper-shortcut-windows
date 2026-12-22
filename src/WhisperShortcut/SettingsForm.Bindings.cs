@@ -163,6 +163,7 @@ internal sealed partial class SettingsForm
         Bind("offlineMode", () => _offlineMode.Checked, v => (v ? _offlineMode : _onlineMode).Checked = true);
         Bind("offlineLlmId", () => SelectedLlmChoice.Id,
             v => _llmChoice.SelectedItem = _llmChoice.Items.Cast<LlmItem>().First(i => i.Llm.Id == Core.OfflineCatalog.LlmById(v).Id));
+        BindToggle(_saveUsageData, "saveUsageData");
         _geminiKeyBinding = Bind("apiKeyProtected", () => _geminiKey.Value, v => _geminiKey.Box.Text = v);
         _openAiKeyBinding = Bind("openAiKeyProtected", () => _openAiKey.Value, v => _openAiKey.Box.Text = v);
         Bind("microphone", () => SelectedMicrophone, ShowMicrophone);
@@ -200,10 +201,9 @@ internal sealed partial class SettingsForm
         // ---- Dictate Prompt
         BindStep(_promptStep, "textEngine");
         BindToggle(_sendScreenshots, "sendScreenshots");
-        Bind<IReadOnlyList<string>>("quickActions", () => _quick.Select(q => q.Text).ToList(),
-            v => { for (int i = 0; i < _quick.Length; i++) _quick[i].Text = v[i]; },
-            s => Enumerable.Range(0, _quick.Length).Select(i => i < s.QuickActions.Count ? s.QuickActions[i] : "").ToList(),
-            (s, v) => s.QuickActions = Core.QuickActionList.Clean(v), Strings);
+        // WHY blank rows dropped: a row just added and still empty is not a change (the settings never hold one).
+        Bind<IReadOnlyList<string>>("quickActions", () => Core.QuickActionList.Clean(QuickTexts()), ShowQuick,
+            s => s.QuickActions.ToList(), (s, v) => s.QuickActions = Core.QuickActionList.Clean(v), Strings);
         Bind("dictatePromptTemplate", () => _template.Text, v => { _template.Text = v; _openedPrompts.Template = v.ReplaceLineEndings("\n").Trim(); },
             s => (s.DictatePromptTemplate ?? "").ReplaceLineEndings("\r\n"),
             (s, v) => s.DictatePromptTemplate = v.Trim().Length == 0 ? "" : v.ReplaceLineEndings("\n").Trim());

@@ -49,8 +49,8 @@ public sealed class PlainSecretProtector : ISecretProtector
 /// <summary>User settings, stored as JSON. The API key is written only in protected form.</summary>
 public sealed partial class Settings
 {
-    /// <summary>Default transcription model.</summary>
-    public const string DefaultTranscriptionModel = "gemini-3.1-flash-lite";
+    /// <summary>Default transcription model: the Gemini default for new users (Mac #608, 0/9 invented transcripts on silence, faster than 3.1 Flash-Lite).</summary>
+    public const string DefaultTranscriptionModel = "gemini-3.5-transcribe";
 
     /// <summary>Default Dictate Prompt model.</summary>
     public const string DefaultPromptModel = "gemini-3.8-flash";
@@ -230,6 +230,12 @@ public sealed partial class Settings
 
     /// <summary>What the tour's "Nur Diktat" card changed, to put back when the mode goes off (<see cref="DictationOnlyDefaults"/>). Null = not applied.</summary>
     public DictationOnlySnapshot? DictationOnlySnapshot { get; set; }
+
+    /// <summary>„Nutzungsdaten speichern“ (Mac userContextLoggingEnabled): the stored switch. Whether the log writes is <see cref="UsageLogPolicy"/>.</summary>
+    public bool SaveUsageData { get; set; }
+
+    /// <summary>One-shot marker: the tour's last step already turned <see cref="SaveUsageData"/> on (Mac contextLoggingTourDefaultApplied). Never reset.</summary>
+    public bool SaveUsageDataTourDefaultApplied { get; set; }
 
     /// <summary>Dictation templates ("Vorlagen"), in the order the user arranged them.</summary>
     public List<DictationTemplate> Templates { get; set; }
@@ -463,6 +469,21 @@ public sealed partial class Settings
         }
     }
 
+    /// <summary>
+    /// „Zurücksetzen“ (Mac: „API keys are preserved“): writes a fresh settings file at the same place that carries only
+    /// the API keys (a key Windows could not decrypt stays as its blob). Runs after <see cref="AppData.ResetKeepingKeysAndModels"/>
+    /// deleted the folder, so it bypasses the <see cref="AppData.ResetDone"/> stop in <see cref="Save"/>.
+    /// </summary>
+    internal void SaveKeysOnly()
+    {
+        var fresh = new Settings(_path, _protector)
+        {
+            _apiKey = _apiKey, _openAiKey = _openAiKey,
+            _retainedApiKeyBlob = _retainedApiKeyBlob, _retainedOpenAiKeyBlob = _retainedOpenAiKeyBlob,
+        };
+        fresh.SaveCore();
+    }
+
     private void SaveCore()
     {
         var dir = Path.GetDirectoryName(_path);
@@ -640,5 +661,7 @@ public sealed partial class Settings
         [JsonPropertyName("dictationOnlyMode")] public bool? DictationOnlyMode { get; set; }
         [JsonPropertyName("dictationOnlyDefaultsSnapshot")] [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public DictationOnlySnapshotDto? DictationOnlyDefaultsSnapshot { get; set; }
+        [JsonPropertyName("saveUsageData")] public bool? SaveUsageData { get; set; }
+        [JsonPropertyName("saveUsageDataTourDefaultApplied")] public bool? SaveUsageDataTourDefaultApplied { get; set; }
     }
 }
