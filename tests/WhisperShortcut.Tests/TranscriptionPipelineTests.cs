@@ -5,8 +5,9 @@ namespace WhisperShortcut.Tests;
 /// <summary>
 /// The dictation / prompt-from-transcript path lives in TrayApp (WinForms). These tests replay
 /// that composition with Core types and a mocked speech provider so a regression in the speech
-/// gate, glossary echo retry, backstops or cleanup is caught without a Windows UI.
-/// Keep in step with TrayApp.DictateAsync / TranscribeOnlineAsync / GlossaryBackstops / Reply.
+/// gate, glossary echo retry, backstops or cleanup is caught without a Windows UI. The speech path calls Core's
+/// OnlineTranscription and TranscriptionPolicy.ApplyBackstops themselves.
+/// Keep in step with TrayApp.DictateAsync / Reply.
 /// </summary>
 public class TranscriptionPipelineTests
 {
@@ -26,39 +27,21 @@ public class TranscriptionPipelineTests
         public Task<string> TranscribeAsync(byte[] wav, IReadOnlyList<string> glossary, bool sendKeywords, CancellationToken ct = default) =>
             TranscribeAsync(wav, glossary, ct);
 
+        public bool SendsGlossary(bool sendKeywords) => true;
+
         public IReadOnlyList<byte[]> SplitForUpload(byte[] wav) => WavChunker.Split(wav);
 
         public Task PrewarmConnection() => Task.CompletedTask;
     }
 
-    private static bool HasSpeech(byte[] wav) => SpeechGate.HasSpeech(wav);
-
-    // TrayApp.TranscribeOnlineAsync: skip silent chunks; retry once without the glossary when
-    // DiscardGlossaryEcho wiped a non-empty answer (the model filled quiet audio with vocabulary).
+    // SpeechGate off: no Silero in unit tests.
     private static Task<string> TranscribeOnlineAsync(ISpeechProvider speech, byte[] wav,
-        IReadOnlyList<string> glossary, CancellationToken ct = default)
-    {
-        var echoTerms = GlossaryPrompt.EchoTerms(glossary);
-        return ChunkedTranscription.TranscribeAsync(
-            speech.SplitForUpload(wav),
-            async (chunk, c) =>
-            {
-                if (!HasSpeech(chunk)) return "";
-                var text = await speech.TranscribeAsync(chunk, glossary, c);
-                if (text.Trim().Length == 0
-                    || TextCleanup.DiscardGlossaryEcho(text, Wav.DurationSeconds(chunk), echoTerms).Length > 0)
-                    return text;
-                return await speech.TranscribeAsync(chunk, Array.Empty<string>(), c);
-            }, maxParallel: 4, ct);
-    }
+        IReadOnlyList<string> glossary, CancellationToken ct = default) =>
+        OnlineTranscription.TranscribeAsync(speech, wav, glossary,
+            TranscriptionPolicy.For(TranscribePurpose.Dictation, Engine.Gemini) with { SpeechGate = false }, ct);
 
-    // TrayApp.GlossaryBackstops
-    private static string GlossaryBackstops(string raw, IReadOnlyList<string> glossary)
-    {
-        var stripped = TextCleanup.StripTrailingGlossaryEcho(raw, GlossaryPrompt.EchoTerms(glossary));
-        var corrected = GlossaryPrompt.CorrectRejectedSpellings(stripped, glossary);
-        return GlossaryPrompt.ApplyTermSpellings(corrected, GlossaryPrompt.EchoTerms(glossary));
-    }
+    private static string GlossaryBackstops(string raw, IReadOnlyList<string> glossary) =>
+        TranscriptionPolicy.For(TranscribePurpose.Dictation, Engine.Gemini).ApplyBackstops(raw, glossary);
 
     // TrayApp.DictateAsync after TranscribeAsync
     private static string Dictate(string raw, double seconds, IReadOnlyList<string> glossary)

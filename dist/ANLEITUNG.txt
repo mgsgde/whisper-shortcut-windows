@@ -162,7 +162,7 @@ heißt der zweite Knopf „Abbrechen“ und verwirft sie; das X oben rechts (ode
   Meetings nehmen Mikrofon und, mit Kopfhörern, den Ton des PCs auf (Teams, Zoom): Rechtsklick auf
   das Symbol → Meeting → Meeting starten.
 - Claude & KI-Apps: Claude Desktop oder Claude Code kann WhisperShortcut für dich einrichten.
-- Datenschutz & Berechtigungen: Offline-Modus und was die App auf dem PC darf.
+- Datenschutz & Berechtigungen: Offline-Modus, Nutzungsdaten und was die App auf dem PC darf.
 - Über: Version, Einführung, Hilfe und Entwickler, Lizenz.
   „Problem melden“ öffnet ein ausgefülltes GitHub-Issue (Version, Windows, Modelle, letzte
   Protokollzeilen, keine diktierten Texte): oben eintragen, was passiert ist, durchsehen,

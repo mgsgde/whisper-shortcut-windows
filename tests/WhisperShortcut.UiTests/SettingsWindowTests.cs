@@ -435,6 +435,78 @@ public sealed class SettingsWindowTests : IDisposable
         });
     }
 
+    /// <summary>"Nur Diktat" with dictation on this PC: General, Privacy, Dictate and Info only (Mac visibleTabs).</summary>
+    [Fact]
+    public void DictationOnly_ShowsFourPages_OfflineSpeech()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings(s => { s.DictationOnlyMode = true; s.OfflineMode = true; });
+            Assert.Equal(new[] { SettingsForm.General, SettingsForm.PrivacyPage, SettingsForm.DictatePage, SettingsForm.InfoPage },
+                form.VisibleNavPagesForTests);
+        });
+    }
+
+    /// <summary>While dictation runs in the cloud, Konten stays: that page holds the key.</summary>
+    [Fact]
+    public void DictationOnly_CloudSpeech_AlsoShowsKonten()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings(s =>
+            {
+                s.DictationOnlyMode = true;
+                s.OfflineMode = false;
+                s.Dictate = s.Dictate with { Engine = Core.Engine.Gemini };
+            });
+            Assert.Equal(new[] { SettingsForm.General, SettingsForm.AccountsPage, SettingsForm.PrivacyPage, SettingsForm.DictatePage, SettingsForm.InfoPage },
+                form.VisibleNavPagesForTests);
+        });
+    }
+
+    /// <summary>With the mode off every page is there, and a hidden page is never opened while it is on.</summary>
+    [Fact]
+    public void DictationOff_ShowsAllPages()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings();
+            Assert.Equal(form.PageNamesForTests.OrderBy(n => n), form.VisibleNavPagesForTests.OrderBy(n => n));
+        });
+    }
+
+    private SettingsForm OpenSettings(Action<Core.Settings> configure)
+    {
+        var settings = Core.Settings.Load(Path.Combine(_dir, "settings.json"), new Core.PlainSecretProtector());
+        configure(settings);
+        var form = new SettingsForm(settings, new OfflineEngine(settings), new Core.GeminiClient(settings),
+            new Core.OpenAiClient(settings), new UpdateService(settings, () => true, () => { }))
+        {
+            ShowInTaskbar = false,
+            StartPosition = FormStartPosition.Manual,
+            Location = new System.Drawing.Point(-3000, -3000),
+        };
+        form.Show();
+        Application.DoEvents();
+        return form;
+    }
+
+    /// <summary>Mac WelcomeTourSection: „Einführung öffnen …“ on Allgemein asks the tray to open the tour.</summary>
+    [Fact]
+    public void General_TourButton_RequestsTheWelcomeTour()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings();
+            static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(x => All(x).Prepend(x));
+            var button = Assert.Single(All(form).OfType<FluentButton>(), b => b.Text == "Einführung öffnen …");
+            int requested = 0;
+            form.WelcomeRequested += () => requested++;
+            button.PerformClick();
+            Assert.Equal(1, requested);
+        });
+    }
+
     private SettingsForm OpenSettings() => OpenSettings(out _);
 
     private SettingsForm OpenSettings(out Core.Settings settings)
@@ -450,5 +522,46 @@ public sealed class SettingsWindowTests : IDisposable
         form.Show();
         Application.DoEvents();
         return form;
+    }
+
+    // ---- Nutzungsdaten (Mac UsageDataSection) ----
+
+    [Fact]
+    public void UsageData_Online_ToggleEnabled_NoPausedNote()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings();
+            form.ShowPage(SettingsForm.PrivacyPage);
+            Application.DoEvents();
+            Assert.True(form.UsageToggleEnabledForTests);
+            Assert.False(form.UsagePausedVisibleForTests);
+            Assert.True(form.UsageSectionVisibleForTests);
+        });
+    }
+
+    [Fact]
+    public void UsageData_Offline_ToggleDisabled_PausedNote()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings(s => s.OfflineMode = true);
+            form.ShowPage(SettingsForm.PrivacyPage);
+            Application.DoEvents();
+            Assert.False(form.UsageToggleEnabledForTests);
+            Assert.True(form.UsagePausedVisibleForTests);
+        });
+    }
+
+    [Fact]
+    public void UsageData_HiddenInNurDiktat()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings(s => { s.DictationOnlyMode = true; s.OfflineMode = true; });
+            form.ShowPage(SettingsForm.PrivacyPage);
+            Application.DoEvents();
+            Assert.False(form.UsageSectionVisibleForTests);
+        });
     }
 }

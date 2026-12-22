@@ -35,6 +35,14 @@ internal sealed class ReadAloudController : IDisposable
     /// <summary>A text was synthesized (text, model id, voice): „Problem melden“ offers it (Mac LastResultStore.lastReadAloud).</summary>
     public event Action<string, string, string?>? Spoken;
 
+    /// <summary>A Read Aloud request started on this text (model id, voice): one usage-log row (Mac logReadAloud at the entry).</summary>
+    public event Action<string, string, string?>? Requested;
+
+    /// <summary>The user stopped a reading that had not finished (Mac readAloudStopped).</summary>
+    public event Action? StoppedByUser;
+
+    private bool _requestOpen;
+
     public ReadAloudController(Core.Settings settings, ClipboardPaster paster,
         Action<string, string, ToolTipIcon, Action?> notify, Action showSettings, Action save, SynchronizationContext ui)
     {
@@ -69,7 +77,7 @@ internal sealed class ReadAloudController : IDisposable
         if (IsActive)
         {
             Core.Log.Info("Read aloud: stopped by the user");
-            Stop();
+            StopByUser();
             return;
         }
         _ = StartAsync();
@@ -85,9 +93,17 @@ internal sealed class ReadAloudController : IDisposable
         }
     }
 
+    /// <summary>The shortcut, the menu's „Stopp“ or the card's ✕: a verdict on the reading when it was still going.</summary>
+    public void StopByUser()
+    {
+        if (_requestOpen) StoppedByUser?.Invoke();
+        Stop();
+    }
+
     /// <summary>Stops synthesis and playback, hides the card. Safe to call when idle.</summary>
     public void Stop()
     {
+        _requestOpen = false;
         _run++;
         _cts?.Cancel();
         _cts?.Dispose();
@@ -129,6 +145,8 @@ internal sealed class ReadAloudController : IDisposable
                 return;
             }
             Core.Log.Info($"Read aloud: selection {text.Length} chars, model {model.Id}, rewrite {(_settings.ReadAloudSmartRewrite ? "on" : "off")}");
+            Requested?.Invoke(text, model.Id, _settings.ReadAloudVoiceFor(model.Provider));
+            _requestOpen = true;
             _overlay.ShowPreparing();
 
             var spoken = await MaybeRewriteAsync(text, ct);
@@ -227,7 +245,7 @@ internal sealed class ReadAloudController : IDisposable
         {
             case ReadAloudOverlay.Command.Stop:
                 Core.Log.Info("Read aloud: stopped from the card");
-                Stop();
+                StopByUser();
                 break;
             case ReadAloudOverlay.Command.PlayPause:
                 _player?.TogglePause();
