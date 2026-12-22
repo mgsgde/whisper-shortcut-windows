@@ -1815,6 +1815,8 @@ internal sealed partial class TrayApp : ApplicationContext
         };
         _icon.Icon = icon;
         SetStatusText(status);
+        // Every end of a take comes through here, also Esc and a failed run that never reach ShowTryResult.
+        if (IsIdle) _welcomeForm?.EndTryListening();
         if (IsIdle && _updateNoticePending)
         {
             _updateNoticePending = false;

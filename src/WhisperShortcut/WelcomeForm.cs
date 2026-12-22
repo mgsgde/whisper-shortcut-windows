@@ -69,6 +69,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
     private readonly TextBox _tryText;
     private readonly ThemedLabel _trySubtitle;
     private readonly LinkLabel _tryByClick;
+    private bool _tryListening;
 
     /// <summary>„Lieber per Klick testen“ was clicked: start or stop a dictation as the tray's „Diktieren“ does.</summary>
     public event Action? TryDictateRequested;
@@ -936,6 +937,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
 
     private void SetTryListening(bool on)
     {
+        _tryListening = on;
         _tryByClick.Text = on ? "Diktat beenden" : "Lieber per Klick testen";
     }
 
@@ -968,6 +970,15 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         SetTryListening(true);
         SetStatus(_tryStatus, "Hört zu … drück das Kürzel noch einmal oder klick auf „Diktat beenden“, wenn du fertig bist.", Tone.Accent);
     }
+
+    /// <summary>The app is idle again: a dictation that ended without a result (Esc, a failure) must not leave „Hört zu …“ standing.</summary>
+    public void EndTryListening()
+    {
+        if (!IsDisposed && _tryListening) ResetTry();
+    }
+
+    internal string TryStatusForTests => _tryStatus.Text;
+    internal string TryByClickForTests => _tryByClick.Text;
 
     /// <summary>The dictation of „Ausprobieren“ is done (Mac OnboardingTryItPanel: „Es funktioniert“).</summary>
     public void ShowTryResult(string text)
