@@ -11,7 +11,7 @@ namespace WhisperShortcut;
 /// Deliberately simpler than the Mac's DictationReportWindow (no result picker, no details fold, no configuration
 /// switch, no report file); see docs/macos-paritaet.md.
 /// </summary>
-internal sealed class ProblemReportWindow : Form
+internal sealed class ProblemReportWindow : ThemedDialog
 {
     /// <summary>Set by TrayApp at start: the results the report can be about, newest first, general feedback last.</summary>
     internal static Func<IReadOnlyList<Core.ResultCandidate>>? CandidatesProvider;
@@ -95,14 +95,8 @@ internal sealed class ProblemReportWindow : Form
         _cursor = cursor;
         _onHandedOff = onHandedOff;
 
-        SuspendLayout();
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Problem melden";
-        Font = Theme.Body;
         Icon = TrayIcons.App;
-        MinimizeBox = false;
-        MaximizeBox = false;
         ShowInTaskbar = true; // it outlives the settings window and must be findable behind the mail program
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -168,7 +162,6 @@ internal sealed class ProblemReportWindow : Form
         CancelButton = cancel;
         ResumeLayout(true);
 
-        Load += (_, _) => Theme.Apply(this);
         Shown += (_, _) =>
         {
             // The cursor where the message goes, the view at the top.
@@ -179,12 +172,6 @@ internal sealed class ProblemReportWindow : Form
     }
 
     protected override bool ShowWithoutActivation => !_activate;
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        Theme.TitleBar(this);
-    }
 
     private void Present(bool activate)
     {

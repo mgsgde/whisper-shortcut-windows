@@ -7,7 +7,7 @@ namespace WhisperShortcut;
 /// Texts (instructions, quick instructions) can be edited before taking them. Not modal and on top, so it
 /// shows up next to the chat with Claude without blocking the app; „Später“ keeps it under Settings.
 /// </summary>
-internal sealed class McpApprovalDialog : Form
+internal sealed class McpApprovalDialog : ThemedDialog
 {
     private readonly McpService _service;
     private readonly McpProposal _proposal;
@@ -19,15 +19,9 @@ internal sealed class McpApprovalDialog : Form
         _service = service;
         _proposal = proposal;
 
-        SuspendLayout();
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        AutoScaleMode = AutoScaleMode.Dpi;
         Text = $"{Core.AppIdentity.Current.DisplayName} – Vorschlag";
-        Font = Theme.Body;
         Icon = TrayIcons.App;
         FormBorderStyle = FormBorderStyle.Sizable;
-        MaximizeBox = false;
-        MinimizeBox = false;
         ShowInTaskbar = true;
         TopMost = true;
         StartPosition = FormStartPosition.CenterScreen;
@@ -42,7 +36,7 @@ internal sealed class McpApprovalDialog : Form
             root.RowStyles.Add(fill ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
         }
 
-        Add(new ThemedLabel { Text = $"{clientName} schlägt vor: {proposal.Title}", Font = new Font("Segoe UI Semibold", 14f), AutoSize = true, MaximumSize = new Size(570, 0), Margin = new Padding(0, 0, 0, 6) });
+        Add(new ThemedLabel { Text = $"{clientName} schlägt vor: {proposal.Title}", Font = Theme.Section, AutoSize = true, MaximumSize = new Size(570, 0), Margin = new Padding(0, 0, 0, 6) });
         Add(new ThemedLabel { Text = "Begründung: " + proposal.Rationale, AutoSize = true, MaximumSize = new Size(570, 0), Tone = Tone.Secondary, Margin = new Padding(0, 0, 0, 12) });
 
         switch (proposal.Kind)
@@ -106,17 +100,10 @@ internal sealed class McpApprovalDialog : Form
         CancelButton = later;
         ResumeLayout(true);
 
-        Load += (_, _) => Theme.Apply(this);
         Shown += (_, _) => accept.Focus();
         // Superseded by a newer suggestion, or decided in another window: this one is stale.
         _service.Proposals.Changed += OnProposalsChanged;
         FormClosed += (_, _) => _service.Proposals.Changed -= OnProposalsChanged;
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        Theme.TitleBar(this);
     }
 
     private void OnProposalsChanged()
