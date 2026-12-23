@@ -5,6 +5,31 @@ namespace WhisperShortcut.Tests;
 public class UpdateInstallPathTests
 {
     [Fact]
+    public void FreeOldPath_SkipsAnOldCopyThatIsStillRunning_AndDeleteOldCopiesRemovesThemAll()
+    {
+        var dir = Directory.CreateTempSubdirectory("wsw-old-").FullName;
+        try
+        {
+            var exe = Path.Combine(dir, "WhisperShortcut.exe");
+            File.WriteAllText(exe, "new");
+            Assert.Equal(exe + ".old", UpdateInstallPath.FreeOldPath(exe));
+
+            File.WriteAllText(exe + ".old", "stale");
+            Assert.Equal(exe + ".old", UpdateInstallPath.FreeOldPath(exe)); // deletable: the name is free again
+            Assert.False(File.Exists(exe + ".old"));
+
+            File.WriteAllText(exe + ".old", "running");
+            // Windows refuses to delete a running exe with UnauthorizedAccessException.
+            Assert.Equal(exe + ".old1", UpdateInstallPath.FreeOldPath(exe, _ => throw new UnauthorizedAccessException()));
+
+            File.WriteAllText(exe + ".old1", "x");
+            UpdateInstallPath.DeleteOldCopies(exe);
+            Assert.Equal(new[] { exe }, Directory.GetFiles(dir));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void AcceptsLocalWhisperShortcutExe()
     {
         var path = Path.Combine(Path.GetTempPath(), "WhisperShortcut.exe");

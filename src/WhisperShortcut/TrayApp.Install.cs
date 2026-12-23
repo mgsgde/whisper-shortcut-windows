@@ -126,7 +126,15 @@ internal sealed partial class TrayApp
                 // Copy beside, then rename: a half-written exe never sits at the final name.
                 var tmp = target + ".new";
                 File.Copy(self, tmp, overwrite: true);
-                File.Move(tmp, target, overwrite: true);
+                try { File.Move(tmp, target, overwrite: true); }
+                catch (Exception e) when (File.Exists(target) && e is IOException or UnauthorizedAccessException)
+                {
+                    // Claude Desktop may be running the old copy as its MCP bridge: it can be renamed, not overwritten.
+                    var old = Core.UpdateInstallPath.FreeOldPath(target);
+                    File.Move(target, old);
+                    try { File.Move(tmp, target); }
+                    catch (Exception) { File.Move(old, target); throw; }
+                }
             }
             Core.Log.Info($"Moved to the fixed place, starting {target}");
             Process.Start(new ProcessStartInfo(target) { Arguments = "--moved", UseShellExecute = false, WorkingDirectory = InstallState.CanonicalDir })?.Dispose();

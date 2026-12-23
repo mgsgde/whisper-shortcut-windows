@@ -7,6 +7,33 @@ public static class UpdateInstallPath
     public const string ExeName = "WhisperShortcut.exe";
 
     /// <summary>
+    /// A free name beside <paramref name="targetExe"/> to move the replaced exe to: ".old", else ".old1", ".old2" ...
+    /// WHY: Claude Desktop keeps the exe running as its MCP bridge (<c>--mcp-stdio</c>), also from an earlier ".old".
+    /// Windows lets a running exe be renamed but not deleted or overwritten, so a fixed ".old" would block the second update.
+    /// </summary>
+    public static string FreeOldPath(string targetExe, Action<string>? delete = null)
+    {
+        for (var i = 0; ; i++)
+        {
+            var old = targetExe + ".old" + (i == 0 ? "" : i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            try { if (File.Exists(old)) (delete ?? File.Delete)(old); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            if (!File.Exists(old) || i == 99) return old;
+        }
+    }
+
+    /// <summary>Best effort: deletes every ".old*" copy beside <paramref name="exe"/> that is no longer running. Never throws.</summary>
+    public static void DeleteOldCopies(string exe)
+    {
+        try
+        {
+            foreach (var old in Directory.GetFiles(Path.GetDirectoryName(Path.GetFullPath(exe))!, Path.GetFileName(exe) + ".old*"))
+                try { File.Delete(old); } catch (Exception) { }
+        }
+        catch (Exception) { }
+    }
+
+    /// <summary>
     /// True when <paramref name="targetExe"/> resolves to a local file named
     /// <see cref="ExeName"/> or a download variant of it (WhisperShortcut-Windows-x64.exe, "WhisperShortcut (1).exe").
     /// WHY: releases publish the arch-specific names and browsers add " (1)"; users run the exe where it landed,
