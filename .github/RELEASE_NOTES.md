@@ -1,11 +1,10 @@
-Diese Version bringt Verbesserungen für Diktatmodelle und das Glossar, eine überarbeitete Einführung sowie nützliche Anpassungen an den Einstellungen:
+Diese Version bringt den Export und Import von Einstellungen, eine übersichtlichere Diktieren-Seite sowie Verbesserungen für den Offline-Betrieb:
 
-- **Neues Gemini-Diktatmodell:** Für Gemini-Diktate wird ab sofort standardmäßig das schnellere Gemini 3.5 Transcribe verwendet.
-- **Verbesserte Einführung:** Du kannst dein Mikrofon jetzt direkt im passenden Schritt der Einführung auswählen und deine Tastenkürzel am Ende der Tour neu aufnehmen. Die Einführung lässt sich zudem jederzeit unter „Allgemein“ erneut starten.
-- **Glossar-Startlisten und Korrekturen:** Über ein neues Menü unter dem Glossar lassen sich vorgefertigte Fachbegriffe schnell einfügen. Glossarwörter am Satzende werden nun zuverlässiger erkannt und nicht mehr versehentlich abgeschnitten.
-- **Chat-Assistent mit `/improve`:** Über den neuen Befehl `/improve` im Chat erhältst du Empfehlungen zur Optimierung deiner Einstellungen.
-- **Aufgeräumte Einstellungen:** Vorlagen, Vorlese-Sprachmodelle, Schnellanweisungen und Tastenkürzel wurden übersichtlicher gestaltet. Das Zurücksetzen der App behält deine eingetragenen API-Schlüssel und Offline-Modelle ab sofort bei.
-- **Längere Anzeige von Hinweisen:** Benachrichtigungen bleiben geöffnet, solange sich der Mauszeiger darüber befindet, und wichtige Hinweise mit Knöpfen werden länger angezeigt.
-- **Lokale Nutzungsdaten & Datenschutz:** Unter Datenschutz findest du eine neue Übersicht zum Offline-Modus sowie die Möglichkeit, rein lokale Nutzungsdaten für Diagnosezwecke einzusehen oder zu löschen.
+- **Einstellungen exportieren und importieren:** Unter „Allgemein → Daten & Zurücksetzen“ kannst du deine Vorlagen, das Glossar und ausgewählte Einstellungen sichern und auf andere PCs übertragen. Eine deutsche Vorschau zeigt vor dem Import genau an, was übernommen wird, während private API-Schlüssel geschützt auf deinem Gerät bleiben.
+- **Aufgeräumte Diktier-Einstellungen:** Die Mikrofon-Auswahl inklusive Pegeltest befindet sich nun direkt im Bereich „Diktieren“. Zudem werden Einstellungen für Sprache, Genauigkeit oder System-Prompts nur noch dann angezeigt, wenn das aktuell gewählte Diktatmodell sie auch tatsächlich unterstützt.
+- **Zuverlässigerer Offline-Betrieb:** Lokale Modelle brechen bei längeren Texten nicht mehr vorzeitig ab und laufen stabiler auf schwächeren Systemen oder integrierter Grafik. Sollte der Grafikspeicher nicht ausreichen, schaltet die App automatisch und nahtlos auf den Prozessor um.
+- **Bequemere Einführung:** Im Schritt „Jetzt ausprobieren“ kannst du die Aufnahme nun auch direkt per Mausklick testen, falls dein Tastenkürzel blockiert ist. Zudem bleibt die Statusanzeige beim Abbrechen mit der Esc-Taste nicht mehr hängen.
+- **Optimiertes Taskleisten-Menü:** Der Eintrag für die Meeting-Transkription ist nun direkt bei den übrigen Aufnahme-Aktionen im Menü des Benachrichtigungsbereichs zu finden.
+- **Fehlerbehebung im Chat:** Ein Fehler wurde behoben, durch den das Chatfenster beim automatischen Beibehalten der Scrollposition unerwartet abstürzen konnte.
 
-Alle Änderungen: https://github.com/mgsgde/whisper-shortcut-windows/compare/v0.7.22...v0.7.23
+Alle Änderungen: https://github.com/mgsgde/whisper-shortcut-windows/compare/v0.7.23...v0.7.24
