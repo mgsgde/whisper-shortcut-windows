@@ -181,7 +181,7 @@ Meeting-2026-10-28-143005\
 
 ## 7. Schritte
 
-Plumbing geht an Grok 4.7 (`scripts/grok-build.sh`), bei Ausfall an Sonnet 5.5. UI baut Opus selbst. Opus
+Plumbing geht an Grok 4.7 (`scripts/grok-build.sh`), bei Ausfall an Sonnet. UI baut Opus selbst. Opus
 prüft jeden Schritt am Testlauf. Geschätzt 5–6 Grok-Läufe für v1.
 
 | # | Schritt | Größe | Wer | Tests in `tests/WhisperShortcut.Tests` | In der VM |
