@@ -7,7 +7,7 @@ namespace WhisperShortcut;
 /// "Version X ist da": the release notes, and the one button that downloads, checks the signature and
 /// swaps the exe. Opened from the tray notice, the tray menu or Einstellungen → Über.
 /// </summary>
-internal sealed class UpdateDialog : Form
+internal sealed class UpdateDialog : ThemedDialog
 {
     private readonly UpdateService _service;
     private readonly Core.UpdateInfo _update;
@@ -22,16 +22,10 @@ internal sealed class UpdateDialog : Form
         _service = service;
         _update = update;
 
-        SuspendLayout();
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        AutoScaleMode = AutoScaleMode.Dpi;
         Text = "WhisperShortcut – Update";
-        Font = Theme.Body;
         Icon = TrayIcons.App;
         ClientSize = new Size(560, 500);
         MinimumSize = new Size(460, 400);
-        MaximizeBox = false;
-        MinimizeBox = false;
         ShowInTaskbar = true;
         StartPosition = FormStartPosition.CenterScreen;
 
@@ -49,7 +43,7 @@ internal sealed class UpdateDialog : Form
             AccessibleRole = AccessibleRole.None, TabStop = false,
         }, 0, 0);
         var names = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0), Anchor = AnchorStyles.Left };
-        names.Controls.Add(new ThemedLabel { Text = $"Version {update.Version} ist da", Font = new Font("Segoe UI Semibold", 14f), AutoSize = true, Margin = new Padding(0) });
+        names.Controls.Add(new ThemedLabel { Text = $"Version {update.Version} ist da", Font = Theme.Section, AutoSize = true, Margin = new Padding(0) });
         names.Controls.Add(new ThemedLabel { Text = $"Installiert ist Version {UpdateService.CurrentVersion}.", Tone = Tone.Secondary, AutoSize = true, Margin = new Padding(0, 2, 0, 0) });
         head.Controls.Add(names, 1, 0);
         root.Controls.Add(head);
@@ -99,17 +93,10 @@ internal sealed class UpdateDialog : Form
         CancelButton = _later;
         ResumeLayout(true);
 
-        Load += (_, _) => Theme.Apply(this);
         Shown += (_, _) => _install.Focus();
         Resize += (_, _) => _status.MaximumSize = new Size(Math.Max(100, ClientSize.Width - LogicalToDeviceUnits(48)), 0);
         // Closing during the download cancels it; nothing is half-installed because the swap only starts afterwards.
         FormClosing += (_, _) => _cts?.Cancel();
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        Theme.TitleBar(this);
     }
 
     /// <summary>The VM test's stand-in for a click on "Jetzt installieren".</summary>

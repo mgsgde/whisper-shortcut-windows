@@ -8,7 +8,7 @@ namespace WhisperShortcut;
 /// WHY not MessageBox: its buttons follow the Windows language ("Yes/No/Cancel" on an English Windows),
 /// and "Ja/Nein" does not say what happens.
 /// </summary>
-internal sealed class ChoiceDialog : Form
+internal sealed class ChoiceDialog : ThemedDialog
 {
     /// <summary>
     /// Index of the clicked button. The last button is the way back: Esc and the X answer it.
@@ -26,14 +26,8 @@ internal sealed class ChoiceDialog : Form
     private ChoiceDialog(string heading, string text, string[] labels, bool danger)
     {
         _choice = labels.Length - 1;
-        SuspendLayout();
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        AutoScaleMode = AutoScaleMode.Dpi;
         Text = Core.AppIdentity.Current.DisplayName;
-        Font = Theme.Body;
         FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
         ShowIcon = false;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
@@ -43,7 +37,7 @@ internal sealed class ChoiceDialog : Form
         var root = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Padding = new Padding(24, 20, 24, 18) };
         root.Controls.Add(new ThemedLabel
         {
-            Text = heading, Font = new Font("Segoe UI Semibold", 14f), AutoSize = true, Margin = new Padding(0, 0, 0, 6),
+            Text = heading, Font = Theme.Section, AutoSize = true, Margin = new Padding(0, 0, 0, 6),
         });
         root.Controls.Add(new ThemedLabel
         {
@@ -71,14 +65,7 @@ internal sealed class ChoiceDialog : Form
         CancelButton = made[^1];
         ResumeLayout(true);
 
-        Load += (_, _) => Theme.Apply(this);
         Shown += (_, _) => ((Control)AcceptButton).Focus();
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        Theme.TitleBar(this);
     }
 }
 

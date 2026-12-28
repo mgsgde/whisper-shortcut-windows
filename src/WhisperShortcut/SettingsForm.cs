@@ -452,7 +452,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         speechEngineCard.AddRow(SettingRow("Anbieter", "Wer die Aufnahme in Text verwandelt, auch die gesprochene Anweisung bei Dictate Prompt.",
             _dictateStep.Engine, ComboWidth, out _));
         var engineNote = Block();
-        engineNote.Controls.Add(Wrap($"Gemischt geht auch: Die Spracherkennung auf diesem PC braucht nur {FormatBytes(ComponentSize(Core.OfflineCatalog.Parakeet))} "
+        engineNote.Controls.Add(Wrap($"Gemischt geht auch: Die Spracherkennung auf diesem PC braucht nur {Core.ByteSize.German(ComponentSize(Core.OfflineCatalog.Parakeet))} "
             + "und ist sehr schnell, die Texte gehen online. Das große Sprachmodell muss dafür nicht geladen werden.", 2 * RowPadding, small: true));
         speechEngineCard.AddRow(engineNote);
         _dictateGeminiCard = ModelCard(_dictateStep.Gemini, "Gemini-Modell", "Gilt, wenn die Spracherkennung über Gemini läuft. "
@@ -627,7 +627,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         _llmChoice.SelectedItem = _llmChoice.Items.Cast<LlmItem>().First(i => i.Llm.Id == offline.SelectedLlm.Id);
         var llmBlock = Block();
         llmBlock.Controls.Add(_llmChoice);
-        llmBlock.Controls.Add(Wrap($"Dieser PC hat {FormatBytes(OfflineEngine.TotalRam, binary: true)} Arbeitsspeicher. "
+        llmBlock.Controls.Add(Wrap($"Dieser PC hat {Core.ByteSize.German(OfflineEngine.TotalRam, binary: true)} Arbeitsspeicher. "
             + "Das größere Modell schreibt bessere Texte, braucht aber mehr Speicher und Zeit.", 2 * RowPadding, small: true));
         _llmRow = new ModelRow("Gewähltes Sprachmodell", null, this);
         var llmCard = new Card();
@@ -1042,7 +1042,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         // A running mic test keeps the microphone (and the Windows mic indicator) busy in the background.
         Deactivate += (_, _) => { if (_probe != null) StopMicTest(); };
         // Light/dark switched in Windows while the window is open: follow it.
-        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        Theme.Follow(this);
         FormClosed += (_, _) =>
         {
             if (!_discard) RecordPromptHistory(_openedPrompts, Core.PromptTexts.Of(_settings));
@@ -1051,7 +1051,6 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         // being closed. Its subscriptions kept it alive and ran its handlers (download ticks, theme switches) forever.
         Disposed += (_, _) =>
         {
-            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             dirtyTimer.Dispose();
             _geminiKey.Dispose();
             _openAiKey.Dispose();
@@ -1076,20 +1075,6 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     {
         base.OnHandleCreated(e);
         Theme.TitleBar(this);
-    }
-
-    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
-    {
-        if (e.Category is not (Microsoft.Win32.UserPreferenceCategory.General
-                or Microsoft.Win32.UserPreferenceCategory.Color
-                or Microsoft.Win32.UserPreferenceCategory.Accessibility)
-            || IsDisposed || !IsHandleCreated) return;
-        BeginInvoke(() =>
-        {
-            if (!Theme.Refresh()) return;
-            Core.Log.Info($"Settings theme {(Theme.Dark ? "dark" : "light")}");
-            Theme.Apply(this);
-        });
     }
 
     /// <summary>Opens one of the pages (<see cref="General"/>, <see cref="DictatePage"/>, …).</summary>
@@ -2598,49 +2583,24 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private void UpdateRow(ModelRow row, string id, bool installed, long size, OfflineEngine.Download? download)
     {
         bool mine = download?.Id == id;
-        string? error = download == null && _offline.LastFinished is { Error: { } e } last && last.Id == id ? e : null;
+        string? error = _offline.LastFinished is { Error: { } e } last && last.Id == id ? e : null;
+        var status = Core.OfflineDownloadStatus.For(installed, mine, download != null && !mine, download?.Fraction ?? 0,
+            size, error, Core.OfflineRowOptions.Settings(Core.AppIdentity.Current.IsDev));
         // WHY: this runs on every download tick. On a page that is not in front, setting Visible = true lays out the
         // whole page each time even when nothing changed (about 120 ms), so the window froze during a download.
-        var state = (installed, mine, busy: download != null, error, size, percent: mine ? (int)Math.Round(download!.Fraction * 100) : -1);
-        if (Equals(row.Shown, state)) return;
-        row.Shown = state;
-        row.Progress.Visible = mine;
-        row.Remove.Visible = installed && !mine;
-        row.Remove.Enabled = !Core.AppIdentity.Current.IsDev; // Dev: the normal app uses the same models
-        row.Action.Visible = !installed || mine;
-        row.Action.Enabled = download == null || mine;
-        row.Action.Text = mine ? "Abbrechen" : "Laden";
-        if (mine)
-        {
-            int percent = (int)Math.Round(download!.Fraction * 100);
-            row.Progress.Value = Math.Clamp(percent, 0, 100) / 100f;
-            row.SetStatus($"Wird geladen … {percent} % von {FormatBytes(size)}", Tone.Secondary);
-        }
-        else if (installed)
-        {
-            row.SetStatus($"✓ Geladen ({FormatBytes(size)} auf diesem PC)"
-                + (Core.AppIdentity.Current.IsDev ? "\n" + Core.AppIdentity.OfflineDeleteLockedReason : ""), Tone.Good);
-        }
-        else if (error != null)
-        {
-            row.SetStatus(error, Tone.Bad);
-        }
-        else
-        {
-            row.SetStatus($"Noch nicht geladen, ca. {FormatBytes(size)}", Tone.Secondary);
-        }
+        if (Equals(row.Shown, status)) return;
+        row.Shown = status;
+        row.Progress.Visible = status.ShowProgress;
+        row.Remove.Visible = status.RemoveVisible;
+        row.Remove.Enabled = status.RemoveEnabled;
+        row.Action.Visible = status.ActionVisible;
+        row.Action.Enabled = status.ActionEnabled;
+        row.Action.Text = status.ActionText;
+        if (status.ShowProgress) row.Progress.Value = status.Progress;
+        row.SetStatus(status.Text, Theme.ToneOf(status.Tone));
     }
 
     private static long ComponentSize(Core.OfflineComponent c) => c.Files.Sum(f => f.Size);
-
-    /// <summary>"670 MB", "5,7 GB" (German decimal comma). <paramref name="binary"/> for RAM (16 GB, not 17,2).</summary>
-    private static string FormatBytes(long bytes, bool binary = false)
-    {
-        var de = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
-        double unit = binary ? 1024.0 * 1024 * 1024 : 1e9;
-        if (bytes >= unit) return (bytes / unit).ToString(binary ? "0" : "0.0", de) + " GB";
-        return (bytes / (binary ? 1024.0 * 1024 : 1e6)).ToString("0", de) + " MB";
-    }
 
     private sealed record LlmItem(Core.LocalLlm Llm, bool Recommended)
     {

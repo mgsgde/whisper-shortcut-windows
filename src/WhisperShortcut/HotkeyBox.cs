@@ -14,6 +14,7 @@ internal interface IHotkeyRecordingHost
 internal sealed class HotkeyBox : TextBox
 {
     private readonly bool _allowEmpty;
+    private readonly bool _inDialog;
 
     public string Value { get; private set; }
 
@@ -21,9 +22,11 @@ internal sealed class HotkeyBox : TextBox
     public event Action? ValueChanged;
 
     /// <param name="allowEmpty">Optional key (Vorlagen): Entf or Backspace removes it, the field then reads „Kein Kürzel“.</param>
-    public HotkeyBox(string stored, bool allowEmpty = false)
+    /// <param name="inDialog">Bare Enter and Escape are not recorded: they go to the dialog's AcceptButton and CancelButton.</param>
+    public HotkeyBox(string stored, bool allowEmpty = false, bool inDialog = false)
     {
         _allowEmpty = allowEmpty;
+        _inDialog = inDialog;
         Value = stored;
         Text = Hotkey.Display(stored);
         ReadOnly = true;
@@ -43,7 +46,7 @@ internal sealed class HotkeyBox : TextBox
         if (notify) ValueChanged?.Invoke();
     }
 
-    protected override bool IsInputKey(Keys keyData) => true;
+    protected override bool IsInputKey(Keys keyData) => !(_inDialog && keyData is Keys.Enter or Keys.Escape);
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
