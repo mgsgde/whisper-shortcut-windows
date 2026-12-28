@@ -169,9 +169,9 @@ public class LeakedThoughtStripTests
     [Fact]
     public void AGluePointAcceptsUnicodeUppercaseLetters()
     {
-        Assert.Equal("Ähne", TextCleanup.StripLeakedPlanning(["Task: note.Ähne"]));
-        Assert.Equal("Öl", TextCleanup.StripLeakedPlanning(["Task: note.Öl"]));
-        Assert.Equal("Übung", TextCleanup.StripLeakedPlanning(["Task: note.Übung"]));
+        Assert.Equal("Ähne", TextCleanup.StripLeakedPlanning(["Check constraints: note.Ähne"]));
+        Assert.Equal("Öl", TextCleanup.StripLeakedPlanning(["Check constraints: note.Öl"]));
+        Assert.Equal("Übung", TextCleanup.StripLeakedPlanning(["Check constraints: note.Übung"]));
     }
 
     [Fact]
@@ -181,13 +181,17 @@ public class LeakedThoughtStripTests
         Assert.Equal(usOffice, TextCleanup.StripLeakedPlanning([usOffice]));
         const string doctor = "Details: call Dr.Meyer tomorrow";
         Assert.Equal(doctor, TextCleanup.StripLeakedPlanning([doctor]));
+        const string clearOffice = "Selected text: Ship it to the U.S.Office today";
+        Assert.Equal(clearOffice, TextCleanup.StripLeakedPlanning([clearOffice]));
+        const string clearDoctor = "Check constraints: call Dr.Meyer tomorrow";
+        Assert.Equal(clearDoctor, TextCleanup.StripLeakedPlanning([clearDoctor]));
     }
 
     [Fact]
     public void AGluedLeakAfterALowercaseWordOrADigitStillCuts()
     {
         Assert.Equal("Hello Anna, thanks",
-            TextCleanup.StripLeakedPlanning(["Task: rewrite the email politely.Hello Anna, thanks"]));
+            TextCleanup.StripLeakedPlanning(["Check constraints: rewrite the email politely.Hello Anna, thanks"]));
     }
 
     [Theory]
@@ -210,7 +214,7 @@ public class LeakedThoughtStripTests
 
     [Fact]
     public void ASeparateTaskPartIsStillDropped() =>
-        Assert.Equal("Hallo Mark", TextCleanup.DropLeakedPlanningParts(["Task: greet.", "Hallo Mark"]));
+        Assert.Equal("Hallo Mark", TextCleanup.DropLeakedPlanningParts(["Check constraints: greet.", "Hallo Mark"]));
 
     [Fact]
     public void ExtractTextWithoutThePlanningDropKeepsEveryPart()
@@ -253,7 +257,7 @@ public class LeakedThoughtStripTests
     [Fact]
     public void BlankLineBranchKeepsSeveralAnswerParagraphs() =>
         Assert.Equal("Hallo Mark,\n\nbis morgen.",
-            TextCleanup.StripLeakedPlanning("Plan: greet.\n\nTask: short.\n\nHallo Mark,\n\nbis morgen."));
+            TextCleanup.StripLeakedPlanning("Plan: greet.\n\nCheck constraints: short.\n\nHallo Mark,\n\nbis morgen."));
 
     [Fact]
     public void BlankLineBranchNeverCutsWithoutAnAnswerParagraph()
@@ -277,13 +281,27 @@ public class LeakedThoughtStripTests
     public void GermanPlanAndDetailsHeadingsNeverCostText(string answer) =>
         Assert.Equal(answer, TextCleanup.NormalizeReply(answer));
 
+    [Theory]
+    [InlineData("The user cannot log in since the last update.\n\nSteps to reproduce: open the app and press login.")]
+    [InlineData("The user interface is slow.\n\nPlease check the settings page first.")]
+    [InlineData("Task: Fix the login on Safari.\nDetails: It fails since Monday.\n\nPlease reply by Friday.")]
+    [InlineData("Content: Quarterly report\nFormatting: A4\n\nPlease print it twice.")]
+    [InlineData("Draft: Vertrag Nord.\nTask: prüfen.\n\nBitte bis Freitag.")]
+    public void RealAnswersStayWhole(string answer) =>
+        Assert.Equal(answer, TextCleanup.NormalizeReply(answer));
+
+    [Fact]
+    public void AUserPlanningVerbStillDropsTheNotes() =>
+        Assert.Equal("Hallo Anna,\n\nTermin:Montag 10 Uhr",
+            TextCleanup.NormalizeReply("The user wants a note.\n\nHallo Anna,\n\nTermin:Montag 10 Uhr"));
+
     [Fact]
     public void ALeakIsCutBeforeTheAnswerNotInsideIt()
     {
         Assert.Equal("Termin:Montag 10 Uhr",
-            TextCleanup.NormalizeReply("Plan: greet.\nTask: short.\n\nTermin:Montag 10 Uhr"));
+            TextCleanup.NormalizeReply("Plan: greet.\nCheck constraints: short.\n\nTermin:Montag 10 Uhr"));
         Assert.Equal("Befund unauffällig.\n\nPlan: MRT\n\nViele Grüße",
-            TextCleanup.NormalizeReply("Task: rewrite the note.Befund unauffällig.\n\nPlan: MRT\n\nViele Grüße"));
+            TextCleanup.NormalizeReply("Check constraints: rewrite the note.Befund unauffällig.\n\nPlan: MRT\n\nViele Grüße"));
     }
 
     [Fact]
@@ -294,8 +312,8 @@ public class LeakedThoughtStripTests
     [Fact]
     public void GeminiSinglePartWithBlankLineIsCutByNormalizeReply()
     {
-        var json = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Plan: greet.\\nTask: short.\\n\\nHallo Mark\"}]}}]}";
-        Assert.Equal("Plan: greet.\nTask: short.\n\nHallo Mark", GeminiClient.ExtractText(json));
+        var json = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Plan: greet.\\nCheck constraints: short.\\n\\nHallo Mark\"}]}}]}";
+        Assert.Equal("Plan: greet.\nCheck constraints: short.\n\nHallo Mark", GeminiClient.ExtractText(json));
         Assert.Equal("Hallo Mark", TextCleanup.NormalizeReply(GeminiClient.ExtractText(json)));
     }
 
