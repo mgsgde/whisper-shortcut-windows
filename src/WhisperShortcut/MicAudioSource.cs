@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using NAudio.Wave;
 
 namespace WhisperShortcut;
@@ -38,19 +37,13 @@ internal sealed class MicAudioSource : Core.IAudioSource
     /// </summary>
     public event Action<byte[], int>? PcmAvailable;
 
-    private readonly WaveFormat _format = new(16000, 16, 1);
+    private readonly WaveFormat _format = new(Core.CaptureFormat.SampleRate, Core.CaptureFormat.BitsPerSample, Core.CaptureFormat.Channels);
     private readonly object _gate = new();
-    private WaveInEvent? _waveIn;
+    private MicCapture? _mic;
     private MemoryStream? _buffer;
     private WaveFileWriter? _writer;
-    private TaskCompletionSource? _stopped;
-    private int _peak;
-    private volatile float _level;
+    private int _finalPeak;
     private bool _limitHit;
-    private int _userStopping;
-    private int _lost;
-    private long _lastBufferMs;
-    private System.Threading.Timer? _watch;
     private Core.RecordingCheckpoint? _checkpoint;
     private int _checkpointNotified;
 
@@ -76,73 +69,47 @@ internal sealed class MicAudioSource : Core.IAudioSource
     /// Peak of the most recent capture buffer, 0..1. The overlay timer reads it every 50 ms
     /// from the UI thread while capture writes it, so the backing field is volatile.
     /// </summary>
-    public float Level => _level;
+    public float Level => _mic?.Level ?? 0;
 
     /// <summary>Loudest sample since <see cref="Start"/>, as 0..1. The overlay uses it to notice a blocked microphone.</summary>
-    public float PeakSoFar => Volatile.Read(ref _peak) / 32768f;
+    public float PeakSoFar => _mic?.PeakSoFar ?? Volatile.Read(ref _finalPeak) / 32768f;
 
     public void Start()
     {
         // 90 s at 16 kHz mono: typical dictations fit without MemoryStream doubling copies.
-        _buffer = new MemoryStream(16_000 * 2 * 90 + 64);
+        _buffer = new MemoryStream(Core.CaptureFormat.BytesPerSecond * 90 + 64);
         _writer = new WaveFileWriter(new NAudio.Utils.IgnoreDisposeStream(_buffer), _format);
-        // Level is read from the UI thread; publish the reset so the meter does not show the previous take.
-        Volatile.Write(ref _peak, 0);
-        _level = 0;
+        Volatile.Write(ref _finalPeak, 0);
         _limitHit = false;
-        _userStopping = 0;
-        _lost = 0;
         _checkpointNotified = 0;
-        _lastBufferMs = Environment.TickCount64;
-        _stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!string.IsNullOrEmpty(_checkpointMode))
             _checkpoint = Core.RecordingCheckpoint.TryBegin(Core.RecordingCheckpoint.DefaultDirectory, _checkpointMode);
-        _watch = new System.Threading.Timer(_ => CheckStall(), null, 1000, 1000);
-        // 20 ms: Stop waits for the last buffer, so this is ~30 ms less tail than 50 ms and is still safe for WinMM.
-        _waveIn = new WaveInEvent { DeviceNumber = Microphones.DeviceNumber(_microphone), WaveFormat = _format, BufferMilliseconds = 20 };
-        _waveIn.DataAvailable += OnData;
-        _waveIn.RecordingStopped += (_, e) =>
-        {
-            _stopped.TrySetResult();
-            if (e.Exception != null)
-            {
-                Core.Log.Error($"Mic: recording stopped by device error ({e.Exception.GetType().Name})");
-                RaiseLost();
-            }
-            else if (Volatile.Read(ref _userStopping) == 0)
-            {
-                Core.Log.Error("Mic: recording stopped unexpectedly (device change or sleep)");
-                RaiseLost();
-            }
-        };
         try
         {
-            _waveIn.StartRecording();
+            // 20 ms: Stop waits for the last buffer, so this is ~30 ms less tail than 50 ms and is still safe for WinMM.
+            _mic = MicCapture.Open(_microphone, 20, OnData);
         }
-        catch (Exception e)
+        catch
         {
-            StopWatch();
             _checkpoint?.Discard();
             _checkpoint = null;
-            _waveIn.Dispose();
-            _waveIn = null;
             _writer?.Dispose();
             _writer = null;
             _buffer = null;
-            throw new MicrophoneUnavailableException(e);
+            throw;
         }
+        _mic.Lost += () => DeviceLost?.Invoke();
     }
 
-    private void OnData(object? sender, WaveInEventArgs e)
+    private void OnData(byte[] buffer, int bytes)
     {
-        Volatile.Write(ref _lastBufferMs, Environment.TickCount64);
         bool limit = false;
         bool checkpointFailed = false;
         lock (_gate)
         {
             if (_writer == null || _limitHit) return;
-            _writer.Write(e.Buffer, 0, e.BytesRecorded);
-            if (_checkpoint != null && !_checkpoint.TryAppend(e.Buffer.AsSpan(0, e.BytesRecorded))
+            _writer.Write(buffer, 0, bytes);
+            if (_checkpoint != null && !_checkpoint.TryAppend(buffer.AsSpan(0, bytes))
                 && Interlocked.Exchange(ref _checkpointNotified, 1) == 0)
                 checkpointFailed = true;
             if (_writer.TotalTime >= MaxDuration)
@@ -151,60 +118,26 @@ internal sealed class MicAudioSource : Core.IAudioSource
                 limit = true;
             }
         }
-        PcmAvailable?.Invoke(e.Buffer, e.BytesRecorded); // outside _gate; only reached when the buffer was written
+        PcmAvailable?.Invoke(buffer, bytes); // outside _gate; only reached when the buffer was written
         if (checkpointFailed) CheckpointFailed?.Invoke();
-        int bufferPeak = 0;
-        int peak = _peak;
-        var samples = MemoryMarshal.Cast<byte, short>(e.Buffer.AsSpan(0, e.BytesRecorded & ~1));
-        foreach (var s in samples)
-        {
-            int sample = Math.Abs((int)s);
-            if (sample > bufferPeak) bufferPeak = sample;
-            if (sample > peak) peak = sample;
-        }
-        if (peak != _peak) Volatile.Write(ref _peak, peak);
-        _level = bufferPeak / 32768f;
         if (limit) MaxDurationReached?.Invoke();
-    }
-
-    private void CheckStall()
-    {
-        if (Volatile.Read(ref _userStopping) != 0 || _limitHit || _waveIn == null) return;
-        if (Core.CaptureWatchdog.IsStalled(Volatile.Read(ref _lastBufferMs), Environment.TickCount64))
-        {
-            Core.Log.Error("Mic: no audio buffers for 3 s (device lost, sleep or driver stop)");
-            RaiseLost();
-        }
-    }
-
-    private void RaiseLost()
-    {
-        if (Interlocked.Exchange(ref _lost, 1) != 0) return;
-        DeviceLost?.Invoke();
-    }
-
-    private void StopWatch()
-    {
-        _watch?.Dispose();
-        _watch = null;
     }
 
     public async Task<byte[]> StopAsync()
     {
-        Volatile.Write(ref _userStopping, 1);
-        StopWatch();
-        _level = 0;
-        WaveInEvent? waveIn;
+        MicCapture? mic;
         lock (_gate)
         {
-            if (_waveIn == null || _writer == null || _buffer == null) return Array.Empty<byte>();
-            waveIn = _waveIn;
+            mic = _mic;
+            if (mic == null || _writer == null || _buffer == null) return Array.Empty<byte>();
         }
+        mic.BeginUserStop();
         // Keep the device open briefly so the last syllable after the hotkey is still captured.
         // A max-duration stop already has everything; waiting would only add silence.
         if (!_limitHit) await Task.Delay(TailCapture);
-        try { waveIn.StopRecording(); } catch { /* already stopped after a device loss */ }
-        await Task.WhenAny(_stopped!.Task, Task.Delay(2000));
+        mic.Stop();
+        await Task.WhenAny(mic.Stopped, Task.Delay(2000));
+        Volatile.Write(ref _finalPeak, (int)(mic.PeakSoFar * 32768f));
 
         WaveFileWriter? writer;
         MemoryStream? buffer;
@@ -212,27 +145,25 @@ internal sealed class MicAudioSource : Core.IAudioSource
         lock (_gate)
         {
             // Drop the writer first so a late DataAvailable cannot Write after Dispose.
-            waveIn = _waveIn;
             writer = _writer;
             buffer = _buffer;
             checkpoint = _checkpoint;
-            _waveIn = null;
+            _mic = null;
             _writer = null;
             _buffer = null;
             _checkpoint = null;
         }
         // WaveIn.Dispose may wait for the capture callback; do not hold _gate across it.
-        waveIn?.Dispose();
+        mic.Dispose();
         writer?.Dispose(); // writes the RIFF sizes; the stream stays open
         var bytes = buffer?.ToArray() ?? Array.Empty<byte>();
         checkpoint?.Dispose(); // keep the file until processing succeeds
-        var peak = Volatile.Read(ref _peak);
+        var peak = Volatile.Read(ref _finalPeak);
         Core.Log.Info($"Mic: {bytes.Length} bytes, peak {peak * 100 / 32768} %");
         // Only digital silence (peak below ~-60 dBFS, what a privacy-blocked device delivers) is a device
         // problem. A quiet room is judged by the speech gate, which says "Nichts erkannt" instead.
         // Ultra-short recordings (< 0.5 s = 16000 bytes at 16 kHz mono 16-bit) are not judged.
-        if (peak < 33 && bytes.Length > 44 + 16000) throw new Core.AudioSilentException();
-        _level = 0;
+        if (peak < 33 && bytes.Length > 44 + Core.CaptureFormat.BytesPerSecond / 2) throw new Core.AudioSilentException();
         return bytes;
     }
 
@@ -242,24 +173,20 @@ internal sealed class MicAudioSource : Core.IAudioSource
     /// </summary>
     public void Cancel(bool discardCheckpoint = true)
     {
-        Volatile.Write(ref _userStopping, 1);
-        StopWatch();
-        WaveInEvent? waveIn;
+        MicCapture? mic;
         WaveFileWriter? writer;
         Core.RecordingCheckpoint? checkpoint;
         lock (_gate)
         {
-            waveIn = _waveIn;
+            mic = _mic;
             writer = _writer;
             checkpoint = _checkpoint;
-            _waveIn = null;
+            _mic = null;
             _writer = null;
             _buffer = null;
             _checkpoint = null;
-            _level = 0;
         }
-        try { waveIn?.StopRecording(); } catch { }
-        waveIn?.Dispose();
+        mic?.Dispose();
         writer?.Dispose();
         if (discardCheckpoint) checkpoint?.Discard();
         else checkpoint?.Dispose();

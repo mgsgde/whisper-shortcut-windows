@@ -86,16 +86,20 @@ public static class TextCleanup
     }
 
     /// <summary>
-    /// Cleanup for Dictate Prompt, quick action and template replies: a leaked
-    /// <c>start_thought</c> … <c>end_thought</c> block is removed first (Mac #443,
+    /// Cleanup for Dictate Prompt, quick action and template replies: a leaked English planning
+    /// block (<see cref="StripLeakedPlanning(string)"/>, Mac #576 R243) is dropped first for every
+    /// provider (Gemini, OpenAI, on this PC), then a leaked
+    /// <c>start_thought</c> … <c>end_thought</c> block is removed (Mac #443,
     /// <see cref="StripLeakedThought"/>), then the same whitespace steps as <see cref="Normalize"/>
     /// plus the anchored "here is the transcription:" preamble strip, but none of the transcript leak
     /// heuristics (literal prompt prefixes and suffixes), which would cut real answers.
     /// Port of the Mac's PromptReplyCleanup.normalize after LeakedThoughtStrip.
+    /// Templates pass <paramref name="stripPlanning"/> false: their reply is never shortened by the planning strip.
     /// </summary>
-    public static string NormalizeReply(string? text)
+    public static string NormalizeReply(string? text, bool stripPlanning = true)
     {
-        var normalized = NormalizeWhitespace(StripLeakedThought(text));
+        var visible = stripPlanning ? StripLeakedPlanning(text ?? "") : text ?? "";
+        var normalized = NormalizeWhitespace(StripLeakedThought(visible));
         return normalized.Length == 0 ? "" : StripPreamble(normalized).Trim();
     }
 
@@ -146,16 +150,25 @@ public static class TextCleanup
     }
 
     /// <summary>
-    /// English planning labels. A line matches only when the label is followed by ":".
-    /// Port of LeakedPlanningStrip.labels (Mac #457).
+    /// English planning labels that only planning uses. A line matches only when the label is followed by ":".
     /// </summary>
-    private static readonly string[] PlanningLabels =
+    private static readonly string[] ClearPlanningLabels =
     {
         "Notice from the audio",
         "User voice style",
         "Voice style",
         "Check prompt constraints",
         "Check constraints",
+        "Selected text",
+        "Voice instruction",
+    };
+
+    /// <summary>
+    /// Labels that real answers use too. They mark a paragraph as part of a plan, but on their own,
+    /// in any number, they never cost text. Port of LeakedPlanningStrip.labels (Mac #457).
+    /// </summary>
+    private static readonly string[] WeakPlanningLabels =
+    {
         "Constraints",
         "Formatting",
         "Details",
@@ -163,30 +176,35 @@ public static class TextCleanup
         "Plan",
         "Draft",
         "Instruction",
-        "Selected text",
         "Task",
     };
+
+    /// <summary>"The user" with a planning verb directly after it; "The user cannot log in" is a real answer.</summary>
+    private static readonly Regex UserPlanningLine = new(
+        @"^The user (?:wants|asks|asked|dictates|dictated|requests|requested|instructs|instructed|is asking|is dictating|is requesting|would like)\b",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private const string GluePunctuation = ".!?:)";
 
     /// <summary>
     /// True when the first non-empty line is an English planning header.
-    /// "The user " is case-sensitive. Labels are case-insensitive and may have text after the colon.
+    /// "The user wants ..." is case-sensitive (<see cref="IsUserPlanningLine"/>). Labels are case-insensitive and may have text after the colon.
     /// </summary>
     public static bool LooksLikePlanning(string text)
     {
         var line = FirstNonEmptyTrimmedLine(text);
         if (line == null) return false;
-        if (line.StartsWith("The user ", StringComparison.Ordinal)) return true;
-        return IsPlanningLabelLine(line);
+        return IsUserPlanningLine(line)
+            || HasLabel(line, ClearPlanningLabels) || HasLabel(line, WeakPlanningLabels);
     }
 
     /// <summary>
-    /// Drops a leaked planning block from non-thought text parts, in order.
-    /// Separate planning parts are dropped whole. A plan glued to the answer is cut at the glue
-    /// point. Text that cannot be separated is returned unchanged. Port of LeakedPlanningStrip.strip (Mac #457).
+    /// Drops separate leaked planning parts: the first part looks like planning and a later part
+    /// does not. Parts without a clear planning header (<see cref="HasClearPlanningHeader"/>) are a real answer and are kept.
+    /// Needs the part boundaries, so Gemini's ExtractText calls it; the single-string
+    /// branches run later in <see cref="NormalizeReply"/> for every provider.
     /// </summary>
-    public static string StripLeakedPlanning(IReadOnlyList<string> parts)
+    public static string DropLeakedPlanningParts(IReadOnlyList<string> parts)
     {
         var joined = string.Concat(parts);
         if (parts.Count >= 2 && LooksLikePlanning(parts[0]))
@@ -196,20 +214,69 @@ public static class TextCleanup
             {
                 if (!LooksLikePlanning(parts[i])) { start = i; break; }
             }
-            if (start < 0) return joined;
+            if (start < 0 || !parts.Take(start).Any(HasClearPlanningHeader)) return joined;
             var kept = string.Concat(parts.Skip(start));
             LogPlanningDrop(joined, kept, parts.Count);
             return kept;
         }
-        if (!LooksLikePlanning(joined) || GluedAnswerStart(joined) is not int cut) return joined;
-        var answer = joined[cut..];
-        LogPlanningDrop(joined, answer, parts.Count);
+        return joined;
+    }
+
+    /// <summary>
+    /// Drops a leaked planning block from one string: a plan glued to the answer is cut at the glue
+    /// point, a plan ahead of a blank line is dropped paragraph-wise. Text that cannot be separated,
+    /// or whose notes have no clear planning header (<see cref="HasClearPlanningHeader"/>), is returned unchanged.
+    /// </summary>
+    public static string StripLeakedPlanning(string text) => StripLeakedPlanning(text, 1);
+
+    /// <summary>
+    /// Port of LeakedPlanningStrip.strip (Mac #457, #538, #576 R243). Production splits it:
+    /// <see cref="DropLeakedPlanningParts"/> in GeminiClient.ExtractText,
+    /// <see cref="StripLeakedPlanning(string)"/> in <see cref="NormalizeReply"/>.
+    /// </summary>
+    public static string StripLeakedPlanning(IReadOnlyList<string> parts)
+    {
+        if (parts.Count >= 2 && LooksLikePlanning(parts[0])) return DropLeakedPlanningParts(parts);
+        return StripLeakedPlanning(string.Concat(parts), parts.Count);
+    }
+
+    private static string StripLeakedPlanning(string text, int parts)
+    {
+        if (!LooksLikePlanning(text)) return text;
+        // The notes are the leading paragraphs that start with a planning header. Nothing after them is searched for a
+        // glue point: "Termin:Montag" there belongs to the answer.
+        var notesEnd = text.Length;
+        int? nextParagraph = null;
+        var from = text.Length - text.TrimStart().Length;
+        while (BlankLine.Match(text, from) is { Success: true } gap)
+        {
+            from = gap.Index + gap.Length;
+            if (from < text.Length && LooksLikePlanning(text[from..])) continue;
+            notesEnd = gap.Index;
+            if (from < text.Length) nextParagraph = from;
+            break;
+        }
+        var notes = text[..notesEnd];
+        // Stricter than the Mac once was: the answer replaces the selection, and a doctor's note also starts with "Plan: MRT ...".
+        if (!HasClearPlanningHeader(notes)) return text;
+        if ((GluedAnswerStart(notes) ?? nextParagraph) is not int cut) return text;
+        var answer = text[cut..];
+        LogPlanningDrop(text, answer, parts);
         return answer;
     }
 
-    private static bool IsPlanningLabelLine(string trimmedLine)
+    private static readonly Regex BlankLine = new(@"\r?\n[ \t]*\r?\n\s*", RegexOptions.CultureInvariant);
+
+    /// <summary>True when some line is "The user wants ..." or starts with a clear label and ":".</summary>
+    private static bool HasClearPlanningHeader(string notes) =>
+        notes.Split('\n').Select(l => l.Trim())
+            .Any(l => IsUserPlanningLine(l) || HasLabel(l, ClearPlanningLabels));
+
+    private static bool IsUserPlanningLine(string trimmedLine) => UserPlanningLine.IsMatch(trimmedLine);
+
+    private static bool HasLabel(string trimmedLine, string[] labels)
     {
-        foreach (var label in PlanningLabels)
+        foreach (var label in labels)
         {
             if (trimmedLine.StartsWith(label + ":", StringComparison.OrdinalIgnoreCase)) return true;
         }
@@ -231,57 +298,24 @@ public static class TextCleanup
     }
 
     /// <summary>
-    /// Start of the last planning header line: a known label line, or the first non-empty line
-    /// when it starts with "The user ".
-    /// </summary>
-    private static int? LastPlanningLineStart(string text)
-    {
-        int? anchor = null;
-        var isFirstNonEmpty = true;
-        var lineStart = 0;
-        while (true)
-        {
-            var lineEnd = text.IndexOf('\n', lineStart);
-            if (lineEnd < 0) lineEnd = text.Length;
-            var trimmed = text[lineStart..lineEnd].Trim();
-            if (trimmed.Length > 0)
-            {
-                if (IsPlanningLabelLine(trimmed)
-                    || (isFirstNonEmpty && trimmed.StartsWith("The user ", StringComparison.Ordinal)))
-                    anchor = lineStart;
-                isFirstNonEmpty = false;
-            }
-            if (lineEnd == text.Length) break;
-            lineStart = lineEnd + 1;
-        }
-        return anchor;
-    }
-
-    /// <summary>
     /// Index of the uppercase letter that starts the answer, where punctuation is glued to it. The word before
     /// the punctuation must be at least 3 characters and end in a lowercase letter or digit, so "U.S.",
     /// "Dr.Meyer" and similar abbreviations never cut a real answer (Mac #538).
     /// </summary>
-    private static int? GluedAnswerStart(string text)
+    private static int? GluedAnswerStart(string notes)
     {
-        var anchor = LastPlanningLineStart(text);
-        if (anchor is not int index) return null;
-        while (index < text.Length - 1)
-        {
-            if (GluePunctuation.Contains(text[index]) && char.IsUpper(text[index + 1])
-                && IsGlueWord(text, anchor: (int)anchor, punctuation: index))
-                return index + 1;
-            index++;
-        }
+        // The first glue point: a later one could sit inside the answer.
+        for (var i = 0; i < notes.Length - 1; i++)
+            if (GluePunctuation.Contains(notes[i]) && char.IsUpper(notes[i + 1]) && IsGlueWord(notes, i)) return i + 1;
         return null;
     }
 
-    private static bool IsGlueWord(string text, int anchor, int punctuation)
+    private static bool IsGlueWord(string text, int punctuation)
     {
         var count = 0;
         var cursor = punctuation;
         char? last = null;
-        while (cursor > anchor)
+        while (cursor > 0)
         {
             var c = text[cursor - 1];
             if (!char.IsLetterOrDigit(c)) break;
@@ -333,7 +367,7 @@ public static class TextCleanup
     {
         // Fillers go after the transcript cleanup and before the capital and the period, so a
         // filler-only clip comes back empty and is treated as no speech (Mac #507).
-        var formatted = RemovingFillers(Normalize(text));
+        var formatted = Fillers.Remove(Normalize(text));
         if (formatted.Length == 0) return "";
         if (audioSeconds is > 0 and < HallucinationMaxClipSeconds && IsKnownSilenceHallucination(formatted))
         {
@@ -345,90 +379,6 @@ public static class TextCleanup
         formatted = upper + formatted[first.Utf16SequenceLength..];
         if (addTrailingPeriod && FinalPunctuation.IndexOf(formatted[^1]) < 0) formatted += ".";
         return formatted;
-    }
-
-    private static readonly Regex FillerSpaceRun = new(@"[ \t]{2,}", RegexOptions.Compiled);
-
-    /// <summary>
-    /// Drops hesitation fillers ("Mm-hmm", "Ähm", …) as whole words, case-insensitive, plus one
-    /// comma, period or semicolon glued on and the spaces around them. The word list is
-    /// <see cref="LiveDictation"/>'s, not a second copy. "Um", "ah", "aha", "achso" and "oh" stay.
-    /// A filler at the start, or right after ". ", "! ", "? " or a newline, uppercases the next
-    /// letter ("Ähm, ich komme" becomes "Ich komme"). A piece of only fillers comes back "".
-    /// Port of TextProcessingUtility.removingFillers (Mac #507). Live pieces keep their own pass
-    /// and do not capitalise here.
-    /// </summary>
-    public static string RemovingFillers(string text)
-    {
-        var matches = LiveDictation.FillerRegex.Matches(text);
-        if (matches.Count == 0) return text;
-
-        var rebuilt = new StringBuilder();
-        var cursor = 0;
-        var capitalizeNext = false;
-        foreach (Match match in matches)
-        {
-            if (cursor < match.Index)
-            {
-                var gap = text[cursor..match.Index];
-                rebuilt.Append(capitalizeNext ? CapitalizingFirstLetter(gap) : gap);
-                capitalizeNext = false;
-            }
-            // The match, including the spaces and one glued mark around the filler, becomes one space.
-            rebuilt.Append(' ');
-            if (FillerRemovalStartsSentence(text, match.Index, match.Index + match.Length))
-                capitalizeNext = true;
-            cursor = match.Index + match.Length;
-        }
-        if (cursor < text.Length)
-        {
-            var gap = text[cursor..];
-            rebuilt.Append(capitalizeNext ? CapitalizingFirstLetter(gap) : gap);
-        }
-        return FillerSpaceRun.Replace(rebuilt.ToString(), " ").Trim(' ', '\t');
-    }
-
-    /// <summary>
-    /// True when this filler match sits at the start of <paramref name="text"/> (whitespace aside)
-    /// or right after ". ", "! ", "? " or a newline. The spaces the filler pattern consumes count as the gap.
-    /// </summary>
-    private static bool FillerRemovalStartsSentence(string text, int matchStart, int matchEnd)
-    {
-        var wordStart = matchStart;
-        while (wordStart < matchEnd && (text[wordStart] == ' ' || text[wordStart] == '\t'))
-            wordStart++;
-        if (wordStart == 0) return true;
-
-        var index = wordStart;
-        var sawSpace = false;
-        while (index > 0)
-        {
-            var character = text[index - 1];
-            if (character is ' ' or '\t')
-            {
-                sawSpace = true;
-                index--;
-                continue;
-            }
-            break;
-        }
-        if (index == 0) return true;
-        var boundary = text[index - 1];
-        if (boundary is '\n' or '\r') return true;
-        return sawSpace && boundary is '.' or '!' or '?';
-    }
-
-    /// <summary>
-    /// Uppercases the first letter of <paramref name="gap"/> when a filler just before it opened a sentence.
-    /// Leading whitespace, including newlines, stays. A gap that does not start with a letter
-    /// (once that whitespace is skipped) is returned unchanged.
-    /// </summary>
-    private static string CapitalizingFirstLetter(string gap)
-    {
-        var index = 0;
-        while (index < gap.Length && char.IsWhiteSpace(gap[index])) index++;
-        if (index >= gap.Length || !char.IsLetter(gap[index])) return gap;
-        return string.Concat(gap.AsSpan(0, index), gap[index].ToString().ToUpperInvariant(), gap.AsSpan(index + 1));
     }
 
     /// <summary>
@@ -479,14 +429,18 @@ public static class TextCleanup
     /// of nothing, e.g. "sabaki.dance" for a silent tail). Unchanged otherwise, and when the duration
     /// or the glossary is unknown.
     /// </summary>
-    public static string DiscardGlossaryEcho(string text, double audioSeconds, IReadOnlyList<string> glossaryTerms)
+    public static string DiscardGlossaryEcho(string text, double audioSeconds, IReadOnlyList<string> glossaryTerms) =>
+        DiscardGlossaryEcho(text, audioSeconds, GlossaryIndex.FromTerms(glossaryTerms));
+
+    /// <inheritdoc cref="DiscardGlossaryEcho(string, double, IReadOnlyList{string})"/>
+    public static string DiscardGlossaryEcho(string text, double audioSeconds, GlossaryIndex glossary)
     {
         var trimmed = text.Trim();
-        if (trimmed.Length == 0 || glossaryTerms.Count == 0) return text;
+        if (trimmed.Length == 0 || glossary.Terms.Count == 0) return text;
 
         // Two or more different terms and nothing else is a list read off the prompt, however long
         // the recording ("Goedde ramipril." for 2 s of silence passes the length floor below).
-        if (IsPureGlossaryList(trimmed, glossaryTerms))
+        if (IsPureGlossaryList(trimmed, glossary))
         {
             Log.Error($"Discarding glossary-echo transcript ({trimmed.Length} chars, a list of glossary terms only)");
             return "";
@@ -498,14 +452,13 @@ public static class TextCleanup
         var minPlausible = audioSeconds * 3.0;
         if (!(trimmed.Length < minPlausible)) return text;
 
-        var folded = new HashSet<string>(glossaryTerms.SelectMany(EchoWords), StringComparer.Ordinal);
         var words = EchoWords(trimmed).ToList();
         // Mac 63ded84b (#261): connectors ("und", "and", ...) are neutral, but at least one real term must remain.
-        if (words.Count == 0 || !words.All(w => folded.Contains(w) || EchoConnectors.Contains(w))
-            || !words.Any(folded.Contains)) return text;
+        if (words.Count == 0 || !words.All(w => glossary.HasWord(w) || EchoConnectors.Contains(w))
+            || !words.Any(glossary.HasWord)) return text;
         // Stricter than Mac: with a connector inside, "Ramipril und Goedde" (two terms) is ordinary speech;
         // only a list of 3+ distinct terms counts as an echo.
-        if (words.Any(EchoConnectors.Contains) && DistinctTermCount(words, glossaryTerms) < MinTermsWithConnectors) return text;
+        if (words.Any(EchoConnectors.Contains) && DistinctTermCount(words, glossary) < MinTermsWithConnectors) return text;
 
         Log.Error($"Discarding glossary-echo transcript ({trimmed.Length} chars from {audioSeconds:F1}s audio, min plausible {minPlausible:F0}, all words are glossary terms)");
         return "";
@@ -517,16 +470,16 @@ public static class TextCleanup
     /// makes it speech. Connector words ("und", "and", "mit", ...) between terms are neutral (Mac 63ded84b,
     /// #261: "Claude Code, MCP und Bachata." is an echo); a text of connectors only is not a list.
     /// </summary>
-    public static bool IsPureGlossaryList(string text, IReadOnlyList<string> glossaryTerms)
-    {
-        var termIndexByWord = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var t = 0; t < glossaryTerms.Count; t++)
-            foreach (var w in EchoWords(glossaryTerms[t])) termIndexByWord.TryAdd(w, t);
+    public static bool IsPureGlossaryList(string text, IReadOnlyList<string> glossaryTerms) =>
+        IsPureGlossaryList(text, GlossaryIndex.FromTerms(glossaryTerms));
 
+    /// <inheritdoc cref="IsPureGlossaryList(string, IReadOnlyList{string})"/>
+    public static bool IsPureGlossaryList(string text, GlossaryIndex glossary)
+    {
         var distinct = new HashSet<int>();
         foreach (var w in EchoWords(text))
         {
-            if (termIndexByWord.TryGetValue(w, out var idx)) { distinct.Add(idx); continue; }
+            if (glossary.TermOfWord(w) is { } idx) { distinct.Add(idx); continue; }
             if (EchoConnectors.Contains(w)) continue;
             return false;
         }
@@ -537,13 +490,8 @@ public static class TextCleanup
 
     private const int MinTermsWithConnectors = 3;
 
-    private static int DistinctTermCount(IEnumerable<string> words, IReadOnlyList<string> glossaryTerms)
-    {
-        var termIndexByWord = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var t = 0; t < glossaryTerms.Count; t++)
-            foreach (var w in EchoWords(glossaryTerms[t])) termIndexByWord.TryAdd(w, t);
-        return words.Where(termIndexByWord.ContainsKey).Select(w => termIndexByWord[w]).Distinct().Count();
-    }
+    private static int DistinctTermCount(IEnumerable<string> words, GlossaryIndex glossary) =>
+        words.Select(glossary.TermOfWord).Where(i => i != null).Distinct().Count();
 
     /// <summary>
     /// Strips a glossary list the model appended after an otherwise correct dictation (Mac b64a814b, #436).
@@ -557,12 +505,16 @@ public static class TextCleanup
     /// pairs, so a keywords-order echo with one wrap-around goes); a single term only when the run is exactly
     /// that one term and the head has 5+ words.
     /// </summary>
-    public static string StripTrailingGlossaryEcho(string text, IReadOnlyList<string> glossaryTerms)
+    public static string StripTrailingGlossaryEcho(string text, IReadOnlyList<string> glossaryTerms) =>
+        StripTrailingGlossaryEcho(text, GlossaryIndex.FromTerms(glossaryTerms));
+
+    /// <inheritdoc cref="StripTrailingGlossaryEcho(string, IReadOnlyList{string})"/>
+    public static string StripTrailingGlossaryEcho(string text, GlossaryIndex glossary)
     {
-        if (glossaryTerms.Count == 0 || text.Length == 0) return text;
+        if (glossary.Terms.Count == 0 || text.Length == 0) return text;
 
         var tokens = EchoTokens(text);
-        var run = TrailingTermRun(tokens.Select(t => t.Folded).ToList(), glossaryTerms);
+        var run = TrailingTermRun(tokens.Select(t => t.Folded).ToList(), glossary);
         if (run.Count == 0) return text;
 
         var runWordCount = run.Sum(m => m.WordCount);
@@ -574,7 +526,7 @@ public static class TextCleanup
 
         var distinct = run.Select(m => m.Index).Distinct().Count();
         var singleTermEcho = run.Count == 1
-            && runWordCount == EchoWords(glossaryTerms[run[0].Index]).Count()
+            && runWordCount == glossary.WordCountOfTerm(run[0].Index)
             && runStartWord >= MinHeadWordsForSingleTermEcho;
         if (!((distinct >= 2 && IsGlossaryOrdered(run.Select(m => m.Index).ToList())) || singleTermEcho))
             return text;
@@ -608,42 +560,26 @@ public static class TextCleanup
         return tokens;
     }
 
-    // Folded term words -> first glossary index; the first entry wins when two terms fold alike.
-    private static (Dictionary<string, int> ByWords, int MaxWords) GlossaryTermLookup(IReadOnlyList<string> glossaryTerms)
-    {
-        var byWords = new Dictionary<string, int>(StringComparer.Ordinal);
-        var maxWords = 0;
-        for (var t = 0; t < glossaryTerms.Count; t++)
-        {
-            var words = EchoWords(glossaryTerms[t]).ToList();
-            if (words.Count == 0) continue;
-            byWords.TryAdd(string.Join(' ', words), t);
-            maxWords = Math.Max(maxWords, words.Count);
-        }
-        return (byWords, maxWords);
-    }
-
     // Longest glossary term ending at word `end` (inclusive).
-    private static EchoMatch? LongestTermEndingAt(int end, IReadOnlyList<string> words, Dictionary<string, int> lookup, int maxWords)
+    private static EchoMatch? LongestTermEndingAt(int end, IReadOnlyList<string> words, GlossaryIndex glossary)
     {
         EchoMatch? best = null;
-        for (var count = 1; count <= Math.Min(maxWords, end + 1); count++)
-            if (lookup.TryGetValue(string.Join(' ', words.Skip(end - count + 1).Take(count)), out var idx))
+        for (var count = 1; count <= Math.Min(glossary.MaxPhraseWords, end + 1); count++)
+            if (glossary.TryTermOfPhrase(string.Join(' ', words.Skip(end - count + 1).Take(count)), out var idx))
                 best = new EchoMatch(idx, count);
         return best;
     }
 
     // Suffix of longest terms ending at the last word; stops at the first word that ends no term
     // (connectors are not skipped). Indices in text order.
-    private static List<EchoMatch> TrailingTermRun(IReadOnlyList<string> words, IReadOnlyList<string> glossaryTerms)
+    private static List<EchoMatch> TrailingTermRun(IReadOnlyList<string> words, GlossaryIndex glossary)
     {
         var matches = new List<EchoMatch>();
-        var (lookup, maxWords) = GlossaryTermLookup(glossaryTerms);
-        if (words.Count == 0 || maxWords == 0) return matches;
+        if (words.Count == 0 || glossary.MaxPhraseWords == 0) return matches;
         var end = words.Count - 1;
         while (end >= 0)
         {
-            var match = LongestTermEndingAt(end, words, lookup, maxWords);
+            var match = LongestTermEndingAt(end, words, glossary);
             if (match is null) break;
             matches.Add(match.Value);
             end -= match.Value.WordCount;
@@ -756,7 +692,7 @@ public static class TextCleanup
 
     // Words split on anything that is not a letter or digit, folded like the glossary parse.
     // NFC first so a decomposed "o" + umlaut stays one letter.
-    private static IEnumerable<string> EchoWords(string s)
+    internal static IEnumerable<string> EchoWords(string s)
     {
         var sb = new StringBuilder();
         foreach (var c in s.Normalize(NormalizationForm.FormC))

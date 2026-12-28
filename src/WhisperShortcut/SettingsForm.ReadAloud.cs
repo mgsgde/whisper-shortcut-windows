@@ -36,6 +36,68 @@ internal sealed partial class SettingsForm
         return KeyRow("Vorlesen", "Markierten Text vorlesen lassen. Ein zweiter Druck beendet es.", _readAloudKey);
     }
 
+    /// <summary>
+    /// Mac TTSModelSelectionView: the voice models as tiles like on Diktieren (Empfohlen · Offline, the rest behind
+    /// „Weitere Modelle“). The stored state stays <see cref="_readAloudModel"/> (one binding); the provider and model combos
+    /// the picker needs are hidden adapters kept in step with it both ways.
+    /// </summary>
+    private void AddReadAloudModelPicker(TableLayoutPanel page)
+    {
+        IReadOnlyList<Core.ModelInfo> Of(Core.TtsProvider provider) => Core.ReadAloud.Models.Where(m => m.Provider == provider)
+            .Select(m => new Core.ModelInfo(m.Id, m.Name, m.Description)).ToList();
+        var gemini = Of(Core.TtsProvider.Gemini);
+        var openAi = Of(Core.TtsProvider.OpenAI);
+        var stored = Core.ReadAloud.ModelById(SelectedModel(_readAloudModel));
+        var engine = EngineChoice(EngineOf(stored.Provider), "Anbieter der Sprachausgabe", "Auf diesem PC");
+        var geminiCombo = ModelChoice(gemini, stored.Id);
+        // WHY the Gemini list as a stand-in: the catalogue has no OpenAI voice model today, and a combo needs an item.
+        var openAiCombo = ModelChoice(openAi.Count > 0 ? openAi : gemini, stored.Id);
+        var card = ModelPicker("Sprachmodell", engine, geminiCombo, openAiCombo, Core.ModelPickers.TextToSpeech,
+            list => Core.ModelPickers.Recommended(list, Core.ReadAloud.DefaultModel, ""), () => true);
+        var picker = _pickers[^1];
+        bool syncing = false;
+        void ToStored(object? sender, EventArgs e)
+        {
+            if (syncing) return;
+            var shown = Current(picker, picker.Models());
+            if (shown == null) return;
+            syncing = true;
+            var id = Core.ModelPickers.TextToSpeechId(shown);
+            _readAloudModel.SelectedItem = _readAloudModel.Items.Cast<ModelItem>().FirstOrDefault(i => i.Model.Id == id) ?? _readAloudModel.SelectedItem;
+            syncing = false;
+        }
+        engine.SelectedIndexChanged += ToStored;
+        geminiCombo.SelectedIndexChanged += ToStored;
+        openAiCombo.SelectedIndexChanged += ToStored;
+        // A restored or reset value comes in through the stored combo: show it in the tiles.
+        _readAloudModel.SelectedIndexChanged += (_, _) =>
+        {
+            if (syncing) return;
+            syncing = true;
+            var model = Core.ReadAloud.ModelById(SelectedModel(_readAloudModel));
+            engine.SelectedItem = engine.Items.Cast<ChoiceItem<Core.Engine>>().First(i => i.Value == EngineOf(model.Provider));
+            var combo = model.Provider == Core.TtsProvider.OpenAI ? openAiCombo : geminiCombo;
+            combo.SelectedItem = combo.Items.Cast<ModelItem>().FirstOrDefault(i => i.Model.Id == model.Id) ?? combo.SelectedItem;
+            syncing = false;
+            RefreshPicker(picker);
+        };
+        page.Controls.Add(card);
+        page.Controls.Add(Hidden(_readAloudModel, engine, geminiCombo, openAiCombo));
+
+        static Core.Engine EngineOf(Core.TtsProvider provider) => provider switch
+        {
+            Core.TtsProvider.Gemini => Core.Engine.Gemini,
+            Core.TtsProvider.OpenAI => Core.Engine.OpenAI,
+            _ => Core.Engine.Local,
+        };
+    }
+
+    /// <summary>For the UI tests: the stored Vorlesen model, and a way to set it as a restore would.</summary>
+    internal string ReadAloudModelForTests => SelectedModel(_readAloudModel);
+
+    internal void SetReadAloudModelForTests(string id) =>
+        _readAloudModel.SelectedItem = _readAloudModel.Items.Cast<ModelItem>().First(i => i.Model.Id == id);
+
     private void BuildReadAloudPage()
     {
         SectionIcons.TryAdd("Sprachmodell", "\uE7F3");
@@ -50,9 +112,9 @@ internal sealed partial class SettingsForm
         page.Controls.Add(Section("Sprachmodell", first: true, subtitle: "Welcher Anbieter die Sprachausgabe erzeugt. Die Stimme wählst du unten."));
         _readAloudModel = ModelChoice(Core.ReadAloud.Models.Select(m => new Core.ModelInfo(m.Id, m.Name, m.Description)).ToList(),
             _settings.ReadAloudModel);
-        page.Controls.Add(ModelCard(_readAloudModel, "Sprachmodell", "Gemini-Stimmen brauchen den Google-API-Schlüssel (Konten); "
-            + "der markierte Text geht dann an diesen Anbieter. Die Windows-Stimmen laufen auf diesem PC und "
-            + "sind im Offline-Modus automatisch gewählt."));
+        AddReadAloudModelPicker(page);
+        page.Controls.Add(Wrap("Gemini-Stimmen brauchen den Google-API-Schlüssel (Konten); der markierte Text geht dann an diesen "
+            + "Anbieter. Die Windows-Stimmen laufen auf diesem PC und sind im Offline-Modus automatisch gewählt.", 0, small: true));
 
         // --- voice, per provider ---
         var voiceSection = Section("Stimme", subtitle: "");
@@ -113,26 +175,13 @@ internal sealed partial class SettingsForm
         page.Controls.Add(PlainPromptCard(_readAloudPrompt));
 
         // --- how to use ---
-        page.Controls.Add(Section("So geht's"));
-        var keyShown = new ThemedLabel { AutoSize = true, Font = Theme.Strong, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) };
-        void ShowKey() => keyShown.Text = Hotkey.TryParse(_readAloudKey.Value, out var k) ? k.ToDisplayString() : "Nicht festgelegt";
-        _readAloudKey.ValueChanged += ShowKey;
-        ShowKey();
-        var changeKey = new LinkLabel { Text = "Ändern …", AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = "Kürzel für Vorlesen ändern" };
-        changeKey.LinkClicked += (_, _) => { ShowPage(General); _readAloudKey.Focus(); };
-        var keyLine = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        keyLine.Controls.Add(keyShown);
-        keyLine.Controls.Add(changeKey);
-        var howCard = new Card();
-        howCard.AddRow(SettingRow("Tastenkürzel", null, keyLine, ComboWidth, out _));
-        var how = Block();
-        how.Controls.Add(Wrap("Markiere einen beliebigen Text mit Maus oder Tastatur und drück dann das Tastenkürzel für Vorlesen.", 2 * RowPadding));
-        how.Controls.Add(Wrap("Drück das Tastenkürzel noch einmal, um die Wiedergabe zu beenden. Unten in der Leiste kannst du anhalten, "
-            + "10 Sekunden springen und das Tempo ändern.", 2 * RowPadding));
-        how.Controls.Add(Wrap("Cloud-Stimmen brauchen einen API-Schlüssel (Einstellungen → Konten). Die Windows-Stimmen auf diesem PC brauchen "
-            + "keinen und werden im Offline-Modus automatisch gewählt.", 2 * RowPadding, small: true));
-        howCard.AddRow(how);
-        page.Controls.Add(howCard);
+        AddHowTo(page, _readAloudKey, "Kürzel für Vorlesen ändern", new[]
+        {
+            "Markiere einen beliebigen Text mit Maus oder Tastatur und drück dann das Tastenkürzel für Vorlesen.",
+            "Drück das Tastenkürzel noch einmal, um die Wiedergabe zu beenden. Unten in der Leiste kannst du anhalten, "
+                + "10 Sekunden springen und das Tempo ändern.",
+        }, "Cloud-Stimmen brauchen einen API-Schlüssel (Einstellungen → Konten). Die Windows-Stimmen auf diesem PC brauchen "
+            + "keinen und werden im Offline-Modus automatisch gewählt.");
     }
 
     private Core.TtsProvider ReadAloudProvider => Core.ReadAloud.ModelById(SelectedModel(_readAloudModel)).Provider;

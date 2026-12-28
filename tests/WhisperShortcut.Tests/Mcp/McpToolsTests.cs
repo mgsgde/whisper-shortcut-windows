@@ -205,6 +205,34 @@ public class McpToolsTests
     }
 
     [Fact]
+    public void GetConfiguration_CustomizedSection_CarriesBuiltInInstructions()
+    {
+        using var s = new McpStack();
+        s.Settings.DictateSystemPrompt = "Meine Regeln";
+        var o = JsonNode.Parse(s.Tool("get_configuration", A("{\"include\":[\"system_prompts\"]}"), McpAccess.Read).Text)!;
+        var dictation = o["system_prompts"]!["dictation"]!;
+        Assert.Equal(Prompts.DefaultTranscriptionSystemPrompt, dictation["built_in_instructions"]!.GetValue<string>());
+        Assert.Equal(McpConfigTools.BuiltInNote, dictation["built_in_note"]!.GetValue<string>());
+        Assert.Null(o["system_prompts"]!["dictate_prompt"]!["built_in_instructions"]);
+
+        var lean = JsonNode.Parse(s.Tool("get_configuration", A("{}"), McpAccess.Read).Text)!;
+        Assert.Null(lean["system_prompts"]!["dictation"]!["built_in_instructions"]);
+    }
+
+    [Fact]
+    public void ReadResource_SystemPrompt_AppendsBuiltInOnlyWhenCustomized()
+    {
+        using var s = new McpStack();
+        const string uri = "whisper-shortcut://system-prompt/dictation";
+        Assert.Equal(Prompts.DefaultTranscriptionSystemPrompt, s.ConfigTools.ReadResource(uri));
+        s.Settings.DictateSystemPrompt = "Meine Regeln";
+        var text = s.ConfigTools.ReadResource(uri)!;
+        Assert.StartsWith("Meine Regeln", text);
+        Assert.Contains("\n---\nbuilt_in_note: ", text);
+        Assert.EndsWith(Prompts.DefaultTranscriptionSystemPrompt, text);
+    }
+
+    [Fact]
     public void GetConfiguration_HasRecipe_AndNeverTheKey()
     {
         using var s = new McpStack();

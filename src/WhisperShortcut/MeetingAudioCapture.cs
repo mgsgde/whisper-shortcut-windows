@@ -15,7 +15,7 @@ namespace WhisperShortcut;
 /// </summary>
 internal sealed class MeetingAudioCapture : IDisposable
 {
-    private const int TargetRate = 16000;
+    private const int TargetRate = Core.CaptureFormat.SampleRate;
     private const int NoEndpointHResult = unchecked((int)0x80070490); // E_NOTFOUND: no audio endpoint
 
     private readonly string? _microphone;
@@ -24,8 +24,7 @@ internal sealed class MeetingAudioCapture : IDisposable
     private readonly SystemAudioBuffer _system = new(TargetRate);
     private readonly object _gate = new();
 
-    private WaveInEvent? _waveIn;
-    private TaskCompletionSource? _micStopped;
+    private MicCapture? _mic;
     private WasapiLoopbackCapture? _loopback;
     private StreamResampler? _resampler;
     private int _loopbackChannels;
@@ -60,10 +59,21 @@ internal sealed class MeetingAudioCapture : IDisposable
     /// <summary>The loopback really started and is still running.</summary>
     public bool SystemAudioActive => _systemActive;
 
+    /// <summary>Raised (on any thread) when <see cref="SystemAudioActive"/> changes.</summary>
+    public event Action? SystemAudioChanged;
+
+    private void SetSystemActive(bool value)
+    {
+        if (_systemActive == value) return;
+        _systemActive = value;
+        try { SystemAudioChanged?.Invoke(); }
+        catch (Exception e) { Log.Warn($"Meeting: PC audio state handler failed ({e.GetType().Name})"); }
+    }
+
     /// <summary>Peak of the last mixed buffer, 0..1. Read from the UI thread, hence volatile.</summary>
     public float Level => _level;
 
-    /// <summary>Raised (on a background thread) when the microphone stops with a device error.</summary>
+    /// <summary>Raised (on a background thread) when the microphone is lost: a device error, a stop nobody asked for, or no audio for 3 s. Never for a stop via <see cref="Stop"/>.</summary>
     public event Action? DeviceLost;
 
     /// <summary>
@@ -75,39 +85,6 @@ internal sealed class MeetingAudioCapture : IDisposable
         _stopped = false;
         _rebuild = SystemAudioRebuild.Idle;
         _loopbackDied = false;
-        _micStopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        // NAudio's WaveInEvent captures SynchronizationContext.Current in its constructor and posts
-        // RecordingStopped to it. Stop() blocks the UI thread on _micStopped, so with the UI context the
-        // handler could only run after the 2 s wait timed out. Create it without a context so the handler
-        // runs on the capture thread.
-        WaveInEvent waveIn;
-        var previousContext = SynchronizationContext.Current;
-        SynchronizationContext.SetSynchronizationContext(null);
-        try
-        {
-            waveIn = new WaveInEvent
-            {
-                DeviceNumber = Microphones.DeviceNumber(_microphone),
-                WaveFormat = new WaveFormat(TargetRate, 16, 1),
-                BufferMilliseconds = 50,
-            };
-        }
-        finally
-        {
-            SynchronizationContext.SetSynchronizationContext(previousContext);
-        }
-        waveIn.DataAvailable += OnMicData;
-        waveIn.RecordingStopped += (_, e) =>
-        {
-            _micStopped?.TrySetResult();
-            if (e.Exception != null && !_stopped)
-            {
-                Log.Error($"Meeting: microphone stopped by device error ({e.Exception.GetType().Name})");
-                DeviceLost?.Invoke();
-            }
-        };
-        _waveIn = waveIn;
-
         // Notifications before the first loopback, so a device change during start is not missed.
         // The loopback goes first so the mixer already has system audio when the first mic buffer arrives.
         // _restarting makes a stop that lands during this start count as a failed start (retried below)
@@ -135,12 +112,12 @@ internal sealed class MeetingAudioCapture : IDisposable
 
         try
         {
-            waveIn.StartRecording();
+            var mic = MicCapture.Open(_microphone, 50, OnMicData);
+            _mic = mic;
+            mic.Lost += OnMicLost;
         }
         catch (Exception e)
         {
-            waveIn.Dispose();
-            _waveIn = null;
             lock (_gate)
             {
                 _stopped = true;
@@ -148,6 +125,7 @@ internal sealed class MeetingAudioCapture : IDisposable
             }
             StopNotifications();
             StopLoopback();
+            if (e is MicrophoneUnavailableException) throw;
             throw new MicrophoneUnavailableException(e);
         }
     }
@@ -161,22 +139,24 @@ internal sealed class MeetingAudioCapture : IDisposable
             _stopped = true;
             _rebuildGeneration++; // drops a rebuild that is waiting or about to start
         }
+        var mic = _mic;
+        _mic = null;
+        // Before anything slow: a stop the user asked for is never a lost device.
+        mic?.BeginUserStop();
         StopNotifications();
         StopLoopback();
-        var waveIn = _waveIn;
-        _waveIn = null;
-        if (waveIn != null)
+        if (mic != null)
         {
             try
             {
-                waveIn.StopRecording();
-                _micStopped?.Task.Wait(2000);
+                mic.Stop();
+                mic.Stopped.Wait(2000);
             }
             catch (Exception e)
             {
                 Log.Warn($"Meeting: stopping the microphone failed ({e.GetType().Name})");
             }
-            waveIn.Dispose();
+            mic.Dispose();
         }
         _level = 0;
         _system.Clear();
@@ -256,7 +236,7 @@ internal sealed class MeetingAudioCapture : IDisposable
         {
             if (_stopped || _rebuild.InFlight) return;
             Log.Warn("Meeting: PC audio capture failed at start, retrying");
-            var (state, wait) = SystemAudioRebuild.AttemptFinished(new SystemAudioRebuild.State(0, true, false), false);
+            var (state, wait) = SystemAudioRebuild.AttemptFinished(_rebuild with { InFlight = true }, false);
             _rebuild = state;
             Arm(wait);
         }
@@ -277,6 +257,8 @@ internal sealed class MeetingAudioCapture : IDisposable
         {
             await Task.Delay(TimeSpan.FromSeconds(waitSeconds)).ConfigureAwait(false);
             int attempt;
+            bool slow;
+            int slowRetries;
             lock (_gate)
             {
                 if (_stopped || generation != _rebuildGeneration) return;
@@ -284,8 +266,13 @@ internal sealed class MeetingAudioCapture : IDisposable
                 _restarting = 1;
                 _loopbackDied = false;
                 attempt = _rebuild.Failures + 1;
+                slow = _rebuild.SlowAttempt;
+                slowRetries = _rebuild.SlowRetries;
             }
-            Log.Info($"Meeting: rebuilding PC audio capture (attempt {attempt})");
+            if (slow)
+                Log.Info($"Meeting: retrying PC audio capture (slow retry {slowRetries} of {SystemAudioRebuild.MaxSlowRetries})");
+            else
+                Log.Info($"Meeting: rebuilding PC audio capture (attempt {attempt})");
             var previous = ExchangeLoopback(null);
             DisposeLoopback(previous);
             _system.Clear();
@@ -318,7 +305,9 @@ internal sealed class MeetingAudioCapture : IDisposable
                 _rebuild = state;
                 if (ok) Log.Info("Meeting: PC audio capture rebuilt");
                 else if (next == null)
-                    Log.Warn("Meeting: PC audio rebuild failed after 3 retries; the next output change will try again");
+                    Log.Warn("Meeting: PC audio retries used up for this meeting; the next output change will try again");
+                else if (state.SlowAttempt)
+                    Log.Warn($"Meeting: PC audio rebuild failed, retrying in {next}s (slow retry {state.SlowRetries} of {SystemAudioRebuild.MaxSlowRetries})");
                 Arm(next);
             }
         }
@@ -432,7 +421,7 @@ internal sealed class MeetingAudioCapture : IDisposable
                     }
                     else
                     {
-                        _systemActive = true;
+                        SetSystemActive(true);
                         _loopbackStartedAt = DateTime.UtcNow;
                     }
                 }
@@ -445,7 +434,7 @@ internal sealed class MeetingAudioCapture : IDisposable
                 {
                     _loopback = null;
                     _resampler = null;
-                    _systemActive = false;
+                    SetSystemActive(false);
                     _loopbackDeviceId = null;
                     Interlocked.Increment(ref _loopbackToken);
                 }
@@ -473,7 +462,7 @@ internal sealed class MeetingAudioCapture : IDisposable
             // _loopbackDied under the lock: a death in that window has to be visible or the attempt
             // is counted as a success and never rebuilt.
             _loopbackDied = true;
-            _systemActive = false;
+            SetSystemActive(false);
             if (_restarting != 0) return;
             lock (_gate)
             {
@@ -485,7 +474,9 @@ internal sealed class MeetingAudioCapture : IDisposable
                 if (wait == null && state.Equals(_rebuild)) return;
                 _rebuild = state;
                 if (wait == null)
-                    Log.Warn("Meeting: PC audio stopped and the rebuild budget is used; the next output change will try again");
+                    Log.Warn("Meeting: PC audio retries used up for this meeting; the next output change will try again");
+                else if (state.SlowAttempt)
+                    Log.Warn($"Meeting: PC audio stopped ({error.GetType().Name}), retrying in {wait}s (slow retry {state.SlowRetries} of {SystemAudioRebuild.MaxSlowRetries})");
                 else
                     Log.Warn($"Meeting: PC audio stopped ({error.GetType().Name}), rebuilding");
                 Arm(wait);
@@ -509,7 +500,7 @@ internal sealed class MeetingAudioCapture : IDisposable
             if (next == null)
             {
                 _resampler = null;
-                _systemActive = false;
+                SetSystemActive(false);
             }
             Interlocked.Increment(ref _loopbackToken);
             return previous;
@@ -540,12 +531,20 @@ internal sealed class MeetingAudioCapture : IDisposable
         }
     }
 
-    private void OnMicData(object? sender, WaveInEventArgs e)
+    private void OnMicLost()
     {
-        var count = e.BytesRecorded / 2;
+        // MicCapture never reports a stop the user asked for; this also covers a stop racing the report.
+        if (_stopped) return;
+        Log.Error("Meeting: microphone lost, ending the meeting");
+        DeviceLost?.Invoke();
+    }
+
+    private void OnMicData(byte[] buffer, int bytes)
+    {
+        var count = bytes / 2;
         if (count == 0) return;
         var samples = new short[count];
-        Buffer.BlockCopy(e.Buffer, 0, samples, 0, count * 2);
+        Buffer.BlockCopy(buffer, 0, samples, 0, count * 2);
 
         if (_systemActive)
         {
@@ -554,13 +553,7 @@ internal sealed class MeetingAudioCapture : IDisposable
             MeetingAudioMixer.MixInto(samples, system);
         }
 
-        var peak = 0;
-        foreach (var s in samples)
-        {
-            var a = Math.Abs((int)s);
-            if (a > peak) peak = a;
-        }
-        _level = peak / 32768f;
+        _level = Pcm16.Peak(samples) / 32768f;
         _onSamples(samples);
     }
 }

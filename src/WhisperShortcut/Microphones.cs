@@ -66,55 +66,26 @@ internal static class Microphones
 internal sealed class LevelProbe : IDisposable
 {
     private readonly string? _microphone;
-    private WaveInEvent? _waveIn;
-    private volatile float _level;
+    private MicCapture? _mic;
 
     /// <summary>Probes the device stored under <paramref name="microphone"/> ("" = Windows default).</summary>
     public LevelProbe(string? microphone) => _microphone = microphone;
 
-    /// <summary>Peak of the latest 50 ms buffer, 0..1. Read from the UI thread while capture writes it, hence volatile.</summary>
-    public float Level => _level;
+    /// <summary>Peak of the latest 50 ms buffer, 0..1. Read from the UI thread while capture writes it.</summary>
+    public float Level => _mic?.Level ?? 0;
 
     /// <summary>Starts capturing; throws <see cref="MicrophoneUnavailableException"/> if the device cannot be opened.</summary>
     public void Start()
     {
-        if (_waveIn != null) return;
-        var waveIn = new WaveInEvent
-        {
-            DeviceNumber = Microphones.DeviceNumber(_microphone),
-            WaveFormat = new WaveFormat(16000, 16, 1),
-            BufferMilliseconds = 50,
-        };
-        waveIn.DataAvailable += (_, e) =>
-        {
-            int peak = 0;
-            for (int i = 0; i + 1 < e.BytesRecorded; i += 2)
-            {
-                int sample = Math.Abs((int)BitConverter.ToInt16(e.Buffer, i));
-                if (sample > peak) peak = sample;
-            }
-            _level = peak / 32768f;
-        };
-        try
-        {
-            waveIn.StartRecording();
-        }
-        catch (Exception e)
-        {
-            waveIn.Dispose();
-            throw new MicrophoneUnavailableException(e);
-        }
-        _waveIn = waveIn;
+        if (_mic != null) return;
+        _mic = MicCapture.Open(_microphone, 50, (_, _) => { });
     }
 
     /// <summary>Stops and releases the device. Safe to call more than once.</summary>
     public void Dispose()
     {
-        var waveIn = _waveIn;
-        _waveIn = null;
-        _level = 0;
-        if (waveIn == null) return;
-        try { waveIn.StopRecording(); } catch { }
-        waveIn.Dispose();
+        var mic = _mic;
+        _mic = null;
+        mic?.Dispose();
     }
 }

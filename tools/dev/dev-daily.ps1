@@ -104,8 +104,10 @@ function Read-Lines([string]$path) { if (Test-Path $path) { @(Get-Content $path 
 
 function Find-Candidate {
   $bad = Read-Lines (Join-Path $State 'bad-sha.txt')
-  $runs = Gh api "repos/$Repo/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=20" `
-    --jq '.workflow_runs[] | select(.event == \"push\" or .event == \"workflow_dispatch\") | \"\(.id) \(.head_sha)\"'
+  # Filter on conclusion here, not with &status=success: that filtered query lagged a green run by over 30 min
+  # (2026-12-10, a385674 missing while the unfiltered list had it), so Dev kept the old build.
+  $runs = Gh api "repos/$Repo/actions/workflows/ci.yml/runs?branch=main&per_page=30" `
+    --jq '.workflow_runs[] | select(.conclusion == \"success\" and (.event == \"push\" or .event == \"workflow_dispatch\")) | \"\(.id) \(.head_sha)\"'
   foreach ($r in @($runs)) {
     $id, $sha = "$r".Split(' ')
     if ($bad -contains $sha) { Log "skip $($sha.Substring(0,8)): in bad-sha.txt"; continue }

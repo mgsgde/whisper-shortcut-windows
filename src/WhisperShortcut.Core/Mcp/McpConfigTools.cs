@@ -11,10 +11,10 @@ namespace WhisperShortcut.Core.Mcp;
 public sealed class McpConfigTools(McpToolContext ctx) : IMcpToolProvider, IMcpResourceProvider
 {
     /// <summary>Characters the glossary may hold in total (all lines).</summary>
-    private const int GlossaryCharBudget = 6000;
+    internal const int GlossaryCharBudget = 6000;
     private const int MaxTermsPerCall = 50;
     // Above the built-in default (about 5,400 characters), so an AI app can send a tidied default back.
-    private const int MaxPromptCharacters = 10_000;
+    internal const int MaxPromptCharacters = 10_000;
 
     private const string DictationUri = "whisper-shortcut://system-prompt/dictation";
     private const string DictatePromptUri = "whisper-shortcut://system-prompt/dictate_prompt";
@@ -165,6 +165,20 @@ public sealed class McpConfigTools(McpToolContext ctx) : IMcpToolProvider, IMcpR
     private static string DefaultFor(string section) =>
         section == "dictation" ? Prompts.DefaultTranscriptionSystemPrompt : Prompts.DefaultPromptModeSystemPrompt;
 
+    /// Note sent next to `built_in_instructions` on a read of a customized section (Mac: SystemPromptSectionGuide.builtInNote, adapted: on Windows a customized section replaces the default).
+    internal const string BuiltInNote =
+        "WhisperShortcut's default instructions for this section. The customized text replaces them entirely: a default rule it drops no longer applies, a rule that repeats one is fine, and a rule that contradicts one changes the result on purpose or by mistake.";
+
+    private bool IsCustomized(string section) => !string.IsNullOrWhiteSpace(ctx.Applier.CurrentSystemPrompt(section));
+
+    /// Section text for a resource read; a customized section gets the default instructions appended (Mac: systemPromptResourceText).
+    private string SystemPromptResourceText(string section)
+    {
+        var body = EffectivePrompt(section);
+        if (!IsCustomized(section)) return body;
+        return body + "\n\n---\nbuilt_in_note: " + BuiltInNote + "\n\nbuilt_in_instructions:\n" + DefaultFor(section);
+    }
+
     private string EffectivePrompt(string section)
     {
         var stored = ctx.Applier.CurrentSystemPrompt(section);
@@ -248,7 +262,16 @@ public sealed class McpConfigTools(McpToolContext ctx) : IMcpToolProvider, IMcpR
         };
 
         if (include.Contains("system_prompts"))
+        {
             o["system_prompt_texts"] = new JsonObject { ["dictation"] = EffectivePrompt("dictation"), ["dictate_prompt"] = EffectivePrompt("dictate_prompt") };
+            foreach (var section in new[] { "dictation", "dictate_prompt" })
+            {
+                if (!IsCustomized(section)) continue;
+                var row = o["system_prompts"]![section]!.AsObject();
+                row["built_in_instructions"] = DefaultFor(section);
+                row["built_in_note"] = BuiltInNote;
+            }
+        }
         if (include.Contains("glossary"))
         {
             var terms = new JsonArray();
@@ -348,7 +371,7 @@ public sealed class McpConfigTools(McpToolContext ctx) : IMcpToolProvider, IMcpR
 
         try
         {
-            if (ctx.Config.AccessLevel == McpAccessLevel.Propose)
+            if (ctx.MustPropose)
             {
                 var p = ctx.Proposals.Create(McpProposalKind.Glossary, "Begriffe fürs Glossar", rationale!,
                     previousContent: string.Join("\n", previous), proposedContent: string.Join("\n", merged));
@@ -434,7 +457,7 @@ public sealed class McpConfigTools(McpToolContext ctx) : IMcpToolProvider, IMcpR
 
         try
         {
-            if (ctx.Config.AccessLevel == McpAccessLevel.Propose)
+            if (ctx.MustPropose)
             {
                 var p = ctx.Proposals.Create(McpProposalKind.QuickInstructions, "Neue Schnellanweisungen", rationale!,
                     previousContent: string.Join("\n", current), proposedContent: string.Join("\n", cleaned));
@@ -536,8 +559,8 @@ public sealed class McpConfigTools(McpToolContext ctx) : IMcpToolProvider, IMcpR
     {
         JsonObject R(string uri, string name, string description) =>
             new() { ["uri"] = uri, ["name"] = name, ["description"] = description, ["mimeType"] = "text/markdown" };
-        yield return R(DictationUri, "Dictation instructions", "Effective text of the Dictation instructions (used only by Gemini speech recognition).");
-        yield return R(DictatePromptUri, "Dictate Prompt instructions", "Effective text of the Dictate Prompt instructions (every engine).");
+        yield return R(DictationUri, "Dictation instructions", "Effective text of the Dictation instructions (used only by Gemini speech recognition). When customized, the default instructions follow after a --- line for comparison.");
+        yield return R(DictatePromptUri, "Dictate Prompt instructions", "Effective text of the Dictate Prompt instructions (every engine). When customized, the default instructions follow after a --- line for comparison.");
         yield return R(GlossaryUri, "Glossary", "The glossary, one term per line.");
         yield return R(TemplateUri, "Template", "The template for new texts in Dictate Prompt.");
     }
@@ -545,8 +568,8 @@ public sealed class McpConfigTools(McpToolContext ctx) : IMcpToolProvider, IMcpR
     /// <inheritdoc />
     public string? ReadResource(string uri) => uri switch
     {
-        DictationUri => EffectivePrompt("dictation"),
-        DictatePromptUri => EffectivePrompt("dictate_prompt"),
+        DictationUri => SystemPromptResourceText("dictation"),
+        DictatePromptUri => SystemPromptResourceText("dictate_prompt"),
         GlossaryUri => string.Join("\n", ctx.Settings.Glossary),
         TemplateUri => TemplateText(),
         _ => null,

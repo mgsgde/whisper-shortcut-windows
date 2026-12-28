@@ -9,23 +9,31 @@ namespace WhisperShortcut.Core;
 /// </summary>
 internal sealed class IdleWatchdog : IDisposable
 {
+    private readonly CancellationTokenSource _idle;
     private readonly CancellationTokenSource _cts;
 
     /// <summary>Starts the clock: <paramref name="firstIdle"/> to the first sign of life.</summary>
-    public IdleWatchdog(CancellationToken caller, TimeSpan firstIdle)
+    /// <param name="caller">The caller's token; cancelling it cancels <see cref="Token"/>.</param>
+    /// <param name="firstIdle">Time allowed until the first sign of life.</param>
+    /// <param name="time">The clock for the idle timeout (tests drive it); the system clock by default.</param>
+    public IdleWatchdog(CancellationToken caller, TimeSpan firstIdle, TimeProvider? time = null)
     {
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(caller);
-        _cts.CancelAfter(firstIdle);
+        _idle = new CancellationTokenSource(firstIdle, time ?? TimeProvider.System);
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(caller, _idle.Token);
     }
 
     /// <summary>Cancelled by the idle timeout or the caller; pass it to every await of the request.</summary>
     public CancellationToken Token => _cts.Token;
 
     /// <summary>Restarts the clock with <paramref name="idle"/>.</summary>
-    public void Rearm(TimeSpan idle) => _cts.CancelAfter(idle);
+    public void Rearm(TimeSpan idle) => _idle.CancelAfter(idle);
 
     /// <inheritdoc />
-    public void Dispose() => _cts.Dispose();
+    public void Dispose()
+    {
+        _cts.Dispose();
+        _idle.Dispose();
+    }
 }
 
 /// <summary>Server-sent events as the cloud APIs send them.</summary>

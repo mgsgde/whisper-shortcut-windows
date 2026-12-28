@@ -129,6 +129,29 @@ public class PromptHistoryTests
     }
 
     [Fact]
+    public void RecordAllFields_KeepsEachReplacedText()
+    {
+        var h = Empty();
+        var now = new DateTime(2026, 12, 22, 10, 0, 0, DateTimeKind.Utc);
+
+        Assert.True(h.Record(new PromptTexts("Diktat alt", "Prompt alt", "Vorlage"), new PromptTexts("Diktat neu", "Prompt neu", "Vorlage"), now));
+
+        Assert.Equal("Diktat alt", Assert.Single(h.Versions(PromptField.Dictate)).Text);
+        Assert.Equal("Prompt alt", Assert.Single(h.Versions(PromptField.PromptMode)).Text);
+        Assert.Empty(h.Versions(PromptField.Template));
+        Assert.False(h.Record(new PromptTexts("a", "b", "c"), new PromptTexts("a", "b", "c"), now));
+    }
+
+    [Fact]
+    public void PathFor_IsNextToTheSettingsFile()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Assert.Equal(Path.Combine(dir, "prompt-history.json"),
+            PromptHistory.PathFor(Settings.Load(Path.Combine(dir, "settings.json"), new PlainSecretProtector())));
+        Assert.Equal(PromptHistory.DefaultPath, PromptHistory.PathFor(Settings.Load(Settings.DefaultPath, new PlainSecretProtector())));
+    }
+
+    [Fact]
     public void DefaultPath_IsInSettingsFolder()
     {
         Assert.Equal("prompt-history.json", Path.GetFileName(PromptHistory.DefaultPath));

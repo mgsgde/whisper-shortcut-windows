@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 
 namespace WhisperShortcut.Core;
 
@@ -41,12 +42,26 @@ public interface IPipelineHost
     Engine TextEngine { get; }
     IReadOnlyList<string> QuickActions { get; }
 
+    /// <summary>Offline mode is on.</summary>
+    bool OfflineMode { get; }
+
+    /// <summary>
+    /// The Silero VAD found no speech in the spoken instruction. Waits up to 1 s for the model on first use;
+    /// false when the gate is off, not ready or undecided.
+    /// </summary>
+    Task<bool> HearsNoSpeechAsync(byte[] wav, CancellationToken ct);
+
     /// <summary>Longest recording the Dictate Prompt request takes inline, in seconds.</summary>
     double PromptInlineLimitSeconds { get; }
 
-    Task<string> TranscribeAsync(TranscribePurpose purpose, byte[] wav, CancellationToken ct);
-    PunctuationMode PunctuationFor(TranscribePurpose purpose);
-    string Backstops(TranscribePurpose purpose, string raw);
+    /// <summary>What <see cref="TranscriptChain"/> needs for the purpose now: engine, punctuation mode, glossary.</summary>
+    TranscriptContext ContextFor(TranscribePurpose purpose, double audioSeconds);
+
+    /// <summary>The glossary as it is now (a term can be added while a recording is being recognized).</summary>
+    GlossaryIndex CurrentGlossary { get; }
+
+    /// <summary>The recognizer's text for the recording, as it wrote it: <see cref="TranscriptChain"/> finishes it.</summary>
+    Task<string> RecognizeAsync(TranscribePurpose purpose, byte[] wav, TranscriptContext ctx, CancellationToken ct);
 
     /// <summary>The text provider of prompts, templates and quick instructions; reports "loading" through <paramref name="progress"/> while the local model is not up.</summary>
     ITextProvider PromptProvider(IProgress<string> progress);
@@ -57,6 +72,12 @@ public interface IPipelineHost
 
     IReadOnlyList<PromptTurn>? HistoryFor(string? selection);
     void RememberPrompt(string? selection, string instruction, string response, string? reportInstruction = null);
+
+    /// <summary>A template run finished: the app logs it as a Dictate Prompt row with the template name (Mac logPrompt template:).</summary>
+    void RememberTemplate(string templateName, string? selection, string transcript, string response);
+
+    /// <summary>An outcome signal the pipeline sees (no speech, refusals, compose turns). Content-free <paramref name="detail"/> only.</summary>
+    void UsageSignal(OutcomeSignal kind, string mode, IReadOnlyDictionary<string, string>? detail = null);
 }
 
 /// <summary>An <see cref="IProgress{T}"/> that runs the callback on the calling thread, in order (Progress&lt;T&gt; posts).</summary>
@@ -103,7 +124,7 @@ public sealed class DictationPipeline(IPipelineHost host)
         Presentation.Notice(UserCopy.NoSpeechTitle, NoInstructionText, Severity.Info));
 
     private static TakeResult NothingSelected() => TakeResult.Stopped(
-        Presentation.Notice(UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, Severity.Info) with { ErrorSound = true });
+        Presentation.Notice(UserCopy.NothingSelectedTitle, UserCopy.NothingSelectedText, Severity.Warning) with { ErrorSound = true });
 
     /// <summary>One run's state: its input and the words its reply was found to add.</summary>
     private sealed class Run(IPipelineHost host, TakeInput input, IProgress<string> progress)
@@ -112,18 +133,27 @@ public sealed class DictationPipeline(IPipelineHost host)
 
         private TakeResult Done(string text, string? raw = null) => TakeResult.Done(text, _unsupported, raw);
 
+        private static IReadOnlyDictionary<string, string> Reason(string reason) => new Dictionary<string, string> { ["reason"] = reason };
+
+        private IReadOnlyDictionary<string, string> NoSpeechDetail(string source, string origin, string logPrefix) => new Dictionary<string, string>
+        {
+            ["source"] = source, ["origin"] = origin, ["peakDb"] = "n/a",
+            ["durationMs"] = ((int)Math.Round(input.Seconds * 1000)).ToString(CultureInfo.InvariantCulture), ["logPrefix"] = logPrefix,
+        };
+
+        private static string EngineToken(Engine e) => e switch { Engine.Gemini => "gemini", Engine.OpenAI => "openai", _ => "local" };
+
         public async Task<TakeResult> DictateAsync(CancellationToken ct)
         {
-            var seconds = input.Seconds;
-            var punctuation = host.PunctuationFor(TranscribePurpose.Dictation);
-            string raw = host.FakeGemini
-                ? host.Backstops(TranscribePurpose.Dictation, "das ist ein test diktat aus der virtuellen maschine")
-                : await host.TranscribeAsync(TranscribePurpose.Dictation, input.Wav, ct);
-            string text = TextCleanup.DiscardImplausible(
-                TextCleanup.ForDictation(raw, addTrailingPeriod: punctuation == PunctuationMode.Automatic, audioSeconds: seconds), seconds);
-            // A chatbot answer ("please provide the audio") or our own instruction is no dictation.
-            if (TextCleanup.LooksLikeRefusal(text)) text = "";
+            var ctx = host.ContextFor(TranscribePurpose.Dictation, input.Seconds);
+            var punctuation = ctx.Punctuation;
+            // The test sentence is typed text, not decoded here: no offline steps, even when the engine setting is this PC.
+            var (text, raw) = host.FakeGemini
+                ? TranscriptChain.Run("das ist ein test diktat aus der virtuellen maschine", ctx with { Engine = Engine.Gemini })
+                : await TranscribeAsync(TranscribePurpose.Dictation, ct);
             Log.Info($"Dictate: {raw.Length} chars raw, {text.Length} chars after cleanup, punctuation {punctuation}");
+            if (text.Length == 0) host.UsageSignal(OutcomeSignal.NoSpeechDetected, InteractionMode.Transcription,
+                NoSpeechDetail(raw.Length == 0 ? "emptyResult" : "discarded", "dictation", "DICTATION"));
             return text.Length == 0 ? TakeResult.Stopped(NoSpeech().Stop!, raw) : Done(text, raw);
         }
 
@@ -149,9 +179,26 @@ public sealed class DictationPipeline(IPipelineHost host)
             // Only Gemini hears the instruction itself, and only up to the Dictate Prompt limit (inline request); a local or
             // OpenAI text model, or a longer take (a template recording replayed without its template), gets it transcribed.
             // +1 s: a recording stopped by the limit can run a buffer past it and must still go inline.
-            if (DictatePromptText.UsesTranscript(host.TextEngine, seconds, host.PromptInlineLimitSeconds + 1))
-                return await PromptFromTranscriptAsync(systemPrompt, ct);
-            if (!HasSpeech(wav)) return NoInstruction();
+            bool viaTranscript = DictatePromptText.UsesTranscript(host.TextEngine, seconds, host.PromptInlineLimitSeconds + 1);
+            if (!viaTranscript && !HasSpeech(wav))
+            {
+                host.UsageSignal(OutcomeSignal.NoSpeechDetected, InteractionMode.Transcription, NoSpeechDetail("localSilenceGate", "dictatePrompt", "PROMPT"));
+                return NoInstruction();
+            }
+            // Silero speech gate, as plain Dictate has it (Mac #611): room noise (typing, a fan) passes the level check, and the
+            // model then rewrites the selection on its own. Templates and quick instructions never get here.
+            if (PromptSpeechGate.Applies(isTemplate: false, isQuickAction: false, host.TextEngine, host.OfflineMode)
+                && wav.Length > 0 && await host.HearsNoSpeechAsync(wav, ct))
+            {
+                Log.Info("SPEECH-GATE: no speech, skipping Dictate Prompt");
+                host.UsageSignal(OutcomeSignal.NoSpeechDetected, InteractionMode.Transcription, NoSpeechDetail("speechGate", "dictatePrompt", "PROMPT"));
+                return NoSpeech();
+            }
+            // Mac performPrompt: the compose-turn signal comes after the speech gate (a gated take is no turn).
+            if (selection == null && !input.IsRetry)
+                host.UsageSignal(OutcomeSignal.PromptNoSelection, InteractionMode.Prompt,
+                    new Dictionary<string, string> { ["reason"] = "composeTurn", ["engine"] = EngineToken(host.TextEngine) });
+            if (viaTranscript) return await PromptFromTranscriptAsync(systemPrompt, ct);
             progress.Report(UserCopy.EditingText);
             var answer = host.PromptWithAudioAsync(wav, selection, systemPrompt, input.Screenshot, host.HistoryFor(selection), ct);
 
@@ -163,10 +210,10 @@ public sealed class DictationPipeline(IPipelineHost host)
             string instruction = "";
             bool instructionKnown = true;
             if (selection == null)
-                instruction = await host.TranscribeAsync(TranscribePurpose.Instruction, wav, ct);
+                instruction = (await TranscribeAsync(TranscribePurpose.Instruction, ct)).Text;
             else
             {
-                try { instruction = await host.TranscribeAsync(TranscribePurpose.Instruction, wav, ct); }
+                try { instruction = (await TranscribeAsync(TranscribePurpose.Instruction, ct)).Text; }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
@@ -178,6 +225,7 @@ public sealed class DictationPipeline(IPipelineHost host)
             {
                 Log.Info("Prompt: instruction was only a filler, refused");
                 _ = answer.ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // observe, discard
+                host.UsageSignal(OutcomeSignal.PromptNoSelection, InteractionMode.Prompt, Reason("fillerOnlyInstruction"));
                 return NoInstruction();
             }
             if (selection == null && BareEditCommand.Matches(instruction))
@@ -186,6 +234,7 @@ public sealed class DictationPipeline(IPipelineHost host)
                 // there is nothing to edit, and the model would invent a text.
                 Log.Info("Prompt: bare edit command without selection, refused");
                 _ = answer.ContinueWith(t => _ = t.Exception, TaskScheduler.Default); // observe, discard
+                host.UsageSignal(OutcomeSignal.PromptNoSelection, InteractionMode.Prompt, Reason("bareEditCommandBlocked"));
                 return NothingSelected();
             }
 
@@ -216,9 +265,12 @@ public sealed class DictationPipeline(IPipelineHost host)
             string transcript = wav.Length == 0 || seconds < 1.0 ? ""
                 : await TranscribeBodyAsync(TranscribePurpose.TemplateBody, ct);
             transcript = transcript.Trim();
-            if (TextCleanup.LooksLikeRefusal(transcript)) transcript = "";
             Log.Info($"Template: transcript {transcript.Length} chars, selection {selection?.Length ?? 0} chars");
-            if (transcript.Length == 0 && !TemplatePrompt.AcceptsEmptyTranscript(selection)) return NoSpeech();
+            if (transcript.Length == 0 && !TemplatePrompt.AcceptsEmptyTranscript(selection))
+            {
+                host.UsageSignal(OutcomeSignal.NoSpeechDetected, InteractionMode.Transcription, NoSpeechDetail("emptyResult", "dictatePrompt", "TEMPLATE"));
+                return NoSpeech();
+            }
 
             // Nothing from Dictate Prompt's stored prompt, the template for new texts or the quick instructions.
             string system = TemplatePrompt.SystemPrompt(template.Instructions);
@@ -238,6 +290,7 @@ public sealed class DictationPipeline(IPipelineHost host)
             string text = Reply(raw, new[] { transcript, selection }, template.Instructions, keepMarkdown: true);
             Log.Info($"Template: transcript {transcript.Length} chars, selection {selection?.Length ?? 0} chars, answer {text.Length} chars in {sw.ElapsedMilliseconds} ms");
             text = ReplyGuards.RequireReply(text, "Das Sprachmodell hat keinen Text geliefert.");
+            host.RememberTemplate(template.DisplayName, selection, transcript, text);
             return Done(text);
         }
 
@@ -249,12 +302,16 @@ public sealed class DictationPipeline(IPipelineHost host)
         {
             var selection = input.Selection;
             progress.Report(UserCopy.Transcribing);
-            string instruction = (await host.TranscribeAsync(TranscribePurpose.Instruction, input.Wav, ct)).Trim();
+            string instruction = (await TranscribeAsync(TranscribePurpose.Instruction, ct)).Text.Trim();
             Log.Info($"Prompt via transcript ({host.TextEngine}): instruction {instruction.Length} chars");
             // "Mhm." is the same as nothing heard: do not send it on, and do not paste.
             if (instruction.Length == 0 || FillerOnlyInstruction.Refuses(instruction))
             {
                 if (instruction.Length > 0) Log.Info("Prompt: instruction was only a filler, refused");
+                if (instruction.Length == 0)
+                    host.UsageSignal(OutcomeSignal.NoSpeechDetected, InteractionMode.Transcription, NoSpeechDetail("emptyResult", "dictatePrompt", "PROMPT"));
+                else
+                    host.UsageSignal(OutcomeSignal.PromptNoSelection, InteractionMode.Prompt, Reason("fillerOnlyInstruction"));
                 return NoInstruction();
             }
             // A mis-transcription ("0", "Oh.", a subtitle timestamp) is no instruction: nothing is sent to the model.
@@ -262,6 +319,7 @@ public sealed class DictationPipeline(IPipelineHost host)
             if (PromptInstructionGuard.IsNotUnderstood(instruction))
             {
                 Log.Warn($"Prompt: transcribed instruction ({instruction.Length} chars) is not an instruction, model not called");
+                host.UsageSignal(OutcomeSignal.PromptNoSelection, InteractionMode.Prompt, Reason("instructionNotUnderstood"));
                 throw new InstructionNotUnderstoodException();
             }
             if (PromptInstructionGuard.Snapped(instruction, host.QuickActions) is { } snapped && snapped != instruction)
@@ -272,6 +330,7 @@ public sealed class DictationPipeline(IPipelineHost host)
             if (selection == null && BareEditCommand.Matches(instruction))
             {
                 Log.Info("Prompt: bare edit command without selection, refused");
+                host.UsageSignal(OutcomeSignal.PromptNoSelection, InteractionMode.Prompt, Reason("bareEditCommandBlocked"));
                 return NothingSelected();
             }
 
@@ -344,10 +403,11 @@ public sealed class DictationPipeline(IPipelineHost host)
         /// The template text is NOT a source: example content in it (a drug, a dose) must still be flagged when
         /// nobody dictated it. Only a template's label words pass (<paramref name="templateInstructions"/>).
         /// A template run keeps its Markdown (<paramref name="keepMarkdown"/>), as on the Mac.
+        /// It is also never shortened by the planning strip, since a note may start with "Plan:".
         /// </summary>
         private string Reply(string raw, string?[]? sources, string? templateInstructions = null, bool keepMarkdown = false)
         {
-            string text = TextCleanup.NormalizeReply(raw);
+            string text = TextCleanup.NormalizeReply(raw, stripPlanning: templateInstructions == null);
             if (!keepMarkdown) text = TextCleanup.StripMarkdown(text);
             if (sources == null || text.Length == 0) return text;
             var unsupported = _unsupported = DictationFidelityCheck.UnsupportedWords(text, sources, templateInstructions);
@@ -358,7 +418,18 @@ public sealed class DictationPipeline(IPipelineHost host)
 
         /// <summary>The transcript a template or quick instruction works on (test mode: a fixed sentence, no recognizer).</summary>
         private async Task<string> TranscribeBodyAsync(TranscribePurpose purpose, CancellationToken ct) =>
-            host.FakeGemini ? "Patient klagt über Kopfschmerzen seit drei Tagen" : await host.TranscribeAsync(purpose, input.Wav, ct);
+            host.FakeGemini ? "Patient klagt über Kopfschmerzen seit drei Tagen" : (await TranscribeAsync(purpose, ct)).Text;
+
+        /// <summary>
+        /// The recording recognized and finished by <see cref="TranscriptChain"/> for the purpose. The context is taken before the
+        /// recognition (engine, punctuation mode); the glossary is read after it, so a term added meanwhile counts.
+        /// </summary>
+        private async Task<TranscriptResult> TranscribeAsync(TranscribePurpose purpose, CancellationToken ct)
+        {
+            var ctx = host.ContextFor(purpose, input.Seconds);
+            var recognized = await host.RecognizeAsync(purpose, input.Wav, ctx, ct);
+            return TranscriptChain.Run(recognized, ctx with { Glossary = host.CurrentGlossary });
+        }
 
         private void ThrowIfLateCopy(string what)
         {

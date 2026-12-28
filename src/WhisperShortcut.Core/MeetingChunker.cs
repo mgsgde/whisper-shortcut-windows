@@ -38,9 +38,26 @@ public sealed record MeetingChunkPolicy(TimeSpan MaxChunk, TimeSpan MinChunk, Ti
 /// <param name="Wav">16-bit mono WAV bytes.</param>
 /// <param name="Silent">No meter window of the chunk ever reached the threshold, so there is nothing to transcribe.</param>
 /// <param name="LoudestWindowDb">RMS level (dBFS) of the chunk's loudest meter window.</param>
-/// <param name="SoftCut">True when the relaxed rule after <see cref="MeetingChunkPolicy.SoftCutAfter"/> ended the piece.</param>
+/// <param name="Reason">Why the chunker ended the piece.</param>
 public sealed record MeetingAudioChunk(int Index, double StartSeconds, double DurationSeconds, byte[] Wav, bool Silent,
-    float LoudestWindowDb = MeetingChunker.FloorDb, bool SoftCut = false);
+    float LoudestWindowDb = MeetingChunker.FloorDb, CutReason Reason = CutReason.Pause)
+{
+    /// <summary>True when the relaxed rule after <see cref="MeetingChunkPolicy.SoftCutAfter"/> ended the piece.</summary>
+    public bool SoftCut => Reason == CutReason.Soft;
+}
+
+/// <summary>Why a chunk ended.</summary>
+public enum CutReason
+{
+    /// <summary>A pause of the policy's silence length.</summary>
+    Pause,
+    /// <summary>The relaxed pause after <see cref="MeetingChunkPolicy.SoftCutAfter"/>.</summary>
+    Soft,
+    /// <summary>The chunk reached the maximum length.</summary>
+    Max,
+    /// <summary>The recording ended (<see cref="MeetingChunker.Flush"/>).</summary>
+    Stop,
+}
 
 /// <summary>
 /// Cuts a continuous 16-bit mono stream into chunks, deterministically by sample count (not wall clock).
@@ -75,7 +92,6 @@ public sealed class MeetingChunker
     private long _totalSamples;
     private int _windowFill;
     private int _silentRun;
-    private bool _softCut;
     private float _chunkLoudestDb = FloorDb;
     private int _nextIndex;
     // 1 dB bins from FloorDb to 0 dBFS over every full window fed: the noise floor without keeping the windows.
@@ -168,9 +184,11 @@ public sealed class MeetingChunker
             _totalSamples += n;
 
             var rotate = false;
+            var reason = CutReason.Pause;
             if (_chunkSamples >= _maxSamples)
             {
                 rotate = true;
+                reason = CutReason.Max;
             }
             else if (_windowFill >= _windowSamples)
             {
@@ -190,14 +208,14 @@ public sealed class MeetingChunker
                 if (pieceSeconds + 1e-9 >= _policy.MinChunk.TotalSeconds && _silentRun >= criterion.DecisionsNeeded)
                 {
                     rotate = true;
-                    _softCut = criterion.IsSoft;
+                    reason = criterion.IsSoft ? CutReason.Soft : CutReason.Pause;
                     if (criterion.IsSoft)
                         Log.Info(FormattableString.Invariant(
                             $"LIVE-DICTATE: soft-cut pieceSec={pieceSeconds:0.0} levelDB={db:0.0} thresholdDB={criterion.ThresholdDb:0.0}"));
                 }
             }
 
-            if (rotate) (done ??= new()).Add(Complete());
+            if (rotate) (done ??= new()).Add(Complete(reason));
         }
         return done ?? (IReadOnlyList<MeetingAudioChunk>)Array.Empty<MeetingAudioChunk>();
     }
@@ -210,7 +228,7 @@ public sealed class MeetingChunker
             ResetChunk();
             return null;
         }
-        return Complete();
+        return Complete(CutReason.Stop);
     }
 
     private void Append(ReadOnlySpan<short> samples)
@@ -223,7 +241,7 @@ public sealed class MeetingChunker
         _windowFill += samples.Length;
     }
 
-    private MeetingAudioChunk Complete()
+    private MeetingAudioChunk Complete(CutReason reason)
     {
         // A partial last window still counts as sound if it is loud.
         if (_windowFill > 0)
@@ -235,7 +253,7 @@ public sealed class MeetingChunker
         // Judged with the threshold at the end: a relative threshold may only have settled after the chunk began.
         var span = _buffer.AsSpan(0, _chunkSamples);
         var chunk = new MeetingAudioChunk(_nextIndex++, CurrentChunkStartSeconds, (double)_chunkSamples / SampleRate,
-            Wav.Encode16(span, SampleRate), _chunkLoudestDb < SilenceThresholdDb, _chunkLoudestDb, _softCut);
+            Wav.Encode16(span, SampleRate), _chunkLoudestDb < SilenceThresholdDb, _chunkLoudestDb, reason);
         ResetChunk();
         return chunk;
     }
@@ -246,7 +264,6 @@ public sealed class MeetingChunker
         _chunkSamples = 0;
         _windowFill = 0;
         _silentRun = 0;
-        _softCut = false;
         _chunkLoudestDb = FloorDb;
     }
 }

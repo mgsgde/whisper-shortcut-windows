@@ -130,14 +130,6 @@ public class LiveQuietSpeechTests
     }
 
     [Fact]
-    public void LoudestWindowDb_reads_the_wav()
-    {
-        var wav = Wav.Encode16(Synth.Concat(Room(1), Tone(0.4, -48), Room(1)), Rate);
-        Assert.InRange(LiveDictation.LoudestWindowDb(wav), -48.5f, -47.5f);
-        Assert.Equal(-160f, LiveDictation.LoudestWindowDb(new byte[] { 1, 2, 3 }));
-    }
-
-    [Fact]
     public async Task The_session_decodes_a_quiet_silent_piece_and_skips_a_really_silent_one()
     {
         var quiet = Wav.Encode16(Synth.Concat(Room(0.5), Tone(1, -50), Room(0.5)), Rate);
@@ -147,8 +139,9 @@ public class LiveQuietSpeechTests
         var s = new LiveDictationSession(
             (wav, _) => { decoded.Add(wav); return Task.FromResult(ReferenceEquals(wav, quiet) ? "Gangbild" : ""); },
             text => { inserted.Add(text); return Task.FromResult(true); });
-        s.Add(still, silent: true);
-        s.Add(quiet, silent: true);
+        // The levels are the chunker's own (MeetingAudioChunk.LoudestWindowDb): room noise and a tone at -50 dB.
+        s.Add(still, silent: true, loudest: -80f);
+        s.Add(quiet, silent: true, loudest: -50f);
         var outcome = await s.FinishAsync(Wav.Encode16(Room(3), Rate));
         Assert.Single(decoded);
         Assert.Same(quiet, decoded[0]);

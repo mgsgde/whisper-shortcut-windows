@@ -85,6 +85,20 @@ public class RunOutcomesTests
         Assert.Equal(action == FollowUp.Retry, p.KeepAudio);
     }
 
+    // Mac #575. On Windows a meeting runs beside dictation (MeetingController): a dictation or Dictate Prompt
+    // started during a meeting is an ordinary take, so its failure goes through the same ForFailure with
+    // FailureContext.Dictation; there is no meeting context that would drop the audio.
+    [Theory]
+    [InlineData(CloudErrorKind.Network)]
+    [InlineData(CloudErrorKind.Timeout)]
+    public void ForFailure_DictationDuringAMeeting_KeepsTheAudioAndOffersRetry(CloudErrorKind kind)
+    {
+        var p = RunOutcomes.ForFailure(new CloudException(kind, "Text"), audioKept: true, FailureContext.Dictation);
+        Assert.Equal(FollowUp.Retry, p.Action);
+        Assert.True(p.KeepAudio);
+        Assert.DoesNotContain(Enum.GetNames<FailureContext>(), n => n.Contains("Meeting"));
+    }
+
     [Theory]
     [InlineData(CloudErrorKind.Network)]
     [InlineData(CloudErrorKind.Timeout)]

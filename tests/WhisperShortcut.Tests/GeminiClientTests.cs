@@ -591,6 +591,8 @@ public class GeminiClientTests
         var s = Settings.Load(path, new PlainSecretProtector());
         s.ApiKey = "from-settings";
         s.DictateSystemPrompt = "Nur das Gesprochene.";
+        // 3.5 Transcribe (the default) sends no prompt; this test is about the prompt path.
+        s.Dictate = s.Dictate with { Gemini = "gemini-3.1-flash-lite" };
         var h = new FakeHandler();
         h.Responses.Enqueue((HttpStatusCode.OK, Answer));
         var c = new GeminiClient(s, new HttpClient(h)) { RetryDelay = TimeSpan.Zero, RetryInfoBuffer = TimeSpan.Zero };

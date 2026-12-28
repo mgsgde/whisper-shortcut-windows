@@ -9,6 +9,7 @@ ActiveScreenshotHotkey = ""
 ApiKey = ""
 AutoPaste = True
 AutoUpdateCheck = True
+CapsLockDictation = False
 Chat = ModelSelection { Engine = Gemini, Gemini = gemini-3.8-flash, OpenAi = gpt-6-sol }
 ChatCloseOnFocusLoss = True
 ChatHotkey = "Alt+6"
@@ -17,12 +18,14 @@ ChatSystemPrompt = ""
 ChatWebSearch = True
 ClipboardAfterPaste = RestorePrevious
 ConfiguredMeetingSpeechEngine = Gemini
-Dictate = ModelSelection { Engine = Gemini, Gemini = gemini-3.1-flash-lite, OpenAi = gpt-transcribe }
+Dictate = ModelSelection { Engine = Gemini, Gemini = gemini-3.5-transcribe, OpenAi = gpt-transcribe }
 DictateHotkey = "Alt+6"
 DictateHotkeyEnabled = True
 DictateMode = Dictate
 DictatePromptTemplate = ""
 DictateSystemPrompt = ""
+DictationOnlyMode = False
+DictationOnlySnapshot = null
 EffectiveChat = (Gemini, gemini-3.8-flash)
 EffectiveMeetingSpeechEngine = Gemini
 EffectiveMeetingTextEngine = Gemini
@@ -43,7 +46,7 @@ MeetingSafeguardMinutes = 90
 MeetingSpeechEngineExplicit = False
 MeetingSummary = True
 MeetingText = ModelSelection { Engine = Gemini, Gemini = gemini-3.5-flash-lite, OpenAi = gpt-6-sol }
-MeetingTranscription = ModelSelection { Engine = Gemini, Gemini = gemini-3.1-flash-lite, OpenAi = gpt-transcribe }
+MeetingTranscription = ModelSelection { Engine = Gemini, Gemini = gemini-3.5-transcribe, OpenAi = gpt-transcribe }
 Microphone = ""
 MoveOfferDismissed = []
 OfflineLlmId = ""
@@ -69,6 +72,8 @@ ReadAloudVoiceOpenAi = "alloy"
 ReadAloudVoiceSystem = ""
 RestoreClipboard = True
 RightCtrlDictation = True
+SaveUsageData = False
+SaveUsageDataTourDefaultApplied = False
 ScreenshotHotkey = ""
 ScreenshotHotkeyEnabled = True
 SendScreenshots = True

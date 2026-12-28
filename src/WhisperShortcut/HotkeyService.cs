@@ -58,6 +58,8 @@ internal readonly record struct Hotkey(uint Modifiers, Keys Key)
 /// on 2026-10-17 the mask was sent from WM_HOTKEY, i.e. after the system had already processed the press.</item>
 /// <item>Right Ctrl alone (the Mac's Fn key) feeds <see cref="Core.RightCtrlDictationToggle"/>; it is never swallowed,
 /// so Ctrl+C with the right Ctrl keeps working.</item>
+/// <item>Caps Lock alone (optional, off by default) feeds the same toggle. It is swallowed while the setting is on, so it
+/// does not toggle capitals; Shift+Caps Lock passes through and still does.</item>
 /// </list>
 /// The hook callback only decides and posts; the actions run from the message loop, because Windows silently drops
 /// a low-level hook that takes longer than LowLevelHooksTimeout.
@@ -72,10 +74,12 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
     private readonly Dictionary<Hotkey, int> _ids = new();
     private readonly Dictionary<Keys, Action> _altDigits = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _posted = new();
-    private readonly LowLevelKeyboardProc _hookProc; // held so the GC keeps the delegate Windows calls
+    private readonly LowLevelHookProc _hookProc; // held so the GC keeps the delegate Windows calls
     private IntPtr _hook;
     private Core.RightCtrlDictationToggle? _rightCtrl;
     private bool _rightCtrlDown;
+    private Core.RightCtrlDictationToggle? _capsLock;
+    private bool _capsLockDown;
     private Keys _heldAltDigit = Keys.None;
     private int _nextId = 1;
 
@@ -126,6 +130,15 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
         return true;
     }
 
+    /// <summary>Caps Lock alone drives <paramref name="toggle"/> until the next <see cref="UnregisterAll"/>.</summary>
+    public bool RegisterCapsLock(Core.RightCtrlDictationToggle toggle)
+    {
+        if (_hook == IntPtr.Zero && !InstallHook()) return false;
+        _capsLock = toggle;
+        Core.Log.Info("Hotkey registered: CapsLock (keyboard hook)");
+        return true;
+    }
+
     /// <summary>Removes one hotkey (Esc after a recording); no-op when it is not registered.</summary>
     public void Unregister(Hotkey hotkey)
     {
@@ -143,13 +156,14 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
 
     public void UnregisterAll()
     {
-        var count = _handlers.Count + _altDigits.Count + (_rightCtrl != null ? 1 : 0);
+        var count = _handlers.Count + _altDigits.Count + (_rightCtrl != null ? 1 : 0) + (_capsLock != null ? 1 : 0);
         foreach (var id in _handlers.Keys) UnregisterHotKey(Handle, id);
         if (count > 0) Core.Log.Info($"Hotkeys unregistered ({count})");
         _handlers.Clear();
         _ids.Clear();
         _altDigits.Clear();
         _rightCtrl = null;
+        _capsLock = null;
     }
 
     private static bool IsAltDigit(Hotkey hotkey) => hotkey.Modifiers == MOD_ALT && hotkey.Key is >= Keys.D0 and <= Keys.D9;
@@ -164,6 +178,7 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
             return false;
         }
         _rightCtrlDown = false;
+        _capsLockDown = false;
         _heldAltDigit = Keys.None;
         return true;
     }
@@ -191,6 +206,22 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
     private bool Swallow(KBDLLHOOKSTRUCT k, bool down)
     {
         bool injected = (k.flags & LLKHF_INJECTED) != 0;
+        if (k.vkCode == VK_CAPITAL)
+        {
+            if (_capsLock == null || injected) return false; // normal Caps Lock
+            if (down)
+            {
+                if (_capsLockDown) return true; // key repeat
+                if (KeyboardInput.IsDown(VK_SHIFT)) return false; // Shift+Caps Lock keeps toggling capitals
+                _capsLockDown = true;
+                Post(() => _capsLock?.KeyDown());
+                return true;
+            }
+            if (!_capsLockDown) return false; // the up of a Shift+Caps Lock we passed through
+            _capsLockDown = false;
+            Post(() => _capsLock?.KeyUp());
+            return true;
+        }
         if (k.vkCode == VK_RCONTROL)
         {
             // Our own Ctrl+V/Ctrl+C use VK_CONTROL (left), so an injected right Ctrl is someone else's; ignore it.
@@ -209,7 +240,7 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
         }
         // A regular key while right Ctrl is held: it was a modifier (Ctrl+C), not a dictation press.
         // Modifiers do not count (Mac: keyDown events only, not flagsChanged).
-        if (down && _rightCtrlDown && !injected && !IsModifierKey(k.vkCode)) Post(() => _rightCtrl?.OtherKeyDown());
+        if (down && _rightCtrlDown && !injected && !KeyboardInput.IsModifier(k.vkCode)) Post(() => _rightCtrl?.OtherKeyDown());
 
         var key = (Keys)k.vkCode;
         if (key is < Keys.D0 or > Keys.D9) return false;
@@ -233,25 +264,13 @@ internal sealed class HotkeyService : NativeWindow, IDisposable
     /// </summary>
     private static bool OnlyAltHeld(KBDLLHOOKSTRUCT k) =>
         (k.flags & LLKHF_ALTDOWN) != 0
-        && !IsDown(VK_CONTROL) && !IsDown(VK_SHIFT) && !IsDown(VK_LWIN) && !IsDown(VK_RWIN);
-
-    private static bool IsDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
-
-    private static bool IsModifierKey(uint vk) => vk is VK_SHIFT or VK_CONTROL or VK_MENU or VK_LWIN or VK_RWIN
-        or VK_LSHIFT or VK_RSHIFT or VK_LCONTROL or VK_RCONTROL or VK_LMENU or VK_RMENU;
+        && !KeyboardInput.IsDown(VK_CONTROL) && !KeyboardInput.IsDown(VK_SHIFT) && !KeyboardInput.IsDown(VK_LWIN) && !KeyboardInput.IsDown(VK_RWIN);
 
     /// <summary>Taps vkE8 while Alt is still down, so the Alt release that follows does not open the focused app's menu.</summary>
     private static void MaskAltRelease()
     {
-        var inputs = new[] { MaskKey(up: false), MaskKey(up: true) };
-        SendInput((uint)inputs.Length, inputs, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>());
+        KeyboardInput.Send(new[] { KeyboardInput.MaskKey(up: false, MaskSignature), KeyboardInput.MaskKey(up: true, MaskSignature) }, "Alt mask");
     }
-
-    private static INPUT MaskKey(bool up) => new()
-    {
-        type = INPUT_KEYBOARD,
-        U = new InputUnion { ki = new KEYBDINPUT { wVk = VK_MENU_MASK, dwFlags = up ? KEYEVENTF_KEYUP : 0, dwExtraInfo = MaskSignature } },
-    };
 
     private int _holdDepth;
     private readonly List<Action> _held = new();

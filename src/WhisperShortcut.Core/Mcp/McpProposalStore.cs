@@ -63,7 +63,7 @@ public sealed class McpProposalStore
     public const int MaxResolved = 100;
 
     private readonly object _gate = new();
-    private readonly string _path;
+    private readonly string? _path;
     private readonly List<McpProposal> _all; // oldest first
 
     /// <summary>Default location: mcp-proposals.jsonl in <see cref="AppData.SettingsFolder"/>.</summary>
@@ -74,6 +74,13 @@ public sealed class McpProposalStore
     {
         _path = path;
         _all = McpJsonl.Load<McpProposal>(path, McpChangeLog.Json, p => !string.IsNullOrEmpty(p.Id));
+    }
+
+    /// <summary>In memory only: the chat's proposals live as long as their card.</summary>
+    public McpProposalStore()
+    {
+        _path = null;
+        _all = new List<McpProposal>();
     }
 
     /// <summary>Set after construction (the applier needs the catalog, which needs the settings).</summary>
@@ -243,6 +250,7 @@ public sealed class McpProposalStore
 
     private void Persist()
     {
+        if (_path == null) return;
         try { McpJsonl.Save(_path, _all, McpChangeLog.Json); }
         catch (Exception ex) { Log.Error("mcp-proposals.jsonl could not be saved", ex); }
     }
