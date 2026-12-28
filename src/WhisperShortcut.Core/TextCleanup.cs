@@ -94,10 +94,12 @@ public static class TextCleanup
     /// plus the anchored "here is the transcription:" preamble strip, but none of the transcript leak
     /// heuristics (literal prompt prefixes and suffixes), which would cut real answers.
     /// Port of the Mac's PromptReplyCleanup.normalize after LeakedThoughtStrip.
+    /// Templates pass <paramref name="stripPlanning"/> false: their reply is never shortened by the planning strip.
     /// </summary>
-    public static string NormalizeReply(string? text)
+    public static string NormalizeReply(string? text, bool stripPlanning = true)
     {
-        var normalized = NormalizeWhitespace(StripLeakedThought(StripLeakedPlanning(text ?? "")));
+        var visible = stripPlanning ? StripLeakedPlanning(text ?? "") : text ?? "";
+        var normalized = NormalizeWhitespace(StripLeakedThought(visible));
         return normalized.Length == 0 ? "" : StripPreamble(normalized).Trim();
     }
 
@@ -185,7 +187,8 @@ public static class TextCleanup
 
     /// <summary>
     /// Drops separate leaked planning parts: the first part looks like planning and a later part
-    /// does not. Needs the part boundaries, so Gemini's ExtractText calls it; the single-string
+    /// does not. Parts that are only "Plan:" / "Details:" headings are a real answer and are kept.
+    /// Needs the part boundaries, so Gemini's ExtractText calls it; the single-string
     /// branches run later in <see cref="NormalizeReply"/> for every provider.
     /// </summary>
     public static string DropLeakedPlanningParts(IReadOnlyList<string> parts)
@@ -198,7 +201,7 @@ public static class TextCleanup
             {
                 if (!LooksLikePlanning(parts[i])) { start = i; break; }
             }
-            if (start < 0) return joined;
+            if (start < 0 || !parts.Take(start).Any(HasHeaderBeyondPlanAndDetails)) return joined;
             var kept = string.Concat(parts.Skip(start));
             LogPlanningDrop(joined, kept, parts.Count);
             return kept;
@@ -208,8 +211,8 @@ public static class TextCleanup
 
     /// <summary>
     /// Drops a leaked planning block from one string: a plan glued to the answer is cut at the glue
-    /// point, a plan ahead of a blank line is dropped paragraph-wise. Text that cannot be separated
-    /// is returned unchanged.
+    /// point, a plan ahead of a blank line is dropped paragraph-wise. Text that cannot be separated,
+    /// or whose notes are only "Plan:" / "Details:" headings, is returned unchanged.
     /// </summary>
     public static string StripLeakedPlanning(string text) => StripLeakedPlanning(text, 1);
 
@@ -241,8 +244,10 @@ public static class TextCleanup
             break;
         }
         var notes = text[..notesEnd];
+        // "Plan:" and "Details:" are also German headings: on their own they never cost text.
+        if (!HasHeaderBeyondPlanAndDetails(notes)) return text;
         var certain = IsCertainPlanning(notes);
-        // Not certain = one label, or only "Plan:" / "Details:": a paragraph of its own is then kept.
+        // Not certain = one label: a paragraph of its own is then kept.
         if ((GluedAnswerStart(notes, certain) ?? (certain ? nextParagraph : null)) is not int cut) return text;
         var answer = text[cut..];
         LogPlanningDrop(text, answer, parts);
@@ -253,15 +258,22 @@ public static class TextCleanup
 
     /// <summary>
     /// Stricter than the Mac, because the answer replaces the selection and a doctor's note also starts with "Plan: MRT ...".
-    /// Certain: the notes start with "The user ...", or have two header lines, not only the German words Plan and Details.
+    /// Certain: the notes start with "The user ...", or have two header lines, not only the German words Plan and Details
+    /// (<see cref="HasHeaderBeyondPlanAndDetails"/>).
     /// </summary>
     private static bool IsCertainPlanning(string notes)
     {
         if (notes.TrimStart().StartsWith("The user ", StringComparison.Ordinal)) return true;
-        var headers = notes.Split('\n').Select(l => l.Trim()).Where(IsPlanningHeaderLine).ToList();
-        return headers.Count >= 2 && headers.Any(h => !h.StartsWith("Plan:", StringComparison.OrdinalIgnoreCase)
-            && !h.StartsWith("Details:", StringComparison.OrdinalIgnoreCase));
+        return PlanningHeaderLines(notes).Count() >= 2 && HasHeaderBeyondPlanAndDetails(notes);
     }
+
+    /// <summary>True when a header line is "The user ..." or a label other than "Plan:" and "Details:".</summary>
+    private static bool HasHeaderBeyondPlanAndDetails(string text) =>
+        PlanningHeaderLines(text).Any(h => !h.StartsWith("Plan:", StringComparison.OrdinalIgnoreCase)
+            && !h.StartsWith("Details:", StringComparison.OrdinalIgnoreCase));
+
+    private static IEnumerable<string> PlanningHeaderLines(string text) =>
+        text.Split('\n').Select(l => l.Trim()).Where(IsPlanningHeaderLine);
 
     private static bool IsPlanningHeaderLine(string trimmedLine) =>
         trimmedLine.StartsWith("The user ", StringComparison.Ordinal) || IsPlanningLabelLine(trimmedLine);

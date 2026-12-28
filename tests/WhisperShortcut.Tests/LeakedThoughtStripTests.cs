@@ -188,7 +188,42 @@ public class LeakedThoughtStripTests
     {
         Assert.Equal("Hello Anna, thanks",
             TextCleanup.StripLeakedPlanning(["Task: rewrite the email politely.Hello Anna, thanks"]));
-        Assert.Equal("Results follow", TextCleanup.StripLeakedPlanning(["Plan: list 2025.Results follow"]));
+    }
+
+    [Theory]
+    [InlineData("Plan: list 2025.Results follow")]
+    [InlineData("Plan: MRT der LWS.Kontrolle in zwei Wochen")]
+    public void APlanHeadingWithAGluePointStaysWhole(string answer)
+    {
+        Assert.Equal(answer, TextCleanup.StripLeakedPlanning([answer]));
+        Assert.Equal(answer, TextCleanup.NormalizeReply(answer));
+    }
+
+    [Fact]
+    public void SeparatePartsWithOnlyPlanAndDetailsHeadingsStayWhole()
+    {
+        var json = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Plan: Kontrolle in zwei Wochen.\\n\\n\"},{\"text\":\"Medikation: Ibuprofen\"}]}}]}";
+        var whole = "Plan: Kontrolle in zwei Wochen.\n\nMedikation: Ibuprofen";
+        Assert.Equal(whole, GeminiClient.ExtractText(json));
+        Assert.Equal(whole, TextCleanup.NormalizeReply(GeminiClient.ExtractText(json)));
+    }
+
+    [Fact]
+    public void ASeparateTaskPartIsStillDropped() =>
+        Assert.Equal("Hallo Mark", TextCleanup.DropLeakedPlanningParts(["Task: greet.", "Hallo Mark"]));
+
+    [Fact]
+    public void ExtractTextWithoutThePlanningDropKeepsEveryPart()
+    {
+        var json = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"The user wants a note.\\n\"},{\"text\":\"Hallo Mark\"}]}}]}";
+        Assert.Equal("The user wants a note.\nHallo Mark", GeminiClient.ExtractText(json, dropPlanning: false));
+    }
+
+    [Fact]
+    public void NormalizeReplyWithoutThePlanningStripStillDropsThoughtBlocks()
+    {
+        var note = "The user wants a note.\nPlan: x\n\nMedikation: y";
+        Assert.Equal(note, TextCleanup.NormalizeReply("start_thought check end_thought\n" + note, stripPlanning: false));
     }
 
     [Fact]
