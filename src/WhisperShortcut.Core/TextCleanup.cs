@@ -86,16 +86,20 @@ public static class TextCleanup
     }
 
     /// <summary>
-    /// Cleanup for Dictate Prompt, quick action and template replies: a leaked
-    /// <c>start_thought</c> … <c>end_thought</c> block is removed first (Mac #443,
+    /// Cleanup for Dictate Prompt, quick action and template replies: a leaked English planning
+    /// block (<see cref="StripLeakedPlanning(string)"/>, Mac #576 R243) is dropped first for every
+    /// provider (Gemini, OpenAI, on this PC), then a leaked
+    /// <c>start_thought</c> … <c>end_thought</c> block is removed (Mac #443,
     /// <see cref="StripLeakedThought"/>), then the same whitespace steps as <see cref="Normalize"/>
     /// plus the anchored "here is the transcription:" preamble strip, but none of the transcript leak
     /// heuristics (literal prompt prefixes and suffixes), which would cut real answers.
     /// Port of the Mac's PromptReplyCleanup.normalize after LeakedThoughtStrip.
+    /// Templates pass <paramref name="stripPlanning"/> false: their reply is never shortened by the planning strip.
     /// </summary>
-    public static string NormalizeReply(string? text)
+    public static string NormalizeReply(string? text, bool stripPlanning = true)
     {
-        var normalized = NormalizeWhitespace(StripLeakedThought(text));
+        var visible = stripPlanning ? StripLeakedPlanning(text ?? "") : text ?? "";
+        var normalized = NormalizeWhitespace(StripLeakedThought(visible));
         return normalized.Length == 0 ? "" : StripPreamble(normalized).Trim();
     }
 
@@ -182,11 +186,12 @@ public static class TextCleanup
     }
 
     /// <summary>
-    /// Drops a leaked planning block from non-thought text parts, in order.
-    /// Separate planning parts are dropped whole. A plan glued to the answer is cut at the glue
-    /// point. Text that cannot be separated is returned unchanged. Port of LeakedPlanningStrip.strip (Mac #457).
+    /// Drops separate leaked planning parts: the first part looks like planning and a later part
+    /// does not. Parts that are only "Plan:" / "Details:" headings are a real answer and are kept.
+    /// Needs the part boundaries, so Gemini's ExtractText calls it; the single-string
+    /// branches run later in <see cref="NormalizeReply"/> for every provider.
     /// </summary>
-    public static string StripLeakedPlanning(IReadOnlyList<string> parts)
+    public static string DropLeakedPlanningParts(IReadOnlyList<string> parts)
     {
         var joined = string.Concat(parts);
         if (parts.Count >= 2 && LooksLikePlanning(parts[0]))
@@ -196,16 +201,82 @@ public static class TextCleanup
             {
                 if (!LooksLikePlanning(parts[i])) { start = i; break; }
             }
-            if (start < 0) return joined;
+            if (start < 0 || !parts.Take(start).Any(HasHeaderBeyondPlanAndDetails)) return joined;
             var kept = string.Concat(parts.Skip(start));
             LogPlanningDrop(joined, kept, parts.Count);
             return kept;
         }
-        if (!LooksLikePlanning(joined) || GluedAnswerStart(joined) is not int cut) return joined;
-        var answer = joined[cut..];
-        LogPlanningDrop(joined, answer, parts.Count);
+        return joined;
+    }
+
+    /// <summary>
+    /// Drops a leaked planning block from one string: a plan glued to the answer is cut at the glue
+    /// point, a plan ahead of a blank line is dropped paragraph-wise. Text that cannot be separated,
+    /// or whose notes are only "Plan:" / "Details:" headings, is returned unchanged.
+    /// </summary>
+    public static string StripLeakedPlanning(string text) => StripLeakedPlanning(text, 1);
+
+    /// <summary>
+    /// Port of LeakedPlanningStrip.strip (Mac #457, #538, #576 R243). Production splits it:
+    /// <see cref="DropLeakedPlanningParts"/> in GeminiClient.ExtractText,
+    /// <see cref="StripLeakedPlanning(string)"/> in <see cref="NormalizeReply"/>.
+    /// </summary>
+    public static string StripLeakedPlanning(IReadOnlyList<string> parts)
+    {
+        if (parts.Count >= 2 && LooksLikePlanning(parts[0])) return DropLeakedPlanningParts(parts);
+        return StripLeakedPlanning(string.Concat(parts), parts.Count);
+    }
+
+    private static string StripLeakedPlanning(string text, int parts)
+    {
+        if (!LooksLikePlanning(text)) return text;
+        // The notes are the leading paragraphs that start with a planning header. Nothing after them is searched for a
+        // glue point: "Termin:Montag" there belongs to the answer.
+        var notesEnd = text.Length;
+        int? nextParagraph = null;
+        var from = text.Length - text.TrimStart().Length;
+        while (BlankLine.Match(text, from) is { Success: true } gap)
+        {
+            from = gap.Index + gap.Length;
+            if (from < text.Length && LooksLikePlanning(text[from..])) continue;
+            notesEnd = gap.Index;
+            if (from < text.Length) nextParagraph = from;
+            break;
+        }
+        var notes = text[..notesEnd];
+        // "Plan:" and "Details:" are also German headings: on their own they never cost text.
+        if (!HasHeaderBeyondPlanAndDetails(notes)) return text;
+        var certain = IsCertainPlanning(notes);
+        // Not certain = one label: a paragraph of its own is then kept.
+        if ((GluedAnswerStart(notes, certain) ?? (certain ? nextParagraph : null)) is not int cut) return text;
+        var answer = text[cut..];
+        LogPlanningDrop(text, answer, parts);
         return answer;
     }
+
+    private static readonly Regex BlankLine = new(@"\r?\n[ \t]*\r?\n\s*", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Stricter than the Mac, because the answer replaces the selection and a doctor's note also starts with "Plan: MRT ...".
+    /// Certain: the notes start with "The user ...", or have two header lines, not only the German words Plan and Details
+    /// (<see cref="HasHeaderBeyondPlanAndDetails"/>).
+    /// </summary>
+    private static bool IsCertainPlanning(string notes)
+    {
+        if (notes.TrimStart().StartsWith("The user ", StringComparison.Ordinal)) return true;
+        return PlanningHeaderLines(notes).Count() >= 2 && HasHeaderBeyondPlanAndDetails(notes);
+    }
+
+    /// <summary>True when a header line is "The user ..." or a label other than "Plan:" and "Details:".</summary>
+    private static bool HasHeaderBeyondPlanAndDetails(string text) =>
+        PlanningHeaderLines(text).Any(h => !h.StartsWith("Plan:", StringComparison.OrdinalIgnoreCase)
+            && !h.StartsWith("Details:", StringComparison.OrdinalIgnoreCase));
+
+    private static IEnumerable<string> PlanningHeaderLines(string text) =>
+        text.Split('\n').Select(l => l.Trim()).Where(IsPlanningHeaderLine);
+
+    private static bool IsPlanningHeaderLine(string trimmedLine) =>
+        trimmedLine.StartsWith("The user ", StringComparison.Ordinal) || IsPlanningLabelLine(trimmedLine);
 
     private static bool IsPlanningLabelLine(string trimmedLine)
     {
@@ -231,57 +302,26 @@ public static class TextCleanup
     }
 
     /// <summary>
-    /// Start of the last planning header line: a known label line, or the first non-empty line
-    /// when it starts with "The user ".
-    /// </summary>
-    private static int? LastPlanningLineStart(string text)
-    {
-        int? anchor = null;
-        var isFirstNonEmpty = true;
-        var lineStart = 0;
-        while (true)
-        {
-            var lineEnd = text.IndexOf('\n', lineStart);
-            if (lineEnd < 0) lineEnd = text.Length;
-            var trimmed = text[lineStart..lineEnd].Trim();
-            if (trimmed.Length > 0)
-            {
-                if (IsPlanningLabelLine(trimmed)
-                    || (isFirstNonEmpty && trimmed.StartsWith("The user ", StringComparison.Ordinal)))
-                    anchor = lineStart;
-                isFirstNonEmpty = false;
-            }
-            if (lineEnd == text.Length) break;
-            lineStart = lineEnd + 1;
-        }
-        return anchor;
-    }
-
-    /// <summary>
     /// Index of the uppercase letter that starts the answer, where punctuation is glued to it. The word before
     /// the punctuation must be at least 3 characters and end in a lowercase letter or digit, so "U.S.",
     /// "Dr.Meyer" and similar abbreviations never cut a real answer (Mac #538).
     /// </summary>
-    private static int? GluedAnswerStart(string text)
+    private static int? GluedAnswerStart(string notes, bool certain)
     {
-        var anchor = LastPlanningLineStart(text);
-        if (anchor is not int index) return null;
-        while (index < text.Length - 1)
-        {
-            if (GluePunctuation.Contains(text[index]) && char.IsUpper(text[index + 1])
-                && IsGlueWord(text, anchor: (int)anchor, punctuation: index))
-                return index + 1;
-            index++;
-        }
+        // The first glue point: a later one could sit inside the answer. ":" and ")" are too common in real text
+        // ("Termin:Montag") to count without certain planning notes.
+        var punctuation = certain ? GluePunctuation : ".!?";
+        for (var i = 0; i < notes.Length - 1; i++)
+            if (punctuation.Contains(notes[i]) && char.IsUpper(notes[i + 1]) && IsGlueWord(notes, i)) return i + 1;
         return null;
     }
 
-    private static bool IsGlueWord(string text, int anchor, int punctuation)
+    private static bool IsGlueWord(string text, int punctuation)
     {
         var count = 0;
         var cursor = punctuation;
         char? last = null;
-        while (cursor > anchor)
+        while (cursor > 0)
         {
             var c = text[cursor - 1];
             if (!char.IsLetterOrDigit(c)) break;

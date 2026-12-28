@@ -260,7 +260,9 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
         var body = image == null
             ? BuildCompleteBodyUtf8(systemPrompt, userText)
             : await Task.Run(() => BuildCompleteBodyUtf8(systemPrompt, userText, image), ct).ConfigureAwait(false);
-        return await SendAsync(model, body, ct, rejectTruncated: true).ConfigureAwait(false);
+        // A template's reply is never shortened: no planning drop.
+        return await SendAsync(model, body, ct, extract: text => ExtractText(text, rejectTruncated: true, dropPlanning: false))
+            .ConfigureAwait(false);
     }
 
     internal static string BuildCompleteBody(string systemPrompt, string userText, ScreenshotImage? image = null) =>
@@ -524,14 +526,17 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
     public static TimeSpan? ParseRetryInfo(string body) => CloudApi.ParseRetryInfo(body);
 
     /// <summary>
-    /// Visible text of candidates[0]: thought parts skipped, then a leaked English planning block
-    /// dropped (<see cref="TextCleanup.StripLeakedPlanning"/>, Mac #457).
+    /// Visible text of candidates[0]: thought parts skipped, then separate planning parts dropped
+    /// (<see cref="TextCleanup.DropLeakedPlanningParts"/>, Mac #457). A plan glued to the answer or
+    /// ahead of a blank line is cut later by <see cref="TextCleanup.NormalizeReply"/>, once for every
+    /// provider, so Gemini is not stripped twice.
+    /// With <paramref name="dropPlanning"/> false (templates) the visible parts are only concatenated.
     /// With <paramref name="rejectTruncated"/> a MAX_TOKENS finish throws, so a cut-off rewrite is
     /// never pasted over the selection. A leaked <c>start_thought</c> marker inside a visible part
     /// is removed later by <see cref="TextCleanup.NormalizeReply"/>.
     /// A 200 that is not this shape throws <see cref="CloudErrorKind.Malformed"/> instead of looking like silence.
     /// </summary>
-    internal static string ExtractText(string responseJson, bool rejectTruncated = false)
+    internal static string ExtractText(string responseJson, bool rejectTruncated = false, bool dropPlanning = true)
     {
         try
         {
@@ -559,7 +564,7 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
                     texts.Add(text);
             }
             if (texts.Count == 0) throw MalformedResponse("Gemini");
-            return TextCleanup.StripLeakedPlanning(texts);
+            return dropPlanning ? TextCleanup.DropLeakedPlanningParts(texts) : string.Concat(texts);
         }
         catch (JsonException)
         {

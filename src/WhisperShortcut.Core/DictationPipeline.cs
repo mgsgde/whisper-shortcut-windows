@@ -403,10 +403,11 @@ public sealed class DictationPipeline(IPipelineHost host)
         /// The template text is NOT a source: example content in it (a drug, a dose) must still be flagged when
         /// nobody dictated it. Only a template's label words pass (<paramref name="templateInstructions"/>).
         /// A template run keeps its Markdown (<paramref name="keepMarkdown"/>), as on the Mac.
+        /// It is also never shortened by the planning strip, since a note may start with "Plan:".
         /// </summary>
         private string Reply(string raw, string?[]? sources, string? templateInstructions = null, bool keepMarkdown = false)
         {
-            string text = TextCleanup.NormalizeReply(raw);
+            string text = TextCleanup.NormalizeReply(raw, stripPlanning: templateInstructions == null);
             if (!keepMarkdown) text = TextCleanup.StripMarkdown(text);
             if (sources == null || text.Length == 0) return text;
             var unsupported = _unsupported = DictationFidelityCheck.UnsupportedWords(text, sources, templateInstructions);

@@ -191,6 +191,18 @@ public class DictationPipelineTests
     }
 
     [Fact]
+    public async Task Template_ReplyIsNeverShortenedByThePlanningStrip()
+    {
+        const string note = "Plan: Kontrolle in zwei Wochen, Labor.\nTask: Labor\n\nMedikation: Ibuprofen";
+        var host = new FakeHost { Transcript = (_, _) => "Kontrolle in zwei Wochen" };
+        host.Text.Reply = note;
+        var t = new DictationTemplate { Name = "Befund", Instructions = "Formatiere." };
+        var r = await Run(host, Input(RecordingKindName.Template, template: t));
+        Assert.Null(r.Stop);
+        Assert.Equal(note, r.Text);
+    }
+
+    [Fact]
     public async Task QuickAction_WithNothingToApplyItTo_StopsWithErrorSound()
     {
         var host = new FakeHost { Transcript = (_, _) => "" };
