@@ -112,7 +112,7 @@ public class SettingDescriptorTests
         "dictation.transcription_model",
         "dictation.openai_transcription_model",
         "dictation.punctuation",
-        "dictation.mode",
+        "dictation.mode", "dictation.cleanup",
         "dictation.language",
         "dictation.temperature",
         "dictation.thinking",

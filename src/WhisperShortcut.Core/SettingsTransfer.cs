@@ -36,6 +36,7 @@ public static class SettingsTransfer
     [
         "speechEngine", "textEngine", "transcriptionModel", "openAiTranscriptionModel", "promptModel", "openAiPromptModel",
         "transcriptionLanguage", "transcriptionTemperature", "transcriptionThinking", "punctuationMode", "dictateMode",
+        "dictateCleanupEnabled",
         "dictateSystemPrompt", "promptModeSystemPrompt", "dictatePromptTemplate", "readAloudModel", "readAloudVoiceGemini",
         "readAloudVoiceOpenAi", "readAloudSpeed", "readAloudSmartRewrite", "sendScreenshots", "meetingAudioMode", "meetingSummary",
         "quickActions", "autoPaste", "sounds", "restoreClipboard", "clipboardAfterPaste",

@@ -43,5 +43,25 @@ internal sealed partial class TrayApp
 
         public void UsageSignal(Core.OutcomeSignal kind, string mode, IReadOnlyDictionary<string, string>? detail = null) =>
             app._usage.LogSignal(kind, mode, detail);
+
+        public bool DictationCleanupEnabled => app._settings.EffectiveDictateCleanup;
+        public Core.Engine DictationSpeechEngine => app.SpeechEngineFor(Core.TranscribePurpose.Dictation);
+
+        /// <summary>The cleanup clients answer with a fixed model at the lowest thinking level; same key as the speech engine.</summary>
+        public Core.ITextProvider? CleanupProvider(Core.Engine engine, string model)
+        {
+            if (app._settings.MissingKeyProvider(engine) != null) return null;
+            return engine switch
+            {
+                Core.Engine.Gemini => _geminiCleanup ??= new Core.GeminiClient(() => app._settings.ApiKey, () => app._settings.Dictate.Gemini,
+                    () => Core.DictationCleanup.GeminiModel) { TextThinkingLevel = "minimal" },
+                Core.Engine.OpenAI => _openAiCleanup ??= new Core.OpenAiClient(() => app._settings.OpenAiKey, () => app._settings.Dictate.OpenAi,
+                    () => Core.DictationCleanup.OpenAiModel) { TextReasoningEffort = "none" },
+                _ => null,
+            };
+        }
+
+        private Core.GeminiClient? _geminiCleanup;
+        private Core.OpenAiClient? _openAiCleanup;
     }
 }

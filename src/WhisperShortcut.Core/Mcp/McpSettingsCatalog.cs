@@ -51,9 +51,13 @@ public sealed class McpSetting
     /// <summary>Sets the value on Settings (or the host); the caller saves.</summary>
     public required Action<JsonNode?> Write { get; init; }
 
+    /// <summary>English reason the setting cannot be changed right now (null = it can); a write is refused with it.</summary>
+    public Func<string?>? UnavailableReason { get; init; }
+
     /// <summary>Null = the value is acceptable; otherwise an English message.</summary>
     public string? Validate(JsonNode? value)
     {
+        if (UnavailableReason?.Invoke() is { } why) return why;
         switch (Type)
         {
             case McpSettingType.Bool:
@@ -309,6 +313,17 @@ public static class McpSettingsCatalog
                 Read = () => JsonValue.Create(TranscriptionTuning.NormalizeThinking(settings.TranscriptionThinking)),
                 Options = () => TranscriptionTuning.ThinkingLevels.Select(t => new McpSettingOption(t.Value, t.Label, true, null)).ToList(),
                 Write = v => settings.TranscriptionThinking = TranscriptionTuning.NormalizeThinking(Text(v)),
+            },
+            new()
+            {
+                Id = Row("dictateCleanupEnabled").McpId!, Title = Row("dictateCleanupEnabled").ReportTitle!, Category = "models", Type = McpSettingType.Bool,
+                ProposalOnly = true,
+                Description = "Clean Up Dictation: after a Dictate recording is transcribed, a second, fast text model of the same provider (Gemini 3.5 Flash-Lite or GPT-5.4 mini) removes filler words and self-corrections and turns spoken punctuation into marks; the transcript is sent to that model. Only from 4 words; on a timeout or error the plain transcript is inserted. Off by default. Always waits for the user's approval.",
+                Read = () => JsonValue.Create(settings.DictateCleanupEnabled),
+                Write = v => settings.DictateCleanupEnabled = v is JsonValue b && b.TryGetValue<bool>(out var on) && on,
+                UnavailableReason = () => DictationCleanup.ModelFor(settings.EffectiveSpeechEngine) == null
+                    ? "Needs Gemini or OpenAI for speech recognition (WhisperShortcut Settings → Diktieren). It does not run with speech recognition on this PC or in offline mode."
+                    : null,
             },
             GeminiModelSetting(prompt, "dictate_prompt.model", "Gemini-Modell Text bearbeiten"),
             OpenAiModelSetting(prompt, "dictate_prompt.openai_model", "OpenAI-Modell Text bearbeiten"),

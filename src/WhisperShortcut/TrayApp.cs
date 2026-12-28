@@ -1429,7 +1429,8 @@ internal sealed partial class TrayApp : ApplicationContext
                 _recent.Add(text);
                 if (take.Profile.Family == Core.HotkeyFamily.Dictate) LogDictationUsage(take, text, live: false);
                 if (take.Profile.Family != Core.HotkeyFamily.Prompt)
-                    RememberDictationResult(text, take.Profile.Family == Core.HotkeyFamily.Template ? "Template" : "Dictate", seconds, take.Template?.DisplayName, take.ReportRaw);
+                    RememberDictationResult(text, take.Profile.Family == Core.HotkeyFamily.Template ? "Template" : "Dictate", seconds, take.Template?.DisplayName, take.ReportRaw,
+                        preCleanup: result.PreCleanupText, cleanupOutcome: result.CleanupOutcome);
                 // Mac: a template shaped this dictation; for 10 minutes the same audio can run without it.
                 if (take.Profile.Family == Core.HotkeyFamily.Template && wav is { Length: > 0 } && take.Template != null)
                 {
@@ -1913,7 +1914,8 @@ internal sealed partial class TrayApp : ApplicationContext
     }
 
     /// <summary>Mac AppState processing lines: the tray says what runs, the pill shows the step (<see cref="Take.BusyStatus"/>).</summary>
-    private string TrayProcessingStatus() => _rec.Current is { Profile.Family: Core.HotkeyFamily.Dictate, QuickAction: null }
+    private string TrayProcessingStatus() => _rec.Current?.BusyStatus == Core.UserCopy.CleaningUp ? Core.UserCopy.ProcessingCleanupStatus
+        : _rec.Current is { Profile.Family: Core.HotkeyFamily.Dictate, QuickAction: null }
         ? Core.UserCopy.ProcessingDictationStatus
         : Core.UserCopy.ProcessingPromptStatus;
 

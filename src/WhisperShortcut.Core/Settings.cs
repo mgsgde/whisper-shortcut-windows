@@ -110,6 +110,13 @@ public sealed partial class Settings
     /// </summary>
     public DictateMode DictateMode { get; set; }
 
+    /// <summary>„Diktat bereinigen“ (Mac dictateCleanupEnabled): a second text model of the same provider cleans the dictation. Off by default: another call, and the transcript goes to a text model.</summary>
+    public bool DictateCleanupEnabled { get; set; }
+
+    /// <summary><see cref="DictateCleanupEnabled"/> as it applies: „Nur Diktat“ has no text features, so the step stays off there. Not persisted.</summary>
+    [JsonIgnore]
+    public bool EffectiveDictateCleanup => DictateCleanupEnabled && !DictationOnlyMode;
+
     /// <summary>
     /// Spoken language for OpenAI transcription (ISO 639-1, or "auto"). Gemini and Parakeet ignore it.
     /// See <see cref="TranscriptionLanguages"/>.
@@ -631,6 +638,7 @@ public sealed partial class Settings
         [JsonPropertyName("textEngine")] public string? TextEngine { get; set; }
         [JsonPropertyName("punctuationMode")] public string? PunctuationMode { get; set; }
         [JsonPropertyName("dictateMode")] public string? DictateMode { get; set; }
+        [JsonPropertyName("dictateCleanupEnabled")] public bool? DictateCleanupEnabled { get; set; }
         [JsonPropertyName("openAiTranscriptionModel")] public string? OpenAiTranscriptionModel { get; set; }
         [JsonPropertyName("transcriptionLanguage")] public string? TranscriptionLanguage { get; set; }
         [JsonPropertyName("transcriptionTemperature")] public double? TranscriptionTemperature { get; set; }

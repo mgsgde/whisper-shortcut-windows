@@ -4,6 +4,36 @@ namespace WhisperShortcut.Tests;
 
 public class SettingsTests
 {
+    [Fact]
+    public void DictateCleanup_OffByDefault_RoundTrips_AndStaysOffInNurDiktat()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "wsw-cleanup-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            Assert.False(Settings.Load(path, new PlainSecretProtector()).DictateCleanupEnabled);
+            File.WriteAllText(path, "{}");
+            var s = Settings.Load(path, new PlainSecretProtector());
+            Assert.False(s.DictateCleanupEnabled);
+            s.DictateCleanupEnabled = true;
+            s.Save();
+            var loaded = Settings.Load(path, new PlainSecretProtector());
+            Assert.True(loaded.DictateCleanupEnabled);
+            Assert.True(loaded.EffectiveDictateCleanup);
+            loaded.DictationOnlyMode = true;
+            Assert.False(loaded.EffectiveDictateCleanup);
+            Assert.True(loaded.DictateCleanupEnabled); // hides, never deletes
+
+            var row = Settings.Descriptors.Single(d => d.JsonKey == "dictateCleanupEnabled");
+            Assert.Equal(SettingsPage.Dictate, row.Page);
+            Assert.Equal(ControlKind.Toggle, row.Control);
+            Assert.Equal("dictation.cleanup", row.McpId);
+            Assert.Equal("Transkript vor dem Einfügen bereinigen", row.ReportTitle);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     private sealed class Reverse : ISecretProtector
     {
         public string Protect(string plain) => new(plain.Reverse().ToArray());

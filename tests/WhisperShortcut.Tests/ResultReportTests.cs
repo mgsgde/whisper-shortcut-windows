@@ -52,6 +52,14 @@ public class ResultReportTests
     }
 
     [Fact]
+    public void DictationBody_keeps_the_text_before_cleanup()
+    {
+        var body = Body(D("Hallo Welt.") with { PreCleanupText = "äh hallo Welt", CleanupOutcome = "cleaned" });
+        Assert.Contains("Transkript vor der Bereinigung:\näh hallo Welt", body);
+        Assert.DoesNotContain("Transkript vor der Bereinigung:", Body(D("Hallo Welt.")));
+    }
+
+    [Fact]
     public void DictationBody_lists_the_facts()
     {
         var body = Body(D("Hallo Welt", secs: 3.456, template: "Brief", model: "m1"), offline: true);

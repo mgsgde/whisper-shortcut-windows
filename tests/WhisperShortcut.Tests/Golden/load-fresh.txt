@@ -19,6 +19,7 @@ ChatWebSearch = True
 ClipboardAfterPaste = KeepDictation
 ConfiguredMeetingSpeechEngine = Gemini
 Dictate = ModelSelection { Engine = Gemini, Gemini = gemini-3.5-transcribe, OpenAi = gpt-transcribe }
+DictateCleanupEnabled = False
 DictateHotkey = "Alt+1"
 DictateHotkeyEnabled = True
 DictateMode = Dictate
@@ -27,6 +28,7 @@ DictateSystemPrompt = ""
 DictationOnlyMode = False
 DictationOnlySnapshot = null
 EffectiveChat = (Gemini, gemini-3.8-flash)
+EffectiveDictateCleanup = False
 EffectiveMeetingSpeechEngine = Gemini
 EffectiveMeetingTextEngine = Gemini
 EffectiveReadAloudModel = TtsModel { Id = gemini-3.8-flash-lite-tts, Name = Gemini 3.8 Flash-Lite TTS, Description = Schnellster Start, niedrigste Kosten, über 100 Sprachen. Empfohlen., Provider = Gemini }

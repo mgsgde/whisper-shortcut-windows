@@ -19,6 +19,7 @@ ChatWebSearch = True
 ClipboardAfterPaste = KeepDictation
 ConfiguredMeetingSpeechEngine = OpenAI
 Dictate = ModelSelection { Engine = OpenAI, Gemini = gemini-3.5-transcribe, OpenAi = gpt-transcribe }
+DictateCleanupEnabled = False
 DictateHotkey = "Ctrl+Shift+D"
 DictateHotkeyEnabled = True
 DictateMode = Dictate
@@ -27,6 +28,7 @@ DictateSystemPrompt = ""
 DictationOnlyMode = False
 DictationOnlySnapshot = null
 EffectiveChat = (Local, local)
+EffectiveDictateCleanup = False
 EffectiveMeetingSpeechEngine = Local
 EffectiveMeetingTextEngine = Local
 EffectiveReadAloudModel = TtsModel { Id = system-windows, Name = Windows (auf diesem PC), Description = Windows-Stimmen auf diesem PC • Ohne Internet, ohne API-Schlüssel • Automatisch im Offline-Modus, Provider = System }

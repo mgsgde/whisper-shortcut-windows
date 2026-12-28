@@ -114,6 +114,9 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
     /// <summary>Safety margin added to a Google RetryInfo delay (2 s; tests set it to zero).</summary>
     public TimeSpan RetryInfoBuffer { get; set; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>Thinking level of the text-only <see cref="CompleteTextAsync(string, string, ScreenshotImage?, CancellationToken)"/> call; the dictation cleanup client sets "minimal" like the Mac.</summary>
+    public string TextThinkingLevel { get; init; } = "low";
+
     /// <summary>Creates a client reading key and models from <paramref name="settings"/> on every call.</summary>
     public GeminiClient(Settings settings, HttpClient? http = null)
         : this(() => settings.ApiKey, () => settings.Dictate.Gemini, () => settings.Prompt.Gemini, http, () => settings.DictateSystemPrompt)
@@ -257,16 +260,17 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
     public async Task<string> CompleteTextAsync(string systemPrompt, string userText, ScreenshotImage? image, CancellationToken ct = default)
     {
         var model = _promptModel();
+        var thinking = TextThinkingLevel;
         var body = image == null
-            ? BuildCompleteBodyUtf8(systemPrompt, userText)
-            : await Task.Run(() => BuildCompleteBodyUtf8(systemPrompt, userText, image), ct).ConfigureAwait(false);
+            ? BuildCompleteBodyUtf8(systemPrompt, userText, thinking: thinking)
+            : await Task.Run(() => BuildCompleteBodyUtf8(systemPrompt, userText, image, thinking), ct).ConfigureAwait(false);
         // A template's reply is never shortened: no planning drop.
         return await SendAsync(model, body, ct, extract: text => ExtractText(text, rejectTruncated: true, dropPlanning: false))
             .ConfigureAwait(false);
     }
 
-    internal static string BuildCompleteBody(string systemPrompt, string userText, ScreenshotImage? image = null) =>
-        Encoding.UTF8.GetString(BuildCompleteBodyUtf8(systemPrompt, userText, image));
+    internal static string BuildCompleteBody(string systemPrompt, string userText, ScreenshotImage? image = null, string thinking = "low") =>
+        Encoding.UTF8.GetString(BuildCompleteBodyUtf8(systemPrompt, userText, image, thinking));
 
     internal static string BuildTranscriptionBody(string model, byte[] wav, IReadOnlyList<string> glossary, string? customPrompt = null,
         double temperature = TranscriptionTuning.DefaultTemperature, string thinking = TranscriptionTuning.DefaultThinking) =>
@@ -389,7 +393,7 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
     }
 
     // Templates: the whole system prompt and the whole user turn come from the caller; no history.
-    internal static byte[] BuildCompleteBodyUtf8(string systemPrompt, string userText, ScreenshotImage? image = null)
+    internal static byte[] BuildCompleteBodyUtf8(string systemPrompt, string userText, ScreenshotImage? image = null, string thinking = "low")
     {
         var writer = new ArrayBufferWriter<byte>(JsonCapacity(ImageBytes(image), systemPrompt.Length + userText.Length));
         using (var w = new Utf8JsonWriter(writer))
@@ -400,7 +404,7 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
                 w.WriteString("text", userText);
                 w.WriteEndObject();
                 WriteImageParts(w, image);
-            });
+            }, thinking);
         }
         return writer.WrittenSpan.ToArray();
     }
@@ -426,7 +430,8 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
 
     // Shared by the audio and the text-only prompt call so both keep the same system prompt and thinking level.
     // Earlier turns (PromptConversationMemory) go before the new one as user/model pairs.
-    private static void WritePromptEnvelope(Utf8JsonWriter w, string system, IReadOnlyList<PromptTurn>? history, Action writeUserParts)
+    private static void WritePromptEnvelope(Utf8JsonWriter w, string system, IReadOnlyList<PromptTurn>? history, Action writeUserParts,
+        string thinking = "low")
     {
         w.WriteStartObject();
         w.WritePropertyName("systemInstruction");
@@ -458,7 +463,7 @@ public sealed class GeminiClient : ISpeechProvider, ITextProvider
         w.WriteStartObject();
         w.WritePropertyName("thinkingConfig");
         w.WriteStartObject();
-        w.WriteString("thinkingLevel", "low");
+        w.WriteString("thinkingLevel", thinking);
         w.WriteEndObject();
         // WHY: a rewritten long selection is as long as the selection; a cut-off reply must be detectable.
         w.WriteNumber("maxOutputTokens", MaxOutputTokens);
