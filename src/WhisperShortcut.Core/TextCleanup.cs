@@ -150,16 +150,25 @@ public static class TextCleanup
     }
 
     /// <summary>
-    /// English planning labels. A line matches only when the label is followed by ":".
-    /// Port of LeakedPlanningStrip.labels (Mac #457).
+    /// English planning labels that only planning uses. A line matches only when the label is followed by ":".
     /// </summary>
-    private static readonly string[] PlanningLabels =
+    private static readonly string[] ClearPlanningLabels =
     {
         "Notice from the audio",
         "User voice style",
         "Voice style",
         "Check prompt constraints",
         "Check constraints",
+        "Selected text",
+        "Voice instruction",
+    };
+
+    /// <summary>
+    /// Labels that real answers use too. They mark a paragraph as part of a plan, but on their own,
+    /// in any number, they never cost text. Port of LeakedPlanningStrip.labels (Mac #457).
+    /// </summary>
+    private static readonly string[] WeakPlanningLabels =
+    {
         "Constraints",
         "Formatting",
         "Details",
@@ -167,27 +176,31 @@ public static class TextCleanup
         "Plan",
         "Draft",
         "Instruction",
-        "Selected text",
         "Task",
     };
+
+    /// <summary>"The user" with a planning verb directly after it; "The user cannot log in" is a real answer.</summary>
+    private static readonly Regex UserPlanningLine = new(
+        @"^The user (?:wants|asks|asked|dictates|dictated|requests|requested|instructs|instructed|is asking|is dictating|is requesting|would like)\b",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private const string GluePunctuation = ".!?:)";
 
     /// <summary>
     /// True when the first non-empty line is an English planning header.
-    /// "The user " is case-sensitive. Labels are case-insensitive and may have text after the colon.
+    /// "The user wants ..." is case-sensitive (<see cref="IsUserPlanningLine"/>). Labels are case-insensitive and may have text after the colon.
     /// </summary>
     public static bool LooksLikePlanning(string text)
     {
         var line = FirstNonEmptyTrimmedLine(text);
         if (line == null) return false;
-        if (line.StartsWith("The user ", StringComparison.Ordinal)) return true;
-        return IsPlanningLabelLine(line);
+        return IsUserPlanningLine(line)
+            || HasLabel(line, ClearPlanningLabels) || HasLabel(line, WeakPlanningLabels);
     }
 
     /// <summary>
     /// Drops separate leaked planning parts: the first part looks like planning and a later part
-    /// does not. Parts that are only "Plan:" / "Details:" headings are a real answer and are kept.
+    /// does not. Parts without a clear planning header (<see cref="HasClearPlanningHeader"/>) are a real answer and are kept.
     /// Needs the part boundaries, so Gemini's ExtractText calls it; the single-string
     /// branches run later in <see cref="NormalizeReply"/> for every provider.
     /// </summary>
@@ -201,7 +214,7 @@ public static class TextCleanup
             {
                 if (!LooksLikePlanning(parts[i])) { start = i; break; }
             }
-            if (start < 0 || !parts.Take(start).Any(HasHeaderBeyondPlanAndDetails)) return joined;
+            if (start < 0 || !parts.Take(start).Any(HasClearPlanningHeader)) return joined;
             var kept = string.Concat(parts.Skip(start));
             LogPlanningDrop(joined, kept, parts.Count);
             return kept;
@@ -212,7 +225,7 @@ public static class TextCleanup
     /// <summary>
     /// Drops a leaked planning block from one string: a plan glued to the answer is cut at the glue
     /// point, a plan ahead of a blank line is dropped paragraph-wise. Text that cannot be separated,
-    /// or whose notes are only "Plan:" / "Details:" headings, is returned unchanged.
+    /// or whose notes have no clear planning header (<see cref="HasClearPlanningHeader"/>), is returned unchanged.
     /// </summary>
     public static string StripLeakedPlanning(string text) => StripLeakedPlanning(text, 1);
 
@@ -244,11 +257,9 @@ public static class TextCleanup
             break;
         }
         var notes = text[..notesEnd];
-        // "Plan:" and "Details:" are also German headings: on their own they never cost text.
-        if (!HasHeaderBeyondPlanAndDetails(notes)) return text;
-        var certain = IsCertainPlanning(notes);
-        // Not certain = one label: a paragraph of its own is then kept.
-        if ((GluedAnswerStart(notes, certain) ?? (certain ? nextParagraph : null)) is not int cut) return text;
+        // Stricter than the Mac once was: the answer replaces the selection, and a doctor's note also starts with "Plan: MRT ...".
+        if (!HasClearPlanningHeader(notes)) return text;
+        if ((GluedAnswerStart(notes) ?? nextParagraph) is not int cut) return text;
         var answer = text[cut..];
         LogPlanningDrop(text, answer, parts);
         return answer;
@@ -256,31 +267,16 @@ public static class TextCleanup
 
     private static readonly Regex BlankLine = new(@"\r?\n[ \t]*\r?\n\s*", RegexOptions.CultureInvariant);
 
-    /// <summary>
-    /// Stricter than the Mac, because the answer replaces the selection and a doctor's note also starts with "Plan: MRT ...".
-    /// Certain: the notes start with "The user ...", or have two header lines, not only the German words Plan and Details
-    /// (<see cref="HasHeaderBeyondPlanAndDetails"/>).
-    /// </summary>
-    private static bool IsCertainPlanning(string notes)
+    /// <summary>True when some line is "The user wants ..." or starts with a clear label and ":".</summary>
+    private static bool HasClearPlanningHeader(string notes) =>
+        notes.Split('\n').Select(l => l.Trim())
+            .Any(l => IsUserPlanningLine(l) || HasLabel(l, ClearPlanningLabels));
+
+    private static bool IsUserPlanningLine(string trimmedLine) => UserPlanningLine.IsMatch(trimmedLine);
+
+    private static bool HasLabel(string trimmedLine, string[] labels)
     {
-        if (notes.TrimStart().StartsWith("The user ", StringComparison.Ordinal)) return true;
-        return PlanningHeaderLines(notes).Count() >= 2 && HasHeaderBeyondPlanAndDetails(notes);
-    }
-
-    /// <summary>True when a header line is "The user ..." or a label other than "Plan:" and "Details:".</summary>
-    private static bool HasHeaderBeyondPlanAndDetails(string text) =>
-        PlanningHeaderLines(text).Any(h => !h.StartsWith("Plan:", StringComparison.OrdinalIgnoreCase)
-            && !h.StartsWith("Details:", StringComparison.OrdinalIgnoreCase));
-
-    private static IEnumerable<string> PlanningHeaderLines(string text) =>
-        text.Split('\n').Select(l => l.Trim()).Where(IsPlanningHeaderLine);
-
-    private static bool IsPlanningHeaderLine(string trimmedLine) =>
-        trimmedLine.StartsWith("The user ", StringComparison.Ordinal) || IsPlanningLabelLine(trimmedLine);
-
-    private static bool IsPlanningLabelLine(string trimmedLine)
-    {
-        foreach (var label in PlanningLabels)
+        foreach (var label in labels)
         {
             if (trimmedLine.StartsWith(label + ":", StringComparison.OrdinalIgnoreCase)) return true;
         }
@@ -306,13 +302,11 @@ public static class TextCleanup
     /// the punctuation must be at least 3 characters and end in a lowercase letter or digit, so "U.S.",
     /// "Dr.Meyer" and similar abbreviations never cut a real answer (Mac #538).
     /// </summary>
-    private static int? GluedAnswerStart(string notes, bool certain)
+    private static int? GluedAnswerStart(string notes)
     {
-        // The first glue point: a later one could sit inside the answer. ":" and ")" are too common in real text
-        // ("Termin:Montag") to count without certain planning notes.
-        var punctuation = certain ? GluePunctuation : ".!?";
+        // The first glue point: a later one could sit inside the answer.
         for (var i = 0; i < notes.Length - 1; i++)
-            if (punctuation.Contains(notes[i]) && char.IsUpper(notes[i + 1]) && IsGlueWord(notes, i)) return i + 1;
+            if (GluePunctuation.Contains(notes[i]) && char.IsUpper(notes[i + 1]) && IsGlueWord(notes, i)) return i + 1;
         return null;
     }
 
