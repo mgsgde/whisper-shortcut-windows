@@ -1,6 +1,5 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
-using Microsoft.Win32;
 
 namespace WhisperShortcut;
 
@@ -18,7 +17,7 @@ namespace WhisperShortcut;
 /// Windows keeps (macos-paritaet D): the muted-microphone and time-limit warnings (amber, in place of the status
 /// word), the short check mark when the text is in, and the "Nicht in deinem Diktat" warning card.
 /// </summary>
-internal sealed class RecordingOverlay : OverlayForm
+internal sealed class RecordingOverlay : LayeredCard
 {
     private enum Phase { Hidden, Recording, Processing, Done, Warning }
     private enum Context { None, Reading, Selection, Nothing }
@@ -57,22 +56,11 @@ internal sealed class RecordingOverlay : OverlayForm
     private static readonly string SemiboldFace = Pick("Segoe UI Variable Text Semibold", "Segoe UI Semibold");
     private static readonly string IconFace = Pick("Segoe Fluent Icons", "Segoe MDL2 Assets");
 
-    private static string Pick(string preferred, string fallback) =>
-        FontFamily.Families.Any(f => f.Name == preferred) ? preferred : fallback;
-
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 33 };
-    private readonly float[] _levels = new float[Bars];
-    private readonly float[] _shown = new float[Bars];
-    private readonly StringFormat _line = new(StringFormat.GenericTypographic)
-    {
-        Trimming = StringTrimming.EllipsisCharacter,
-        FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip | StringFormatFlags.MeasureTrailingSpaces,
-    };
-    private readonly StringFormat _wrap = new(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisWord };
+    // Mac .animation(.easeOut(duration: 0.1)) on the bar heights: 0.55 of the way per frame.
+    private readonly Core.LevelHistory _bars = new(Bars, TicksPerBar, 0.55f);
 
     // Mac sizes 10/11/12 pt; one pixel more on Windows, where Segoe at 11 px reads smaller than SF at 11 pt.
     private Font? _label, _labelRegular, _row, _small, _icon;
-    private int _fontDpi;
 
     private Phase _phase = Phase.Hidden;
     private bool _card;
@@ -89,11 +77,8 @@ internal sealed class RecordingOverlay : OverlayForm
     private TimeSpan _limit;
     private DateTime _started;
     private DateTime _phaseStart;
-    private DateTime _appearStart;
-    private DateTime? _fadeStart;
     private DateTime _doneUntil;
     private bool _doneNeutral;
-    private int _tick;
     private readonly Core.LevelMeter _meter = new(0.82f);
     private IReadOnlyList<string> _quick = Array.Empty<string>();
     private readonly List<RectangleF> _rowRects = new();
@@ -105,7 +90,6 @@ internal sealed class RecordingOverlay : OverlayForm
     // Shadow, fill and border change only with the size: drawn once, then copied each frame (fc69360).
     private Bitmap? _cardCache;
     private (Size Window, RectangleF Card, float Radius, bool Hc) _cardKey;
-    private bool _settled;
 
     private RectangleF _cancelRect, _confirmRect;
     private int _hot; // 0 none, 1 ✕, 2 ✓
@@ -119,16 +103,11 @@ internal sealed class RecordingOverlay : OverlayForm
     /// <summary>The ✓ was clicked: stop and process (same as the stop shortcut).</summary>
     public event Action? ConfirmClicked;
 
-    public RecordingOverlay() : base(layered: true, clickThrough: true)
+    public RecordingOverlay() : base(clickThrough: true, measureTrailingSpaces: true)
     {
         AccessibleName = Core.UserCopy.OverlayAccessibleName;
         AccessibleRole = AccessibleRole.StatusBar;
-        _timer.Tick += (_, _) => OnTick();
-        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
-
-    protected override void OnPaint(PaintEventArgs e) { }
-    protected override void OnPaintBackground(PaintEventArgs e) { }
 
     // ---------------- API for TrayApp ----------------
 
@@ -157,8 +136,7 @@ internal sealed class RecordingOverlay : OverlayForm
         _peakSoFar = peakSoFar;
         _limit = limit;
         _started = DateTime.UtcNow;
-        Array.Clear(_levels);
-        Array.Clear(_shown);
+        _bars.Reset();
         _meter.Reset();
         Present();
     }
@@ -220,9 +198,9 @@ internal sealed class RecordingOverlay : OverlayForm
     public void HideOverlay()
     {
         _phase = Phase.Hidden;
-        _fadeStart = null;
+        FadeStart = null;
         _screenshot = false;
-        _timer.Stop();
+        StopFrames();
         Hide();
     }
 
@@ -239,21 +217,17 @@ internal sealed class RecordingOverlay : OverlayForm
     private bool HasCancel => _phase is Phase.Recording or Phase.Processing;
     private bool HasConfirm => _phase == Phase.Recording;
 
-    private void EnsureFonts()
+    protected override void BuildFonts()
     {
-        if (_label != null && _fontDpi == DeviceDpi) return;
-        foreach (var f in new[] { _label, _labelRegular, _row, _small, _icon }) f?.Dispose();
-        float k = S;
-        _fontDpi = DeviceDpi;
-        _label = new Font(SemiboldFace, 12f * k, FontStyle.Regular, GraphicsUnit.Pixel);
-        _labelRegular = new Font(TextFace, 12f * k, FontStyle.Regular, GraphicsUnit.Pixel);
-        _row = new Font(TextFace, 13f * k, FontStyle.Regular, GraphicsUnit.Pixel);
-        _small = new Font(TextFace, 11f * k, FontStyle.Regular, GraphicsUnit.Pixel);
-        _icon = new Font(IconFace, 12f * k, FontStyle.Regular, GraphicsUnit.Pixel);
+        _label = NewFont(SemiboldFace, 12f);
+        _labelRegular = NewFont(TextFace, 12f);
+        _row = NewFont(TextFace, 13f);
+        _small = NewFont(TextFace, 11f);
+        _icon = NewFont(IconFace, 12f);
     }
 
     private float MeasureWidth(Graphics g, string text, Font font) =>
-        text.Length == 0 ? 0 : g.MeasureString(text, font, new SizeF(10000, 1000), _line).Width;
+        text.Length == 0 ? 0 : g.MeasureString(text, font, new SizeF(10000, 1000), Line).Width;
 
     /// <summary>The word next to the bars or the spinner, or the amber warning that replaces it.</summary>
     private (string Text, bool Warn) StatusLabel()
@@ -281,7 +255,7 @@ internal sealed class RecordingOverlay : OverlayForm
 
     private int WarningLines(Graphics g, float cardWidth)
     {
-        float h = g.MeasureString(_warningWords, _row!, new SizeF(cardWidth - (CardPad + 8) * 2 * S, 1000), _wrap).Height;
+        float h = g.MeasureString(_warningWords, _row!, new SizeF(cardWidth - (CardPad + 8) * 2 * S, 1000), Wrap).Height;
         return Math.Clamp((int)Math.Ceiling(h / (18f * S)), 1, 3);
     }
 
@@ -321,16 +295,7 @@ internal sealed class RecordingOverlay : OverlayForm
     private string LayoutKey() => $"{_phase}|{_card}|{StatusLabel().Text}|{_quick.Count}|{_screenshot}|{DeviceDpi}";
 
     // A monitor was plugged in, unplugged or rearranged: place the pill again without restarting its fade.
-    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
-    {
-        if (IsDisposed || !Visible) return;
-        try
-        {
-            if (InvokeRequired) BeginInvoke(() => { if (!IsDisposed && Visible) Present(placementOnly: true); });
-            else Present(placementOnly: true);
-        }
-        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException) { }
-    }
+    protected override void OnDisplayChanged() => Present(placementOnly: true);
 
     private void Present(bool placementOnly = false)
     {
@@ -355,7 +320,7 @@ internal sealed class RecordingOverlay : OverlayForm
         }
 
         _phaseStart = DateTime.UtcNow;
-        _fadeStart = null;
+        FadeStart = null;
         string? context = _context switch
         {
             Context.Reading => Core.UserCopy.OverlayReadingSelection,
@@ -368,12 +333,11 @@ internal sealed class RecordingOverlay : OverlayForm
                 : _phase == Phase.Processing ? $". ✕: {Core.UserCopy.OverlayCancelProcessing}" : "");
         if (!Visible)
         {
-            _appearStart = DateTime.UtcNow;
+            AppearStart = DateTime.UtcNow;
             Show();
         }
         SetClickThrough(_phase == Phase.Done);
-        _settled = false;
-        _timer.Start();
+        StartFrames();
         Redraw();
         Core.Log.Info($"Overlay: {_phase} at {Bounds}, visible {Visible}");
     }
@@ -381,12 +345,12 @@ internal sealed class RecordingOverlay : OverlayForm
     /// <summary>For the UI tests: one animation frame, as the 33 ms timer runs it.</summary>
     internal void TickForTests() => OnTick();
 
-    private void OnTick()
+    protected override void OnTick()
     {
         var now = DateTime.UtcNow;
-        if (_fadeStart == null && ((_phase == Phase.Done && now >= _doneUntil) || (_phase == Phase.Warning && now >= _warningUntil)))
-            _fadeStart = now;
-        if (_fadeStart != null && (now - _fadeStart.Value).TotalSeconds >= Fade)
+        if (FadeStart == null && ((_phase == Phase.Done && now >= _doneUntil) || (_phase == Phase.Warning && now >= _warningUntil)))
+            FadeStart = now;
+        if (FadeFinished(now, Fade))
         {
             HideOverlay();
             return;
@@ -394,38 +358,21 @@ internal sealed class RecordingOverlay : OverlayForm
         if (_phase == Phase.Recording && _level != null)
         {
             // Mac pushLevel: the bars are a short history, newest on the right.
-            float v = _meter.Feed(_level());
-            if (++_tick % TicksPerBar == 0)
-            {
-                Array.Copy(_levels, 1, _levels, 0, Bars - 1);
-                _levels[Bars - 1] = v;
-            }
-            // Mac .animation(.easeOut(duration: 0.1)) on the bar heights.
-            for (int i = 0; i < Bars; i++) _shown[i] += (_levels[i] - _shown[i]) * 0.55f;
+            _bars.Tick(_meter.Feed(_level()));
         }
         // The warning or the near-limit countdown changes the label's width: resize around it.
-        if (_phase is Phase.Recording && _fadeStart == null && LayoutKey() != _laidOutFor)
+        if (_phase is Phase.Recording && FadeStart == null && LayoutKey() != _laidOutFor)
         {
             Present(placementOnly: true);
             return;
         }
-        bool animating = _phase is Phase.Recording or Phase.Processing || _fadeStart != null
-            || (now - _appearStart).TotalSeconds < Fade || (_phase == Phase.Done && (now - _phaseStart).TotalSeconds < DonePop);
-        if (!animating && _settled) return;
-        _settled = !animating;
+        bool animating = _phase is Phase.Recording or Phase.Processing || FadeStart != null
+            || Appearing(now, Fade) || (_phase == Phase.Done && (now - _phaseStart).TotalSeconds < DonePop);
+        if (SkipFrame(animating)) return;
         Redraw();
     }
 
     // ---------------- painting ----------------
-
-    private static void ConfigureText(Graphics g)
-    {
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.TextRenderingHint = TextRenderingHint.AntiAlias; // unhinted like macOS; GridFit spread some word gaps
-    }
-
-    private static float Ease(float t) => 1 - MathF.Pow(1 - Math.Clamp(t, 0f, 1f), 3);
 
     private void Redraw()
     {
@@ -433,12 +380,11 @@ internal sealed class RecordingOverlay : OverlayForm
         EnsureFonts();
         float s = S;
         var now = DateTime.UtcNow;
-        float appear = Ease((float)(now - _appearStart).TotalSeconds / Fade);
-        float fade = _fadeStart == null ? 1f : 1f - Ease((float)(now - _fadeStart.Value).TotalSeconds / Fade);
+        var (appear, fade) = FadeParts(now, Fade, Fade);
 
         using var bmp = RenderFrame(now);
         // Mac: alpha only, no slide.
-        LayeredWindow.Update(Handle, bmp, _basePos, (byte)Math.Clamp(255 * appear * fade, 0, 255));
+        LayeredWindow.Update(Handle, bmp, _basePos, AlphaOf(appear, fade));
     }
 
     private Bitmap RenderFrame(DateTime now)
@@ -620,7 +566,7 @@ internal sealed class RecordingOverlay : OverlayForm
         y += HeaderH * s;
         int lines = WarningLines(g, card.Width);
         using (var br = new SolidBrush(White(255)))
-            g.DrawString(_warningWords, _row!, br, new RectangleF(left + 8 * s, y, right - left - 16 * s, lines * 18 * s), _wrap);
+            g.DrawString(_warningWords, _row!, br, new RectangleF(left + 8 * s, y, right - left - 16 * s, lines * 18 * s), Wrap);
         y += (lines * 18 + 4) * s;
         DrawText(g, _hint, _small!, White(A(0.55)), left + 8 * s, y + 11 * s, right - left - 16 * s);
     }
@@ -709,9 +655,7 @@ internal sealed class RecordingOverlay : OverlayForm
         }
         else
         {
-            float k = 3.4f * s;
-            g.DrawLine(mark, cx - k, cy - k, cx + k, cy + k);
-            g.DrawLine(mark, cx + k, cy - k, cx - k, cy + k);
+            OverlayGlyphs.Cross(g, mark, cx, cy, 3.4f * s);
         }
     }
 
@@ -738,10 +682,8 @@ internal sealed class RecordingOverlay : OverlayForm
         float q = Ease(k * 1.4f);
         if (_doneNeutral)
         {
-            g.DrawLine(mark, c.X, c.Y - 0.5f * s * q, c.X, c.Y + 4f * s * q);
             using var dot = new SolidBrush(ink);
-            float d = 1.3f * s * q;
-            g.FillEllipse(dot, c.X - d, c.Y - 4.8f * s - d, d * 2, d * 2);
+            OverlayGlyphs.InfoMark(g, mark, dot, c, s, -0.5f, 4f, q);
         }
         else
         {
@@ -761,7 +703,7 @@ internal sealed class RecordingOverlay : OverlayForm
         using var brush = new SolidBrush(White(255));
         for (int i = 0; i < Bars; i++)
         {
-            float h = minH + Math.Clamp(_shown[i], 0f, 1f) * (maxH - minH);
+            float h = minH + Math.Clamp(_bars.Shown[i], 0f, 1f) * (maxH - minH);
             using var path = RoundedBar(x + i * (barW + gap), cy - h / 2, barW, h);
             g.FillPath(brush, path);
         }
@@ -790,7 +732,7 @@ internal sealed class RecordingOverlay : OverlayForm
         if (maxW <= 0 || text.Length == 0) return;
         float h = font.GetHeight(g);
         using var brush = new SolidBrush(color);
-        g.DrawString(text, font, brush, new RectangleF(x, cy - h / 2, maxW, h + 2), _line);
+        g.DrawString(text, font, brush, new RectangleF(x, cy - h / 2, maxW, h + 2), Line);
     }
 
     /// <summary>An icon glyph centred in a <paramref name="width"/>-wide column starting at <paramref name="x"/>.</summary>
@@ -798,7 +740,7 @@ internal sealed class RecordingOverlay : OverlayForm
     {
         float w = MeasureWidth(g, glyph, font), h = font.GetHeight(g);
         using var brush = new SolidBrush(color);
-        g.DrawString(glyph, font, brush, x + (width - w) / 2, cy - h / 2, _line);
+        g.DrawString(glyph, font, brush, x + (width - w) / 2, cy - h / 2, Line);
     }
 
     // ---------------- mouse ----------------
@@ -849,12 +791,7 @@ internal sealed class RecordingOverlay : OverlayForm
     {
         if (disposing)
         {
-            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-            _timer.Dispose();
             _cardCache?.Dispose();
-            foreach (var f in new[] { _label, _labelRegular, _row, _small, _icon }) f?.Dispose();
-            _line.Dispose();
-            _wrap.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using static WhisperShortcut.NativeMethods;
 
 namespace WhisperShortcut;
@@ -22,6 +23,27 @@ internal abstract class OverlayForm : Form
         StartPosition = FormStartPosition.Manual;
         // WHY no TopMost = true: WinForms then activates the window on Show despite ShowWithoutActivation, which
         // took the focus from the chat (it closes on focus loss) and from the target window. WS_EX_TOPMOST below keeps it on top.
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+    }
+
+    /// <summary>A monitor was plugged in, unplugged or rearranged and the overlay is visible: put it back on a screen. Runs on the UI thread.</summary>
+    protected virtual void OnDisplayChanged() { }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (IsDisposed || !Visible) return;
+        try
+        {
+            if (InvokeRequired) BeginInvoke(() => { if (!IsDisposed && Visible) OnDisplayChanged(); });
+            else OnDisplayChanged();
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException) { }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        base.Dispose(disposing);
     }
 
     protected override bool ShowWithoutActivation => true;
