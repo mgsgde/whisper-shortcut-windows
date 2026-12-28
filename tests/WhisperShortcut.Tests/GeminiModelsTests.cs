@@ -13,9 +13,10 @@ public class GeminiModelsTests
 
     [Theory]
     [InlineData("gemini-3.1-flash-lite", "gemini-3.1-flash-lite")]
-    [InlineData(" gemini-3.8-flash ", "gemini-3.8-flash")]
-    [InlineData("gemini-3.7-flash", "gemini-3.8-flash")]
-    [InlineData("gemini-2.5-flash", "gemini-3.8-flash")]
+    [InlineData("gemini-3.5-transcribe", "gemini-3.5-transcribe")]
+    [InlineData(" gemini-3.8-flash ", "gemini-3.1-flash-lite")]
+    [InlineData("gemini-3.7-flash", "gemini-3.1-flash-lite")]
+    [InlineData("gemini-2.5-flash", "gemini-3.1-flash-lite")]
     [InlineData("gemini-2.0-flash-lite", "gemini-3.1-flash-lite")]
     [InlineData("gemini-2.0-flash", "gemini-3.1-flash-lite")]
     [InlineData("gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite")]
@@ -23,9 +24,9 @@ public class GeminiModelsTests
     [InlineData("gemini-4-neon", "gemini-3.1-flash-lite")]
     [InlineData("gemini-4-hydrogen", "gemini-3.1-flash-lite")]
     [InlineData("gemini-3-pro", "gemini-3.1-flash-lite")]
-    [InlineData("", "gemini-3.1-flash-lite")]
-    [InlineData(null, "gemini-3.1-flash-lite")]
-    [InlineData("quatsch", "gemini-3.1-flash-lite")]
+    [InlineData("", "gemini-3.5-transcribe")]
+    [InlineData(null, "gemini-3.5-transcribe")]
+    [InlineData("quatsch", "gemini-3.5-transcribe")]
     public void NormalizeTranscription_Cases(string? id, string expected) =>
         Assert.Equal(expected, GeminiModels.NormalizeTranscription(id));
 

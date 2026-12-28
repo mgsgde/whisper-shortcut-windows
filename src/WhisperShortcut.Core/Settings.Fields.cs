@@ -449,6 +449,14 @@ public sealed partial class Settings
             s => s.DictationOnlySnapshot, (s, v) => s.DictationOnlySnapshot = v, null, _ => null, false,
             DecodeSnapshot, EncodeSnapshot, null, false, false, null)
             .Is(SettingsPage.Internal, ControlKind.None),
+        // „Nutzungsdaten speichern“ (Mac userContextLoggingEnabled): off for a fresh install and for every existing file;
+        // the tour's last step turns it on for a new Alle-Funktionen install (UsageDataTourDefault). Not for AI apps: the Mac
+        // keeps it chat-only, since it widens what can be read.
+        Flag("saveUsageData", s => s.SaveUsageData, (s, v) => s.SaveUsageData = v, false, missing: _ => false)
+            .Is(SettingsPage.Privacy, ControlKind.Toggle, UsageDataCopy.Title),
+        Flag("saveUsageDataTourDefaultApplied", s => s.SaveUsageDataTourDefaultApplied, (s, v) => s.SaveUsageDataTourDefaultApplied = v,
+            false, missing: _ => false)
+            .Is(SettingsPage.Internal, ControlKind.None),
         Text("offlineLlmId", s => s.OfflineLlmId, (s, v) => s.OfflineLlmId = v, "", missing: _ => "")
             .Is(SettingsPage.Privacy, ControlKind.Choice, "Offline-Sprachmodell", ["offline.llm"],
                 s => OfflineCatalog.LlmById(s.OfflineLlmId).Id),

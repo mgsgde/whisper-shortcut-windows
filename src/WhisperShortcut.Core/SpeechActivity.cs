@@ -113,21 +113,6 @@ public static class SpeechActivity
         if (endFrame <= startFrame) throw new ArgumentOutOfRangeException(nameof(end), "Empty trim range.");
 
         var length = checked((int)((endFrame - startFrame) * frameBytes));
-        var result = new byte[44 + length];
-        var h = result.AsSpan();
-        "RIFF"u8.CopyTo(h);
-        BinaryPrimitives.WriteInt32LittleEndian(h[4..], 36 + length);
-        "WAVEfmt "u8.CopyTo(h[8..]);
-        BinaryPrimitives.WriteInt32LittleEndian(h[16..], 16);
-        BinaryPrimitives.WriteInt16LittleEndian(h[20..], 1);
-        BinaryPrimitives.WriteInt16LittleEndian(h[22..], (short)pcm.Channels);
-        BinaryPrimitives.WriteInt32LittleEndian(h[24..], pcm.SampleRate);
-        BinaryPrimitives.WriteInt32LittleEndian(h[28..], pcm.SampleRate * frameBytes);
-        BinaryPrimitives.WriteInt16LittleEndian(h[32..], (short)frameBytes);
-        BinaryPrimitives.WriteInt16LittleEndian(h[34..], 16);
-        "data"u8.CopyTo(h[36..]);
-        BinaryPrimitives.WriteInt32LittleEndian(h[40..], length);
-        Buffer.BlockCopy(wav, pcm.DataOffset + (int)(startFrame * frameBytes), result, 44, length);
-        return result;
+        return Wav.Create(wav.AsSpan(pcm.DataOffset + (int)(startFrame * frameBytes), length), pcm.SampleRate, pcm.Channels);
     }
 }

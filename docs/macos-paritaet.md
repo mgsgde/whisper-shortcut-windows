@@ -35,7 +35,7 @@ Alle 194 Mac-PRs seit dem letzten Abgleich, einzeln gegen `origin/main` (0.7.14)
 Chat-`/feedback` und MCP; Mail an den Entwickler mit dem Bericht als `.txt`-Datei (Nachricht, Details, Einstellungen,
 Anweisungen, Glossar, Vorlagen, Protokollende). **Windows anders:** Anhang per Simple MAPI (klassisches Outlook,
 Thunderbird), sonst `mailto:` + Datei im Explorer markiert und kopiert (Mac ohne Apple Mail genauso); „Im Explorer
-zeigen“ statt Teilen-Menü; Protokollende statt Hang-Berichten; Ergebnisse nur im Speicher, Berichtsdateien nach einem
+zeigen“ statt Teilen-Menü; Protokollende statt Hang-Berichten; Ergebnisse für den Bericht nur im Speicher (das Nutzungslog ist getrennt und opt-in), Berichtsdateien nach einem
 Tag gelöscht (Mac 7 Tage); Schlüssel werden im ganzen Bericht geschwärzt; kein Audio.
 
 **Neu gestaltet am 24.11.2026 (bewusst einfacher als der Mac, Vorlage für den Mac):** „Problem melden“ ist ein einziges
@@ -57,6 +57,12 @@ nehmen keine Anhänge an; der Explorer-Ordner verwirrte. Kurzbeschreibung für d
 
 **Erledigt (Nur Diktat):** Nur-Diktieren-Modus (#463/#464/#504/#526): Schalter unter Einstellungen → Allgemein,
 auswählbar als erste Karte der Einführung; blendet Tray-Zeilen, Kürzel und Seiten aus, löscht nichts.
+
+**Erledigt (Nutzungsdaten):** „Nutzungsdaten speichern“ (Mac Usage Data): Schalter und „Kontextdaten öffnen/löschen“
+unter Datenschutz & Berechtigungen, tägliche JSONL-Dateien wie auf dem Mac in `%LOCALAPPDATA%\WhisperShortcut\UsageData`
+(lokal, nicht im Roaming-Profil), 90/180 Tage, im Offline-Modus pausiert, in Nur Diktat aus, die Einführung schaltet es für
+neue Installationen mit „Alle Funktionen“ sichtbar ein. Windows anders: Löschen setzt keine Anweisungen zurück; kein
+`chatRetry` (kein Erneut-Senden im Chat).
 
 **Offen mit Grund** (Entscheidung Magnus oder groß): fester Prompt-Kern
 (#468, bisher bewusst nicht), Dictate Live mit Cloud-Modellen (#570, L, hängt am Cloud-Pfad der Diktier-Bug-Session),
@@ -111,9 +117,9 @@ Offline-Empfehlung für Dictate Prompt (#553). Kleinkram mit wenig Wirkung (Chat
 | Leere Antwort ist wiederholbar, Aufnahme bleibt | `emptyModelReply` | „Nichts erkannt“, Aufnahme gelöscht | **PR #36** |
 | Bare-Edit-Befehl ohne Markierung | `isBareEditCommand` | `BareEditCommand` | erledigt |
 | Eigene Schnellanweisungen ohne Markierung (R119) | wurden abgelehnt (Bug) | wirken auf das Diktierte | bewusst anders (Bug kann nicht auftreten) |
-| Anzahl Schnellanweisungen | bis 9 eigene, Karte zeigt die 3 meistgenutzten (30 Tage, ⌃1–3) | bis 9 eigene, Karte zeigt die 3 meistgenutzten (Strg+1–3); gezählt werden die Klicks/Kürzel auf der Karte (Windows hat kein Interaktionsprotokoll) | erledigt |
+| Anzahl Schnellanweisungen | bis 9 eigene, Karte zeigt die 3 meistgenutzten (30 Tage, ⌃1–3) | bis 9 eigene, Karte zeigt die 3 meistgenutzten (Strg+1–3); gezählt werden die Klicks/Kürzel auf der Karte (das Nutzungslog ist opt-in, die Karte zählt deshalb selbst) | erledigt |
 | Getippte Anweisung in der Overlay-Karte | Textfeld, Return | nur Sprache / Strg+Zahl | offen (UI, Fokus, braucht echtes Windows) |
-| Gelernte Schnellanweisungen aus dem Nutzungslog | ja | kein Log | bewusst anders (keine Diktate gespeichert) |
+| Gelernte Schnellanweisungen aus dem Nutzungslog | ja | Log da (opt-in), Lernen daraus nicht | offen (klein) |
 | Vorlagen als eigener Durchlauf (#275, #290) | ja | ja | erledigt |
 | Vorlagen: Fixes nach Mac-Abgleich | – | ja | erledigt: Vorlagentext zählt nicht als Beleg im Wortvergleich (nur Label-Wörter), Vorlagen speichern auch bei ungültigem Kürzel, „Nochmal ohne Vorlage“ ohne „Vorlage für neue Texte“ und bei langen Aufnahmen über das Transkript, Glossar-Korrekturen auch offline, kein Markdown-Entfernen bei Vorlagen, neues Kürzel gilt sofort, Hinweis „ohne Vorlage“ bei wiederhergestellter Aufnahme |
 | Vorlage + Screenshot | nie | Schnipsel geht mit | bewusst anders (Nutzer hat ihn gezielt ausgewählt) |
@@ -135,7 +141,7 @@ Offline-Empfehlung für Dictate Prompt (#553). Kleinkram mit wenig Wirkung (Chat
 | Fenstergröße Einstellungen (#282) | Fix | fest 980×700, an Arbeitsfläche angepasst | erledigt |
 | Kürzel abschaltbar | jedes Kürzel, Glossar ab Werk aus | Diktat, Bearbeiten, Glossar immer belegt | offen (klein) |
 | Telemetrie (#288) | Zähler | keine | bewusst anders (Praxis, Patientendaten) |
-| Problem melden mit letztem Diktat (#240, #549) | Fenster mit letzten Ergebnissen, Mail mit Datei | gleich (seit Abgleich 23.11.), Ergebnisse nur im Speicher | erledigt, siehe Abschnitt „Abgleich 23.11.2026“ |
+| Problem melden mit letztem Diktat (#240, #549) | Fenster mit letzten Ergebnissen, Mail mit Datei | gleich (seit Abgleich 23.11.), Ergebnisse nur im Speicher (Nutzungslog getrennt) | erledigt, siehe Abschnitt „Abgleich 23.11.2026“ |
 | Benachrichtigungen / englische UI | Sprache, Popup-Einstellungen | fest Deutsch | offen (groß) |
 | Welcome-Tour | mehrere Schritte | `WelcomeForm`, fünf Schritte wie der Mac (Plan Schritt 8) | erledigt |
 
@@ -151,7 +157,7 @@ Offline-Empfehlung für Dictate Prompt (#553). Kleinkram mit wenig Wirkung (Chat
 | MCP-Grundwerkzeuge, Stufen, Undo | ja | ja (Abschnitt E) | erledigt |
 | MCP-Meeting-Werkzeuge + Live-Transkript (a5de0e37) | ja | – | offen; danach Datenschutztext unter „Claude & KI-Apps“ anpassen |
 | MCP-Vorlagen-Werkzeug | nein | nein | kein Unterschied (keine Seite hat eins) |
-| MCP `get_recent_interactions` | ja | – | bewusst anders (Windows speichert keine Diktate) |
+| MCP `get_recent_interactions` | ja | – | bewusst anders: das Nutzungslog liest nur der Chat in der App (Scheibe 3), nie MCP |
 
 ## 6. Umfang, den Windows nicht hat
 
@@ -225,7 +231,7 @@ Semantik wie `WhisperShortcut/MCP/` auf dem Mac: `get_configuration` (mit `tune_
 read/propose/apply mit Änderungsliste und Undo, zwei Schlüssel (lesen / ändern, DPAPI). Nur auf Windows:
 `update_quick_instructions`, Anbieterwahl (`dictation.engine`, `dictate_prompt.engine`). Bewusst nicht: Schlüssel,
 Offline-Modus und Mikrofon über KI-Apps. Fehlt noch: Meeting-Werkzeuge (eigener Provider auf `MeetingStore`, der
-jetzt da ist), Vorlagen-Werkzeug (Vorlagen sind jetzt da), `get_recent_interactions` (Windows speichert keine Diktate), Codex.
+jetzt da ist), Vorlagen-Werkzeug (Vorlagen sind jetzt da), `get_recent_interactions` (das Nutzungslog bleibt in der App), Codex.
 
 **Nachtrag 03.11.2026 — Live diktieren (macOS #324 „Dictate Live“):** eigenes Kürzel unter Diktieren (ohne
 Vorgabe, also aus, bis man eins wählt), nur mit Parakeet auf diesem PC und „Automatisch einfügen“ an. Schnitt in

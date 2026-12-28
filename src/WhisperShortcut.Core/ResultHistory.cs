@@ -4,16 +4,19 @@ namespace WhisperShortcut.Core;
 public sealed record DictationResult(DateTime Ts, string Text, string Mode, string? Model, string? TemplateName,
     double? AudioSeconds, string? RawOutput, string AppVersion, string? ConfigHash, IReadOnlyList<string>? GlossaryEchoRemoved);
 
-/// <summary>The last Dictate Prompt answer.</summary>
+/// <summary>
+/// The last Dictate Prompt answer. FrontApp: process name (no .exe) of the window in front when the recording
+/// started (the paste target); never a window title.
+/// </summary>
 public sealed record PromptResult(DateTime Ts, string Instruction, string? SelectedText, string Response, string? Model,
-    string? Provider, bool HadScreenshot, int HistoryTurns, string? QuickInstruction);
+    string? Provider, bool HadScreenshot, int HistoryTurns, string? QuickInstruction, string? FrontApp = null);
 
 /// <summary>The last Read Aloud.</summary>
 public sealed record ReadAloudResult(DateTime Ts, string Text, string? Model, string? Voice);
 
 /// <summary>
-/// The last results the user can report (Mac LastResultStore + TranscriptionHistoryStore). In memory only:
-/// nothing is ever written to disk, so no dictation lingers in a file.
+/// The last results the user can report (Mac LastResultStore + TranscriptionHistoryStore). This store is memory only;
+/// the opt-in usage log (<see cref="UsageLog"/>) is the only place a dictation is written to disk.
 /// </summary>
 public sealed class ResultHistory
 {

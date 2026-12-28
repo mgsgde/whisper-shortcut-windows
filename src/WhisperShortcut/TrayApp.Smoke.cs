@@ -21,6 +21,10 @@ internal sealed partial class TrayApp
                 return;
             }
 
+            // Silero loads on first use now (Mac R240). Start it the way the first cloud dictation would, then wait, so the
+            // gate runs on this recording (the smoke script checks "SPEECH-GATE: Silero VAD ready" comes before "Dictate: recorded").
+            PrepareSpeechGate();
+
             // A careful tester waits for the Silero VAD; without it the gate would let everything through and the check proves nothing.
             Core.Log.Info("Smoke: waiting for the Silero VAD");
             var deadline = Environment.TickCount64 + 180_000;

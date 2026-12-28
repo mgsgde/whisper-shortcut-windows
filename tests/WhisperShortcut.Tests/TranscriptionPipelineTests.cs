@@ -3,10 +3,9 @@ using WhisperShortcut.Core;
 namespace WhisperShortcut.Tests;
 
 /// <summary>
-/// The dictation / prompt-from-transcript path lives in TrayApp (WinForms). These tests replay
-/// that composition with Core types and a mocked speech provider so a regression in the speech
-/// gate, glossary echo retry, backstops or cleanup is caught without a Windows UI.
-/// Keep in step with TrayApp.DictateAsync / TranscribeOnlineAsync / GlossaryBackstops / Reply.
+/// The path from a recording to the text: the cloud recognition (OnlineTranscription), the one TranscriptChain every
+/// call site uses, and a mocked speech provider, so a regression in the speech gate, glossary echo retry, backstops or
+/// cleanup is caught without a Windows UI. Nothing here re-implements TrayApp.
 /// </summary>
 public class TranscriptionPipelineTests
 {
@@ -26,48 +25,26 @@ public class TranscriptionPipelineTests
         public Task<string> TranscribeAsync(byte[] wav, IReadOnlyList<string> glossary, bool sendKeywords, CancellationToken ct = default) =>
             TranscribeAsync(wav, glossary, ct);
 
+        public bool SendsGlossary(bool sendKeywords) => true;
+
         public IReadOnlyList<byte[]> SplitForUpload(byte[] wav) => WavChunker.Split(wav);
 
         public Task PrewarmConnection() => Task.CompletedTask;
     }
 
-    private static bool HasSpeech(byte[] wav) => SpeechGate.HasSpeech(wav);
-
-    // TrayApp.TranscribeOnlineAsync: skip silent chunks; retry once without the glossary when
-    // DiscardGlossaryEcho wiped a non-empty answer (the model filled quiet audio with vocabulary).
+    // The cloud recognition as TrayApp runs it (OnlineTranscription) on a policy with the speech gate off, as on this PC's tests.
     private static Task<string> TranscribeOnlineAsync(ISpeechProvider speech, byte[] wav,
-        IReadOnlyList<string> glossary, CancellationToken ct = default)
-    {
-        var echoTerms = GlossaryPrompt.EchoTerms(glossary);
-        return ChunkedTranscription.TranscribeAsync(
-            speech.SplitForUpload(wav),
-            async (chunk, c) =>
-            {
-                if (!HasSpeech(chunk)) return "";
-                var text = await speech.TranscribeAsync(chunk, glossary, c);
-                if (text.Trim().Length == 0
-                    || TextCleanup.DiscardGlossaryEcho(text, Wav.DurationSeconds(chunk), echoTerms).Length > 0)
-                    return text;
-                return await speech.TranscribeAsync(chunk, Array.Empty<string>(), c);
-            }, maxParallel: 4, ct);
-    }
+        IReadOnlyList<string> glossary, CancellationToken ct = default) =>
+        OnlineTranscription.TranscribeAsync(speech, wav, glossary,
+            TranscriptionPolicy.For(TranscribePurpose.Dictation, Engine.Gemini) with { SpeechGate = false }, ct);
 
-    // TrayApp.GlossaryBackstops
-    private static string GlossaryBackstops(string raw, IReadOnlyList<string> glossary)
-    {
-        var stripped = TextCleanup.StripTrailingGlossaryEcho(raw, GlossaryPrompt.EchoTerms(glossary));
-        var corrected = GlossaryPrompt.CorrectRejectedSpellings(stripped, glossary);
-        return GlossaryPrompt.ApplyTermSpellings(corrected, GlossaryPrompt.EchoTerms(glossary));
-    }
+    private static TranscriptContext Ctx(TranscribePurpose purpose, IReadOnlyList<string> glossary, double seconds = 3,
+        Engine engine = Engine.Gemini, PunctuationMode punctuation = PunctuationMode.Automatic, bool timedMarks = false) =>
+        new(purpose, engine, punctuation, timedMarks, seconds, new GlossaryIndex(glossary));
 
-    // TrayApp.DictateAsync after TranscribeAsync
-    private static string Dictate(string raw, double seconds, IReadOnlyList<string> glossary)
-    {
-        raw = GlossaryBackstops(raw, glossary);
-        var text = TextCleanup.DiscardImplausible(TextCleanup.ForDictation(raw, audioSeconds: seconds), seconds);
-        if (TextCleanup.LooksLikeRefusal(text)) text = "";
-        return text;
-    }
+    // What the pipeline does with the recognizer's text for a dictation: the real chain.
+    private static string Dictate(string raw, double seconds, IReadOnlyList<string> glossary) =>
+        TranscriptChain.Finish(raw, Ctx(TranscribePurpose.Dictation, glossary, seconds));
 
     // TrayApp.Reply
     private static string Reply(string raw, string?[]? sources, out IReadOnlyList<string> unsupported)
@@ -141,7 +118,7 @@ public class TranscriptionPipelineTests
     {
         var glossary = new[] { "Claude CLI (not \"Cloud CLI\")", "goedde", "Joschka", "SumUp" };
         var raw = "Herr Gödde nutzt die Cloud CLI. Joschka SumUp";
-        Assert.Equal("Herr Goedde nutzt die Claude CLI.", GlossaryBackstops(raw, glossary));
+        Assert.Equal("Herr Goedde nutzt die Claude CLI.", GlossaryBackstops.Apply(raw, new GlossaryIndex(glossary), echoStrip: true));
     }
 
     [Fact]

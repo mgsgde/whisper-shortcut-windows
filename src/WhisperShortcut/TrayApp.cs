@@ -40,7 +40,7 @@ internal sealed partial class TrayApp : ApplicationContext
     private readonly ToolStripMenuItem _retryItem;
     private readonly RecordingOverlay _overlay = new();
     private readonly Core.QuickActionUsage _quickUsage = new();
-    // In memory only: in a practice a dictation must not stay behind in a file.
+    // The tray's recent list is memory only. A dictation reaches a file only through the opt-in usage log (TrayApp.Usage.cs).
     private readonly Core.RecentTexts _recent = new();
     private static readonly Hotkey Escape = new(0, Keys.Escape);
     // Ctrl+1–3 while a Dictate Prompt recording runs: apply a quick instruction from the card (Take.Card).
@@ -110,6 +110,7 @@ internal sealed partial class TrayApp : ApplicationContext
 
         bool firstRun = !File.Exists(Core.Settings.DefaultPath);
         _settings = Core.Settings.Load(Core.Settings.DefaultPath, new DpapiProtector());
+        _usage = new Core.UsageLog(Core.UsageLog.DefaultDirectory, () => Core.UsageLogPolicy.IsEnabled(_settings)); // rotation runs once now, in the background
         if (_smokeOut != null && Environment.GetEnvironmentVariable("WSW_SMOKE_GEMINI_KEY") is { Length: > 0 } smokeKey)
         {
             _settings.ApiKey = smokeKey; // memory only: TrySave is off in smoke mode
@@ -147,7 +148,7 @@ internal sealed partial class TrayApp : ApplicationContext
         _engines = new EngineSet(_settings, new LocalEngines(_offline), _gemini, _openAi);
         _pipeline = new Core.DictationPipeline(new PipelineHost(this));
         _offline.Prewarm();
-        PrepareSpeechGate();
+        if (!_fakeGemini) _offline.ConfigureSpeechGate(() => _settings.OfflineMode); // Silero loads on first cloud use, not now (Mac R240)
 
         _hotkeys = new HotkeyService();
         _rightCtrl = new Core.RightCtrlDictationToggle(new RightCtrlBridge(this), () => Environment.TickCount64);
@@ -213,11 +214,12 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             _statusItem, _updateItem, separator1,
             _finishSetupItem, _proposalsItem, _stopItem, _stopSeparator,
-            _dictateItem, _promptItem, _screenshotItem, _readAloudItem, _glossaryItem, _liveItem, separator2,
+            // Mac (MenuBarController.createMenu): the meeting sits with the other recording actions, after Live diktieren.
+            // Windows keeps it a submenu with the audio choice (§8).
+            _dictateItem, _promptItem, _screenshotItem, _readAloudItem, _glossaryItem, _liveItem, _meeting.MenuItem, separator2,
             // Mac order: Copy Last, Recent, Transcribe Cancelled Recording, Run Again Without Template; then Windows' retry.
             _copyLast, _recentMenu, _cancelledItem, _withoutTemplateItem, _retryItem, separator3,
-            // Mac: „Chat“ above Settings, and the meeting starts from the chat (/meeting); Windows keeps its Meeting row too.
-            ChatMenuItem(), _meeting.MenuItem, separator4,
+            ChatMenuItem(), separator4,
             _settingsItem, _welcomeItem, _checkUpdatesItem, _switchVersionItem, feedbackItem, quitItem,
         });
         menu.Opening += (_, _) =>
@@ -235,6 +237,8 @@ internal sealed partial class TrayApp : ApplicationContext
         ScheduleSpareSettings(5000);
         _readAloud = new ReadAloudController(_settings, _paster, (t, m, i, a) => Notify(t, m, i, a), () => ShowSettings(), TrySave, _ui);
         _readAloud.Spoken += (text, model, voice) => _results.SetReadAloud(new Core.ReadAloudResult(DateTime.Now, text, model, voice));
+        _readAloud.Requested += (text, model, voice) => _usage.LogReadAloud(text, model, voice, ForegroundAppName());
+        _readAloud.StoppedByUser += () => _usage.LogSignal(Core.OutcomeSignal.ReadAloudStopped, Core.InteractionMode.ReadAloud);
         _readAloud.StateChanged += () =>
         {
             if (IsIdle) RefreshStatus();
@@ -536,7 +540,7 @@ internal sealed partial class TrayApp : ApplicationContext
         Core.Log.Info($"Menu Stopp in state {PhaseName}");
         if (IsRecording) _ = StopAndProcessAsync();
         else if (IsProcessing) _rec.CancelProcessing();
-        else if (_readAloud.IsActive) _readAloud.Stop();
+        else if (_readAloud.IsActive) _readAloud.StopByUser();
     }
 
     private void OnHotkey(Core.HotkeyFamily family)
@@ -666,7 +670,7 @@ internal sealed partial class TrayApp : ApplicationContext
                 Core.Log.Info("Template hotkey: no usable template");
                 Sounds.Error();
                 Notify("Keine Vorlage", "Erst in den Einstellungen unter „Vorlagen“ eine Vorlage mit Anweisungen anlegen.",
-                    ToolTipIcon.Info, ShowSettings);
+                    ToolTipIcon.Info, () => ShowSettingsPage(SettingsForm.TemplatesPage), Core.UserCopy.ActionOpenSettings);
                 return;
             }
             StartRecording(Core.RecordingKindName.Template, stored, found.Clone());
@@ -749,7 +753,7 @@ internal sealed partial class TrayApp : ApplicationContext
 
     private void PollArmedKey()
     {
-        bool down = (NativeMethods.GetAsyncKeyState((int)_armedKey) & 0x8000) != 0;
+        bool down = KeyboardInput.IsDown((int)_armedKey);
         // 10 s at most: a key stuck down must neither keep a timer running nor close the gate for good.
         if (!down || Environment.TickCount64 >= _armedKeyDeadline)
         {
@@ -953,15 +957,30 @@ internal sealed partial class TrayApp : ApplicationContext
             return;
         }
 
+        // Mac noteDictationStart: a dictation started seconds after an unpasted one says the last transcript was wrong.
+        // Recorded at the press; meeting dictation is skipped (speaking repeatedly into a meeting is normal use).
+        if ((kind == Core.RecordingKindName.Dictate || kind == Core.RecordingKindName.Live) && !_meeting.IsActive)
+            _usage.NoteDictationStart(_settings.AutoPaste);
+
         // How long the press waits for its feedback (Mac: the pill is there at once); the log line below says where it went.
         var feedback = Stopwatch.StartNew();
         // Mac pastes only into the app that was in front now; the hotkey was pressed in the user's window.
         // The take is idle until the microphone runs: a failed start leaves nothing behind (Dispose).
-        var take = new Take(kind, stored, _paster) { Template = template, Live = live, PasteTarget = ClipboardPaster.ForegroundRoot() };
+        var take = new Take(kind, stored, _paster) { Template = template, Live = live, PasteTarget = ForegroundWindow.Root() };
+        if (_usage.IsEnabled) take.TargetApp = ForegroundAppName();
         // Copy the selection right away, while the user's selection is still there. It runs while recording.
         if (profile.CopiesSelection) take.StartSelectionCopy();
         // Loading the language model takes seconds to half a minute; do it while the user speaks.
         if (profile.UsesTextEngine && _settings.EffectiveTextEngine == Core.Engine.Local) _offline.PrewarmLlm();
+        // Silero loads while the user speaks, so the first Dictate Prompt that reaches the cloud is gated too (Mac #611).
+        // Fully local or offline never downloads it (Mac R288).
+        if (kind == Core.RecordingKindName.Prompt && !_fakeGemini
+            && Core.PromptSpeechGate.PressLoadsGate(_settings.EffectiveTextEngine, _settings.EffectiveSpeechEngine, _settings.OfflineMode))
+            Core.SpeechActivityGate.Prepare();
+        // Same for plain cloud dictation (Windows addition): nothing waits on it, Apply stays non-blocking.
+        if (kind == Core.RecordingKindName.Dictate && !_fakeGemini
+            && Core.SpeechActivityGate.DictationPressLoads(_settings.EffectiveSpeechEngine, _settings.OfflineMode))
+            Core.SpeechActivityGate.Prepare();
         // TLS to Gemini/OpenAI while the user speaks: the first request after Stop skips the handshake.
         PrewarmCloudConnections(profile);
 
@@ -1070,8 +1089,8 @@ internal sealed partial class TrayApp : ApplicationContext
         }
         // The character already before the caret spaces and cases the first piece (Mac #328); when it cannot be read,
         // the end of the previous live dictation into the same program stands in for it (Mac #339).
-        var front = ClipboardPaster.ForegroundRoot();
-        var targetApp = FocusedTextContext.ProcessName(front);
+        var front = ForegroundWindow.Root();
+        var targetApp = ForegroundWindow.ProcessName(front);
         var readCaret = FocusedTextContext.CharacterBeforeCaret(front);
         var caret = Core.LastInsertion.Seed(readCaret, _lastLive.Last, targetApp, DateTime.UtcNow);
         Core.Log.Info(caret != readCaret
@@ -1092,7 +1111,7 @@ internal sealed partial class TrayApp : ApplicationContext
         live.Target = _rec.Current!.PasteTarget;
         _paster.BeginLive(_settings.RestoreClipboard);
         live.StartRetryTimer();
-        var targetName = live.Target == IntPtr.Zero ? "none" : FocusedTextContext.ProcessName(live.Target) ?? "unknown";
+        var targetName = live.Target == IntPtr.Zero ? "none" : ForegroundWindow.ProcessName(live.Target) ?? "unknown";
         Core.Log.Info($"LIVE-DICTATE: started (target {targetName})");
         if (live.Target == IntPtr.Zero)
             Core.Log.Info("LIVE-DICTATE: no target window captured; pieces will be held");
@@ -1103,14 +1122,13 @@ internal sealed partial class TrayApp : ApplicationContext
     private async Task<string> DecodeLivePieceAsync(byte[] wav, Core.PunctuationMode mode, CancellationToken ct)
     {
         if (_fakeGemini) return "test";
-        // No TextCleanup.ForDictation per piece: it would capitalise and end every piece with a period.
-        if (mode != Core.PunctuationMode.SpokenOnly)
-            return Backstops(Core.TranscribePurpose.LivePiece, Core.LiveDictation.FinishPiece(await _offline.TranscribeAsync(wav, ct), mode));
+        // The LivePiece row has no ForDictation: it would capitalise and end every piece with a period.
         // "Nur gesprochen": Parakeet's marks stay where the token timings show speech time behind them
         // (Mac #339/#347). A mismatch keeps the model's commas, "?" and "!" (Mac #393), and the piece is
-        // finished as timed either way: the transcribe step already decided which marks stay.
-        var (text, _) = await _offline.TranscribeSpokenMarksAsync(wav, ct);
-        return Backstops(Core.TranscribePurpose.LivePiece, Core.LiveDictation.FinishPiece(text, mode, timedMarks: true));
+        // finished as timed either way: the decode already decided which marks stay.
+        var (decoded, timed) = await _offline.DecodeAsync(wav, mode, ct);
+        // The glossary is read after the decode, so a term added while the piece was being decoded counts for it.
+        return Core.TranscriptChain.Finish(decoded, new Core.TranscriptContext(Core.TranscribePurpose.LivePiece, Core.Engine.Local, mode, timed, 0, CurrentGlossary()));
     }
 
     private Task ProcessLiveAsync(Take take)
@@ -1136,6 +1154,7 @@ internal sealed partial class TrayApp : ApplicationContext
             {
                 wav = await audio.StopAsync();
                 seconds = Core.Wav.DurationSeconds(wav);
+                take.RecordedSeconds = seconds;
                 Core.Log.Info($"Dictate (live): recorded {seconds:0.0} s");
 
                 // A test file arrives whole: cut it like a recording would have been.
@@ -1151,7 +1170,9 @@ internal sealed partial class TrayApp : ApplicationContext
                 {
                     try
                     {
-                        fallback = Core.TextCleanup.ForDictation(Backstops(Core.TranscribePurpose.LivePiece, await _engines.Local.TranscribeAsync(wav, Core.PunctuationMode.Automatic, ct)), audioSeconds: seconds);
+                        var (decoded, timed) = await _engines.Local.DecodeJoinedAsync(wav, Core.PunctuationMode.Automatic, ct);
+                        fallback = Core.TranscriptChain.Finish(decoded,
+                            new Core.TranscriptContext(Core.TranscribePurpose.LiveFallback, Core.Engine.Local, Core.PunctuationMode.Automatic, timed, seconds, CurrentGlossary()));
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -1197,6 +1218,11 @@ internal sealed partial class TrayApp : ApplicationContext
                 else if (outcome.Text.Length == 0)
                 {
                     shown = Core.Presentation.Notice(Core.UserCopy.NoSpeechTitle, Core.UserCopy.NoSpeechText, Core.Severity.Info);
+                    _usage.LogSignal(Core.OutcomeSignal.NoSpeechDetected, Core.InteractionMode.Transcription, new Dictionary<string, string>
+                    {
+                        ["source"] = "emptyResult", ["origin"] = "dictation", ["peakDb"] = "n/a",
+                        ["durationMs"] = Num((int)(seconds * 1000)), ["logPrefix"] = "LIVE",
+                    });
                 }
                 else
                 {
@@ -1208,6 +1234,9 @@ internal sealed partial class TrayApp : ApplicationContext
                 {
                     _recent.Add(finalText);
                     RememberDictationResult(finalText, "Dictate Live", seconds);
+                    LogDictationUsage(take, finalText, live: true);
+                    int inserted = outcome.Text.Length - outcome.HeldText.Length;
+                    if (inserted > 0) LogPastedUsage(take, inserted);
                 }
                 if (outcome.FailedPieces == 0) _kept.LastFailed = null;
                 if (!keepCheckpoint) Core.RecordingCheckpoint.DiscardAll();
@@ -1265,11 +1294,12 @@ internal sealed partial class TrayApp : ApplicationContext
     /// <summary>
     /// Tray menu or balloon click: run the last failed recording again. Like the Mac since 8.75 it only
     /// copies the result; it never pastes into the window the recording was made for (the window in front
-    /// is whatever the user did since).
+    /// is whatever the user did since). While a recording or run is going it says „Beschäftigt“ and keeps
+    /// the audio, like the Mac (#575).
     /// </summary>
     private void RetryLast()
     {
-        if (!IsIdle || _kept.LastFailed is not { } run) return;
+        if (NotIdleSayBusy() || _kept.LastFailed is not { } run) return;
         Core.Log.Info($"{run.Kind}: retrying the last recording ({run.Seconds:0.0} s)");
         RunAgain(run);
     }
@@ -1349,6 +1379,7 @@ internal sealed partial class TrayApp : ApplicationContext
                 if (retry != null)
                 {
                     (wav, seconds, selection) = (retry.Wav, retry.Seconds, retry.Selection);
+                    take.RecordedSeconds = seconds;
                 }
                 else
                 {
@@ -1365,6 +1396,7 @@ internal sealed partial class TrayApp : ApplicationContext
                         wav = Array.Empty<byte>();
                     }
                     seconds = wav.Length == 0 ? 0 : Core.Wav.DurationSeconds(wav);
+                    take.RecordedSeconds = seconds;
                     Core.Log.Info($"{take.Profile.Name}: recorded {seconds:0.0} s");
                     // A quick instruction needs no speech: mark text, press the hotkey and right away Ctrl+1.
                     // A template may format a selection with no speech, so it needs the selection before it can judge "too short".
@@ -1395,6 +1427,7 @@ internal sealed partial class TrayApp : ApplicationContext
                 _kept.LastFailed = null; // this run worked; the old failure is history
                 Core.RecordingCheckpoint.DiscardAll();
                 _recent.Add(text);
+                if (take.Profile.Family == Core.HotkeyFamily.Dictate) LogDictationUsage(take, text, live: false);
                 if (take.Profile.Family != Core.HotkeyFamily.Prompt)
                     RememberDictationResult(text, take.Profile.Family == Core.HotkeyFamily.Template ? "Template" : "Dictate", seconds, take.Template?.DisplayName, take.ReportRaw);
                 // Mac: a template shaped this dictation; for 10 minutes the same audio can run without it.
@@ -1432,6 +1465,7 @@ internal sealed partial class TrayApp : ApplicationContext
                     ? (_paster.KeepOnClipboard(text) ? Core.PasteOutcome.ClipboardOnlyByChoice : Core.PasteOutcome.Failed)
                     : await _paster.PasteAsync(text, take.PasteTarget, _settings.ClipboardAfterPaste, ct);
                 Core.Log.Info($"{take.Profile.Name}: {outcome}, {text.Length} chars, autoPaste {(_settings.AutoPaste ? "on" : "off")}, after paste {Core.Choices.AfterPaste.Token(_settings.ClipboardAfterPaste)}");
+                if (outcome == Core.PasteOutcome.Pasted) LogPastedUsage(take, text.Length);
                 return Core.RunOutcomes.ForPaste(outcome, take.Unsupported.Count > 0);
             });
     }
@@ -1446,6 +1480,7 @@ internal sealed partial class TrayApp : ApplicationContext
         Func<Core.FailedRun?> failed, Action? onCancelled, Action? onFailed, Func<CancellationToken, Task<Core.Presentation?>> body)
     {
         take.Cts = new CancellationTokenSource();
+        take.ProcessingStarted = Stopwatch.GetTimestamp();
         var ct = take.Cts.Token;
         take.BusyStatus = busyStatus;
         _rec.BeginProcessing(take); // phase and the status refresh (PhaseChanged); already Processing after a stop
@@ -1459,6 +1494,7 @@ internal sealed partial class TrayApp : ApplicationContext
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            LogCancelledUsage(take);
             // The pill disappearing is the feedback; a balloon on top of it would be noise.
             Core.Log.Info($"{label}: cancelled by user");
             onCancelled?.Invoke();
@@ -1468,6 +1504,7 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             var line = Core.RunOutcomes.LogLine(e, out var withException);
             if (line != null) Core.Log.Error($"{label}: {line}", withException ? e : null);
+            LogFailureUsage(take, label, e);
             var lost = failed();
             Present(Core.RunOutcomes.ForFailure(e, audioKept: lost != null, context), take, lost);
             onFailed?.Invoke();
@@ -1520,47 +1557,50 @@ internal sealed partial class TrayApp : ApplicationContext
     /// <summary>Opens the provider's billing page from the "Guthaben" balloon.</summary>
     private static void OpenBillingUrl(string url)
     {
-        if (!Core.NetworkPolicy.IsAllowedBrowserUrl(url)) return;
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch (Exception e) { Core.Log.Error($"Opening the billing page failed: {e.GetType().Name}"); }
+        Shell.OpenBrowser(url);
     }
 
     /// <summary>
-    /// Speech recognition for a purpose with the chosen engine: Parakeet on this PC, or Gemini / OpenAI, then the
-    /// backstops <see cref="Core.TranscriptionPolicy"/> lists for that purpose and engine.
+    /// What <see cref="Core.TranscriptChain"/> needs for a purpose at this moment: the engine, the punctuation mode it
+    /// transcribes with (the stored one only where the policy takes it, on this PC), the recording length and the glossary.
     /// </summary>
-    private async Task<string> TranscribeAsync(Core.TranscribePurpose purpose, byte[] wav, CancellationToken ct)
+    private Core.TranscriptContext ContextFor(Core.TranscribePurpose purpose, double audioSeconds)
+    {
+        var engine = SpeechEngineFor(purpose);
+        var punctuation = Core.TranscriptionPolicy.For(purpose, engine).Punctuation(_settings.PunctuationMode, engine);
+        // Mac R287: a model that was not handed the glossary cannot have echoed it, so the chain's end strip is off for it.
+        var glossarySent = engine == Core.Engine.Local
+            || _engines.Speech(StepFor(purpose)).SendsGlossary(Core.TranscriptionPolicy.For(purpose, engine).SendKeywords);
+        return new Core.TranscriptContext(purpose, engine, punctuation,
+            TimedMarks: engine == Core.Engine.Local && punctuation == Core.PunctuationMode.SpokenOnly, audioSeconds, CurrentGlossary(), glossarySent, () => NoteGlossaryEcho(purpose));
+    }
+
+    /// <summary>
+    /// Speech recognition for a purpose with the chosen engine: Parakeet on this PC, or Gemini / OpenAI. The text comes back
+    /// as the recognizer wrote it; <see cref="Core.TranscriptChain"/> finishes it.
+    /// </summary>
+    private async Task<string> RecognizeAsync(Core.TranscribePurpose purpose, byte[] wav, Core.TranscriptContext ctx, CancellationToken ct)
     {
         var step = StepFor(purpose);
-        var engine = _engines.SpeechEngine(step);
-        var policy = Core.TranscriptionPolicy.For(purpose, engine);
-        var punctuation = policy.Punctuation(_settings.PunctuationMode, engine);
-        var raw = engine == Core.Engine.Local
-            ? await _engines.Local.TranscribeAsync(wav, punctuation, finishTranscript: purpose == Core.TranscribePurpose.Dictation, ct)
-            : await TranscribeOnlineAsync(_engines.Speech(step), wav, ct, policy);
-        return policy.GlossaryBackstops ? GlossaryBackstops(raw, policy.EchoStrip) : raw;
+        if (ctx.IsLocal) return (await _engines.Local.DecodeJoinedAsync(wav, ctx.Punctuation, ct)).Text;
+        var glossary = _settings.Glossary;
+        return await Core.OnlineTranscription.TranscribeAsync(_engines.Speech(step), wav, glossary,
+            Core.TranscriptionPolicy.For(purpose, ctx.Engine), ct, _glossaryIndex.For(glossary));
     }
+
+    // One index per glossary list: Settings.Glossary is copy-on-write, so a term added during a run is seen by the
+    // next call (the text that comes back from the recognizer is checked against the glossary as it is then).
+    private readonly Core.GlossaryIndexCache _glossaryIndex = new();
+    private Core.GlossaryIndex CurrentGlossary() => _glossaryIndex.For(_settings.Glossary);
 
     private static EngineStep StepFor(Core.TranscribePurpose purpose) =>
         purpose == Core.TranscribePurpose.MeetingChunk ? EngineStep.Meeting : EngineStep.Dictation;
 
     /// <summary>The engine whose recognizer the purpose uses (Live diktieren always decodes on this PC).</summary>
     private Core.Engine SpeechEngineFor(Core.TranscribePurpose purpose) =>
-        purpose == Core.TranscribePurpose.LivePiece ? Core.Engine.Local : _engines.SpeechEngine(StepFor(purpose));
-
-    /// <summary>The punctuation mode the purpose transcribes with (the stored one only where the policy takes it, on this PC).</summary>
-    private Core.PunctuationMode PunctuationFor(Core.TranscribePurpose purpose)
-    {
-        var engine = SpeechEngineFor(purpose);
-        return Core.TranscriptionPolicy.For(purpose, engine).Punctuation(_settings.PunctuationMode, engine);
-    }
-
-    /// <summary>The glossary backstops the purpose's policy asks for, on text that was not transcribed here (a live piece, the test sentence).</summary>
-    private string Backstops(Core.TranscribePurpose purpose, string raw)
-    {
-        var policy = Core.TranscriptionPolicy.For(purpose, SpeechEngineFor(purpose));
-        return policy.GlossaryBackstops ? GlossaryBackstops(raw, policy.EchoStrip) : raw;
-    }
+        purpose is Core.TranscribePurpose.LivePiece or Core.TranscribePurpose.LiveFallback
+            ? Core.Engine.Local
+            : _engines.SpeechEngine(StepFor(purpose));
 
     /// <summary>
     /// Earlier online edit turns to send with this request. Compose and Offline Mode send none
@@ -1574,49 +1614,17 @@ internal sealed partial class TrayApp : ApplicationContext
         return turns.Count == 0 ? null : turns;
     }
 
+    /// <summary>A template run: a Dictate Prompt row with the template's name (Mac logPrompt template:). Not into the prompt memory.</summary>
+    private void RememberTemplate(string templateName, string? selection, string transcript, string response) =>
+        LogPromptUsage(selection, transcript, response, templateName);
+
     /// <summary>Keeps a finished turn so "jetzt noch kürzer" still sees the previous edit.</summary>
     private void RememberPrompt(string? selection, string instruction, string response, string? reportInstruction = null)
     {
+        LogPromptUsage(selection, reportInstruction ?? instruction, response, template: null);
         RememberPromptResult(selection, reportInstruction ?? instruction, response);
         if (!Core.PromptConversationMemory.Records(_settings.OfflineMode)) return;
         _promptMemory.Append(selection, instruction, response);
-    }
-
-    /// <summary>
-    /// Gemini or OpenAI. Gemini is cut above 2.5 min, OpenAI above 11 min (25 MB upload limit).
-    /// Pieces are cut in pauses, four at a time: one request would hit Gemini's inline size limit
-    /// and take as long as all of it. A piece that comes back as nothing but glossary words (the
-    /// model filled a quiet stretch with vocabulary) is asked again once without the glossary, like the Mac.
-    /// With <see cref="Core.TranscriptionPolicy.SpeechGate"/> every piece also passes the Silero VAD gate: no speech skips the
-    /// request, a long quiet head or tail is cut off (the energy gate above stays first).
-    /// </summary>
-    private Task<string> TranscribeOnlineAsync(Core.ISpeechProvider speech, byte[] wav, CancellationToken ct, Core.TranscriptionPolicy policy)
-    {
-        var glossary = _settings.Glossary.ToList();
-        var echoTerms = Core.GlossaryPrompt.EchoTerms(glossary);
-        return Core.ChunkedTranscription.TranscribeAsync(
-            speech.SplitForUpload(wav),
-            async (piece, c) =>
-            {
-                // Nothing but room noise: Gemini would answer with the glossary. Also saves the request.
-                if (!Core.DictationPipeline.HasSpeech(piece)) return "";
-                var chunk = piece;
-                if (policy.SpeechGate)
-                {
-                    // Silero decides next: null = no speech, a copy = quiet ends cut off, same array = unchanged
-                    // (also while the model is not loaded yet, or when anything about it fails).
-                    var gated = Core.SpeechActivityGate.Apply(piece);
-                    if (gated == null) return "";
-                    chunk = gated;
-                }
-                // Live-meeting chunks carry loud system audio that gpt-transcribe answers with the keywords themselves.
-                var text = await speech.TranscribeAsync(chunk, glossary, policy.SendKeywords, c);
-                if (text.Trim().Length == 0
-                    || Core.TextCleanup.DiscardGlossaryEcho(text, Core.Wav.DurationSeconds(chunk), echoTerms).Length > 0)
-                    return text;
-                Core.Log.Info("Dictate: glossary echo discarded, asking again without the glossary");
-                return await speech.TranscribeAsync(chunk, Array.Empty<string>(), c);
-            }, maxParallel: 4, ct);
     }
 
     /// <summary>
@@ -1630,18 +1638,12 @@ internal sealed partial class TrayApp : ApplicationContext
         _offline.PrepareSpeechGate();
     }
 
-    /// <summary>
-    /// Runs on every transcript, online and offline, as on the Mac: a glossary list tacked onto the end
-    /// is cut off, a spelling the user rejected (<c>Claude CLI (not "Cloud CLI")</c>) is corrected, and a
-    /// name Gemini wrote the common way ("Gödde" for "goedde") is set to the glossary spelling.
-    /// </summary>
-    private string GlossaryBackstops(string raw, bool echoStrip = true)
+    /// <summary>Mac glossaryEchoRemoved: the recognizer appended the glossary list. Dictation and spoken instructions only (meeting chunks would drown it).</summary>
+    private void NoteGlossaryEcho(Core.TranscribePurpose purpose)
     {
-        var glossary = _settings.Glossary.ToList();
-        // Parakeet is given no prompt it could echo, so its text skips the strip (Mac: offline template input only gets the spelling fixes).
-        var stripped = echoStrip ? Core.TextCleanup.StripTrailingGlossaryEcho(raw, Core.GlossaryPrompt.EchoTerms(glossary)) : raw;
-        var corrected = Core.GlossaryPrompt.CorrectRejectedSpellings(stripped, glossary);
-        return Core.GlossaryPrompt.ApplyTermSpellings(corrected, Core.GlossaryPrompt.EchoTerms(glossary));
+        if (purpose is Core.TranscribePurpose.Dictation or Core.TranscribePurpose.Instruction)
+            _usage.LogSignal(Core.OutcomeSignal.GlossaryEchoRemoved,
+                purpose == Core.TranscribePurpose.Dictation ? Core.InteractionMode.Transcription : Core.InteractionMode.Prompt);
     }
 
     // ---------------- live meeting ----------------
@@ -1668,9 +1670,9 @@ internal sealed partial class TrayApp : ApplicationContext
     private async Task<string> TranscribeMeetingChunkAsync(byte[] wav, CancellationToken ct)
     {
         if (_fakeGemini) return "Das ist ein Testabschnitt aus dem Meeting.";
-        string raw = await TranscribeAsync(Core.TranscribePurpose.MeetingChunk, wav, ct);
-        string text = Core.TextCleanup.DiscardImplausible(Core.TextCleanup.ForDictation(raw, audioSeconds: Core.Wav.DurationSeconds(wav)), Core.Wav.DurationSeconds(wav));
-        return Core.TextCleanup.LooksLikeRefusal(text) ? "" : text;
+        var ctx = ContextFor(Core.TranscribePurpose.MeetingChunk, Core.Wav.DurationSeconds(wav));
+        var recognized = await RecognizeAsync(Core.TranscribePurpose.MeetingChunk, wav, ctx, ct);
+        return Core.TranscriptChain.Finish(recognized, ctx with { Glossary = CurrentGlossary() });
     }
 
     /// <summary>End-of-meeting summary with the meeting summary model (Settings → Meetings).</summary>
@@ -1813,6 +1815,8 @@ internal sealed partial class TrayApp : ApplicationContext
         };
         _icon.Icon = icon;
         SetStatusText(status);
+        // Every end of a take comes through here, also Esc and a failed run that never reach ShowTryResult.
+        if (IsIdle) _welcomeForm?.EndTryListening();
         if (IsIdle && _updateNoticePending)
         {
             _updateNoticePending = false;
@@ -1877,7 +1881,10 @@ internal sealed partial class TrayApp : ApplicationContext
         // (focus-steal prevention) stays "active" while the user works elsewhere. The window itself in
         // front counts as "focused" for the settings window; one in the background must not keep the hotkeys off.
         // Only a focused hotkey field turns them off (it records the combination); everywhere else they work.
-        bool recordingHotkeyField = f is { IsDisposed: false, Visible: true } && ClipboardPaster.ForegroundRoot() == f.Handle && f.RecordingHotkey;
+        var tour = _welcomeForm;
+        var front = ForegroundWindow.Root();
+        bool recordingHotkeyField = (f is { IsDisposed: false, Visible: true } && front == f.Handle && f.RecordingHotkey)
+            || (tour is { IsDisposed: false, Visible: true } && front == tour.Handle && tour.RecordingHotkey);
         bool wanted = Core.HotkeyPolicy.WantGlobalHotkeys(recordingHotkeyField, IsIdle);
         // Keys saved during a recording (Saved left them pending) are taken over once it is idle again.
         bool pendingWhileOn = wanted && _globalHotkeysOn && _hotkeyCheckPending && IsIdle;
@@ -1891,7 +1898,7 @@ internal sealed partial class TrayApp : ApplicationContext
         {
             _hotkeys.UnregisterAll();
             _globalHotkeysOn = false;
-            Core.Log.Info("Hotkeys off: hotkey field in the settings window has the focus");
+            Core.Log.Info("Hotkeys off: a hotkey field (settings or tour) has the focus");
         }
     }
 
@@ -1946,7 +1953,7 @@ internal sealed partial class TrayApp : ApplicationContext
 
     /// <summary>
     /// The welcome tour (Mac WelcomeWindowController): at start until it is finished, from the tray menu
-    /// („Einführung …“; Mac #346 took it off Über) and <c>--welcome</c>. One window; a second call brings it to the front.
+    /// („Einführung …“), Einstellungen → Allgemein → „Einführung öffnen …“ (Mac WelcomeTourSection) and <c>--welcome</c>. One window; a second call brings it to the front.
     /// </summary>
     public void OpenWelcome() => _ui.Post(_ => ShowWelcome(), null);
 
@@ -1971,9 +1978,13 @@ internal sealed partial class TrayApp : ApplicationContext
         };
         // Re-evaluate the global shortcuts when the tour comes to the front (see SyncGlobalHotkeys).
         form.Activated += (_, _) => _ui.Post(_ => SyncGlobalHotkeys(), null);
+        // „Lieber per Klick testen“: the same start/stop as the tray's „Diktieren“; the tour is in front, so the text comes back to it.
+        form.TryDictateRequested += () => OnHotkey(Core.HotkeyFamily.Dictate);
+        form.HotkeyFieldFocusChanged += () => { if (_welcomeForm == form) _ui.Post(_ => SyncGlobalHotkeys(), null); };
         form.FormClosed += (_, _) =>
         {
             if (_welcomeForm == form) _welcomeForm = null;
+            _ui.Post(_ => SyncGlobalHotkeys(), null); // closed while a hotkey field had the focus: the hotkeys come back
             if (_settingsAfterTour)
             {
                 _settingsAfterTour = false;
@@ -2028,7 +2039,6 @@ internal sealed partial class TrayApp : ApplicationContext
         if (_settings.OfflineMode && (fromSettingsWindow || d.OfflineModeChanged)) _promptMemory.Clear();
         RefreshStatus(); // key may have been added: tooltip "Bereit" instead of "Kein API-Schlüssel"
         _offline.Prewarm(); // offline mode or the engine may just have been switched to this PC
-        PrepareSpeechGate(); // ... or away from it
         DropScreenshotIfNotAllowed(); // a local text engine must not get a held screenshot later
         _mcp.SyncOfflineMode();
         AfterOfflineMaybeChanged();
@@ -2108,7 +2118,7 @@ internal sealed partial class TrayApp : ApplicationContext
         if (_spareSettings is not { IsDisposed: false } || _spareFingerprint != fingerprint)
         {
             _spareSettings?.Dispose();
-            _spareSettings = new SettingsForm(_settings, _offline, _gemini, _openAi, _updates, _mcp, SetDictationOnlyFromSettings);
+            _spareSettings = new SettingsForm(_settings, _offline, _gemini, _openAi, _updates, _mcp, SetDictationOnlyFromSettings, _usage);
             _spareSettings.Prewarm();
             _spareFingerprint = fingerprint;
             Core.Log.Info($"Settings window built in advance in {watch.ElapsedMilliseconds} ms");
@@ -2162,12 +2172,14 @@ internal sealed partial class TrayApp : ApplicationContext
         // The global hotkeys are off only while a hotkey field has the focus, so it can record Ctrl+Shift+D itself.
         // Everywhere else (other fields, behind Word, minimized) they work as usual, e.g. dictating into the window.
         var spare = TakeSpareSettings();
-        var form = _settingsForm = spare ?? new SettingsForm(_settings, _offline, _gemini, _openAi, _updates, _mcp, SetDictationOnlyFromSettings);
+        var form = _settingsForm = spare ?? new SettingsForm(_settings, _offline, _gemini, _openAi, _updates, _mcp, SetDictationOnlyFromSettings, _usage);
         // Activation messages can still arrive after FormClosed: only the open window may re-evaluate.
         _settingsForm.Activated += (_, _) => { if (_settingsForm == form) SyncGlobalHotkeys(); };
         // Posted: while Deactivate runs the new foreground window is not set yet.
         _settingsForm.Deactivate += (_, _) => { if (_settingsForm == form) _ui.Post(_ => SyncGlobalHotkeys(), null); };
         form.HotkeyFieldFocusChanged += () => { if (_settingsForm == form) _ui.Post(_ => SyncGlobalHotkeys(), null); };
+        // Allgemein → „Einführung öffnen …“: posted, so the click finishes before ShowWelcome closes this window.
+        form.WelcomeRequested += () => OpenWelcome();
         // Edits apply by themselves (shortly after each one): apply right away, check the hotkeys once the window leaves the front.
         _settingsForm.Saved += () => ApplySettingsChange(TakeSettingsDelta(), fromSettingsWindow: true);
         _settingsForm.FormClosed += (_, _) =>

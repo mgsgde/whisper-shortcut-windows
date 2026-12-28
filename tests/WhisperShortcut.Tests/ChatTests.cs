@@ -339,7 +339,7 @@ public class ChatTests : IDisposable
                 "/new", "/screenshot", "/attach", "/model", "/gemini",
                 "/gemini35flashlite", "/gemini31flashlite", "/gemini4hydrogen", "/gemini4neon",
                 "/gpt", "/gpt61terra", "/gpt6luna", "/gpt54mini",
-                "/think", "/settings", "/pin", "/unpin", "/meeting", "/copy", "/feedback",
+                "/think", "/improve", "/settings", "/pin", "/unpin", "/meeting", "/copy", "/feedback",
             },
             ChatCommands.All.Select(c => c.Command));
         Assert.Equal("Zu Gemini 3.5 Flash-Lite wechseln", ChatCommands.All.Single(c => c.Command == "/gemini35flashlite").Description);
@@ -347,6 +347,37 @@ public class ChatTests : IDisposable
         Assert.Equal("Denktiefe für diesen Chat festlegen: minimal | low | medium | high | default",
             ChatCommands.All.Single(c => c.Command == "/think").Description);
         Assert.All(ChatCommands.All, c => Assert.False(string.IsNullOrWhiteSpace(c.Description)));
+    }
+
+    [Fact]
+    public void Improve_command_parses_and_sits_between_think_and_settings()
+    {
+        Assert.True(ChatCommands.TryParse("/improve", out var kind, out var arg));
+        Assert.Equal(ChatCommandKind.Improve, kind);
+        Assert.Equal("", arg);
+        var all = ChatCommands.All.Select(c => c.Command).ToList();
+        Assert.Equal(all.IndexOf("/think") + 1, all.IndexOf("/improve"));
+        Assert.Equal(all.IndexOf("/improve") + 1, all.IndexOf("/settings"));
+        Assert.Equal("Einstellungen und letzte Diktate prüfen und die besten Verbesserungen vorschlagen",
+            ChatCommands.All.Single(c => c.Command == "/improve").Description);
+    }
+
+    [Fact]
+    public void Store_round_trips_the_model_override_and_old_files_load_it_as_null()
+    {
+        var s = Session("Hallo", T0);
+        Assert.Null(s.ModelOverride);
+        s.ModelOverride = new ChatModelRef(Engine.Gemini, "gemini-4-neon");
+        _store.Save(s);
+        Assert.Equal(new ChatModelRef(Engine.Gemini, "gemini-4-neon"), _store.Load(s.Id)!.ModelOverride);
+
+        var old = Session("Alt", T0);
+        _store.Save(old);
+        var path = Path.Combine(_root, old.Id.ToString("D") + ".json");
+        var json = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        json.Remove("modelOverride");
+        File.WriteAllText(path, json.ToJsonString());
+        Assert.Null(_store.Load(old.Id)!.ModelOverride);
     }
 
     [Fact]

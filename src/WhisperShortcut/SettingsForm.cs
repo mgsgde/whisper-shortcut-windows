@@ -8,7 +8,7 @@ namespace WhisperShortcut;
 /// Allgemein, Konten, Diktieren, Dictate Prompt, Vorlagen, Bildschirmfoto, Claude & KI-Apps, Datenschutz & Berechtigungen, Über; the page on the right as
 /// rounded cards; every edit applies by itself (no Speichern, like the Mac). Light or dark follows Windows. German UI.
 /// </summary>
-internal sealed partial class SettingsForm : FastShowForm
+internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
 {
     private readonly Core.Settings _settings;
     private readonly OfflineEngine _offline;
@@ -16,6 +16,11 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly Core.OpenAiClient _openAi;
     private readonly OptionButton _onlineMode;
     private readonly OptionButton _offlineMode;
+    private readonly Core.UsageLog? _usage;
+    private readonly ToggleSwitch _saveUsageData;
+    private Card _usageCard = null!;
+    private Control _usagePausedRow = null!;
+    private ThemedLabel _usageStatus = null!;
     private readonly ModelRow _speechRow;
     private readonly ModelRow _llmRow;
     private readonly FluentCombo _llmChoice;
@@ -32,17 +37,28 @@ internal sealed partial class SettingsForm : FastShowForm
     /// <summary>The orange note under Modus when Live is chosen but cannot start, with its one-click fix.</summary>
     private readonly TableLayoutPanel _liveWarning;
     private readonly Label _liveWarningText;
+    /// <summary>Diktieren → System-Prompt: says the chosen Gemini model ignores prompt and glossary (audio-only 3.5 Transcribe).</summary>
     private readonly FluentButton _useParakeet;
     // Diktieren → Sprache (OpenAI only) and Erweitert → Genauigkeit (Gemini only), like the Mac.
     private readonly FluentCombo _language, _temperature, _thinking;
     /// <summary>Diktieren → Satzzeichen: only offline speech recognition writes spoken marks out as words.</summary>
     private readonly Control[] _punctuationOnly;
+    // Diktieren → Sprache: only the OpenAI API takes a language (Mac: hidden for Gemini).
+    private readonly Control[] _languageOnly;
+    // Diktieren → Erweitert (Genauigkeit): temperature and thinking exist only for Gemini (Mac tuningSection).
+    private readonly (LinkLabel Toggle, Control[] Items) _dictateAdvanced;
     private readonly FluentCombo _mic;
     private readonly FluentButton _micTest;
     private readonly Bar _micMeter;
     private readonly HotkeyBox _dictateKey;
     private readonly HotkeyBox _promptKey;
+    private readonly LinkLabel _promptGlossaryLink;
     private readonly HotkeyBox _glossaryKey;
+    // Diktieren: glossary and system prompt, ordered by whether the speech model reads the prompt (UpdateEngineSections).
+    private readonly Control[] _glossaryGroup, _promptGroup;
+    private readonly LinkLabel _dictatePromptToggle;
+    private readonly ThemedLabel _dictatePromptIgnored;
+    private bool _dictatePromptOpen;
     private readonly HotkeyBox _settingsKey;
     private readonly ToggleSwitch _rightCtrl;
     private readonly ToggleSwitch _capsLock;
@@ -60,7 +76,10 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly TextBox _glossary;
     private readonly ThemedLabel _glossaryCount;
     private readonly TextBox _template;
-    private readonly TextBox[] _quick = new TextBox[Core.QuickActionList.Max];
+    // Dictate Prompt → Schnellanweisungen: one text box per row, rows added and removed like on the Mac (QuickPromptsSection).
+    private readonly List<TextBox> _quick = new();
+    private TableLayoutPanel _quickRows = null!;
+    private FluentButton _quickAdd = null!;
     // Vorlagen page: a working copy of the templates, written to the settings only on Save.
     private readonly List<Core.DictationTemplate> _templates;
     private readonly HotkeyBox _templateKey;
@@ -72,14 +91,17 @@ internal sealed partial class SettingsForm : FastShowForm
     private readonly FluentButton _templateRemove;
     private readonly Card _templateEditor;
     private readonly Label _templateEmpty;
+    private readonly Card _templateKeyCard;
+    private readonly Label _templateSelectionHint;
+    private readonly FieldFrame _templateFormatFrame;
     private readonly TextBox _templateName;
     private readonly TextBox _templateInstructions;
     private readonly HotkeyBox _templateOwnKey;
     private readonly ThemedLabel _templateState;
     // Set while the editor fields are filled from a template, so their change events do not write back.
     private bool _loadingTemplate;
-    private readonly ContextMenuStrip _sampleMenu;
-    private readonly Core.PromptHistory _history = Core.PromptHistory.Load(Core.PromptHistory.DefaultPath);
+    private readonly ContextMenuStrip _sampleMenu, _starterMenu;
+    private readonly Core.PromptHistory _history;
     private readonly HistoryLink _dictateHistory, _promptHistory, _templateHistory;
     private readonly ThemedLabel _dirty;
     private readonly List<(Label Label, int Inset)> _wraps = new();
@@ -95,8 +117,11 @@ internal sealed partial class SettingsForm : FastShowForm
     private bool _syncingDictationOnly;
     private readonly Func<bool, Core.DictationOnlySwitchOutcome>? _setDictationOnly;
     private readonly List<(Card Card, Control Row)> _dictationOnlyKeyRows = new();
+    // Allgemein: keys without a combination, folded behind „Weitere Tastenkürzel“ (Mac KeyboardShortcutsSection).
+    private LinkLabel _moreKeysToggle = null!;
+    private Card _moreKeysCard = null!;
+    private bool _moreKeysOutsideDictationOnly;
     private readonly List<Control> _dictationOnlyHidden = new();
-    private (LinkLabel Toggle, Control[] Items) _dictateAdvanced;
     private readonly Dictionary<string, Control> _pages = new();
     private readonly Panel _pageHost;
     private readonly System.Windows.Forms.Timer _meterTimer = new() { Interval = 50 };
@@ -122,10 +147,13 @@ internal sealed partial class SettingsForm : FastShowForm
     private string? _keyProblem;
     private string? _lastSaveError;
     // The prompt texts when the window opened: replaced versions go into „Frühere Fassungen“ once, on close.
-    private (string Dictate, string PromptMode, string Template) _openedPrompts;
+    private Core.PromptTexts _openedPrompts;
 
     /// <summary>Raised after the settings were written; the window stays open.</summary>
     public event Action? Saved;
+
+    /// <summary>„Einführung öffnen …“ was clicked (Allgemein → Einführung). The tray opens the tour, which closes this window.</summary>
+    public event Action? WelcomeRequested;
 
     private bool _discard;
 
@@ -151,9 +179,12 @@ internal sealed partial class SettingsForm : FastShowForm
     private const int KeyWidth = 200, ComboWidth = 300, ToggleWidth = 88, ButtonWidth = 120;
 
     public SettingsForm(Core.Settings settings, OfflineEngine offline, Core.GeminiClient gemini, Core.OpenAiClient openAi, UpdateService updates, McpService? mcp = null,
-        Func<bool, Core.DictationOnlySwitchOutcome>? setDictationOnly = null)
+        Func<bool, Core.DictationOnlySwitchOutcome>? setDictationOnly = null,
+        Core.UsageLog? usage = null)
     {
         _settings = settings;
+        _history = Core.PromptHistory.Load(Core.PromptHistory.PathFor(settings));
+        _usage = usage;
         _setDictationOnly = setDictationOnly;
         _updates = updates;
         _offline = offline;
@@ -180,17 +211,14 @@ internal sealed partial class SettingsForm : FastShowForm
         var general = NewPage(General, null);
         var accounts = NewPage(AccountsPage, "Verbinde mindestens einen Anbieter. Diktieren und Dictate Prompt wählen dann ein Modell "
             + "der hier verbundenen Anbieter. Offline-Modelle brauchen nichts davon.");
-        var dictate = NewPage(DictatePage, "Taste drücken, sprechen, noch einmal drücken: Der Text steht dort, wo der Cursor blinkt.");
-        var prompt = NewPage(PromptPage, "Text markieren, Kürzel drücken und sagen, was damit passieren soll („freundlicher“, "
-            + "„ins Englische“), noch einmal drücken. Ohne Markierung schreibt das Modell einen neuen Text nach der Vorlage.");
-        var templatesPage = NewPage(TemplatesPage, "Direkt in ein festes Format diktieren, z. B. eine Behandlungsdokumentation mit "
-            + "Anamnese, Befund und Therapie: Kürzel drücken, wie gewohnt sprechen, noch einmal drücken. Ist beim Drücken Text markiert, "
-            + "bringt die Vorlage die Markierung in das Format.");
+        // Diktieren and Dictate Prompt: no page intro (Mac); the steps are in „So geht's“ at the end of each page.
+        var dictate = NewPage(DictatePage, null);
+        var prompt = NewPage(PromptPage, null);
+        var templatesPage = NewPage(TemplatesPage, null);
         var screenshotPage = NewPage(ScreenshotPage, null);
-        var privacy = NewPage(PrivacyPage, "Ob etwas diesen PC verlassen darf und worauf WhisperShortcut hier zugreifen kann.");
+        var privacy = NewPage(PrivacyPage, "Worauf WhisperShortcut hier zugreifen kann, ob etwas diesen PC verlassen darf und was mit deinen Daten passiert.");
 
         // ================= page: Allgemein =================
-        // --- shortcuts: all in one list, like the Mac's General → Keyboard Shortcuts ---
         // --- "Nur Diktat" (Mac GeneralSettingsTab: the first card). Not a binding: it refuses while busy and restores on off. ---
         _dictationOnly = new ToggleSwitch { Checked = settings.DictationOnlyMode, AccessibleName = Core.DictationOnly.Label };
         var dictationOnlyCard = _dictationOnlyCard = new Card { Margin = new Padding(0, 6, 0, 4) };
@@ -223,6 +251,18 @@ internal sealed partial class SettingsForm : FastShowForm
             ApplyDictationOnly();
         };
 
+        // --- Einführung: after „Nur Diktat“, like the Mac's WelcomeTourSection (besides the tray's „Einführung …“) ---
+        general.Controls.Add(Section("Einführung", subtitle: "Die Einrichtung noch einmal durchgehen: wie das Diktat läuft, "
+            + "Berechtigungen und ein erster Versuch. Deine Einstellungen bleiben, wie sie sind."));
+        var tourButton = new FluentButton("Einführung öffnen …")
+        {
+            MinimumSize = new Size(ButtonWidth, 32), AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = "Einführung öffnen",
+            Margin = new Padding(0, 2, 0, 0),
+        };
+        tourButton.Click += (_, _) => WelcomeRequested?.Invoke();
+        general.Controls.Add(tourButton);
+
+        // --- shortcuts: all in one list, like the Mac's General → Keyboard Shortcuts ---
         general.Controls.Add(Section("Tastenkürzel"));
         general.Controls.Add(Wrap("Globale Tastenkürzel – sie funktionieren in jeder App. Einmal drücken zum Starten, noch einmal zum Beenden. "
             + "Ins Feld klicken und die neue Kombination drücken, z. B. Alt+1; Entf entfernt ein Kürzel. Solange dieses Fenster vorne "
@@ -250,17 +290,46 @@ internal sealed partial class SettingsForm : FastShowForm
         var promptKeyRow = KeyRow("Dictate Prompt", "Markierten Text per Sprache bearbeiten. Ein Druck während der Verarbeitung bricht ab.", _promptKey);
         var screenshotKeyRow = KeyRow("Bildschirmfoto", "Bereich aufziehen; das Bild landet in der Zwischenablage.", _screenshotKey);
         var readAloudKeyRow = ReadAloudKeyRow(); // SettingsForm.ReadAloud.cs
-        keysCard.AddRow(promptKeyRow);
-        keysCard.AddRow(screenshotKeyRow);
-        keysCard.AddRow(readAloudKeyRow);
-        keysCard.AddRow(KeyRow("Ins Glossar", "Das richtig geschriebene Wort irgendwo markieren und das Kürzel drücken.", _glossaryKey));
-        keysCard.AddRow(KeyRow("Live diktieren", "Der Text erscheint schon beim Sprechen, nach jeder kurzen Pause. Nur mit der "
-            + "Spracherkennung auf diesem PC (Parakeet).", _liveKey));
+        var glossaryKeyRow = KeyRow("Ins Glossar", "Das richtig geschriebene Wort irgendwo markieren und das Kürzel drücken.", _glossaryKey);
+        var liveKeyRow = KeyRow("Live diktieren", "Der Text erscheint schon beim Sprechen, nach jeder kurzen Pause. Nur mit der "
+            + "Spracherkennung auf diesem PC (Parakeet).", _liveKey);
         var chatKeyRow = ChatKeyRow(); // SettingsForm.Chat.cs; Mac order: after Live diktieren, before Einstellungen
-        keysCard.AddRow(chatKeyRow);
-        foreach (var hiddenRow in new Control[] { promptKeyRow, screenshotKeyRow, readAloudKeyRow, chatKeyRow }) _dictationOnlyKeyRows.Add((keysCard, hiddenRow));
-        keysCard.AddRow(KeyRow("Einstellungen öffnen", "Öffnet dieses Fenster, ein zweiter Druck schließt es.", _settingsKey));
+        var settingsKeyRow = KeyRow("Einstellungen öffnen", "Öffnet dieses Fenster, ein zweiter Druck schließt es.", _settingsKey);
+        // Mac KeyboardShortcutsSection: after Diktieren, the set keys stay in the list; the empty ones sit behind
+        // „Weitere Tastenkürzel“, decided once when the window is built (a key set there stays there until next time).
+        var moreKeysCard = new Card();
+        var others = new (Control Row, HotkeyBox Key)[]
+        {
+            (promptKeyRow, _promptKey), (screenshotKeyRow, _screenshotKey), (readAloudKeyRow, _readAloudKey),
+            (glossaryKeyRow, _glossaryKey), (liveKeyRow, _liveKey), (chatKeyRow, _chatKey), (settingsKeyRow, _settingsKey),
+        };
+        var dictationOnlyRows = new HashSet<Control> { promptKeyRow, screenshotKeyRow, readAloudKeyRow, chatKeyRow };
+        var foldedRows = new List<Control>();
+        foreach (var (row, key) in others)
+        {
+            bool set = Hotkey.TryParse(key.Value, out _);
+            var card = set ? keysCard : moreKeysCard;
+            card.AddRow(row);
+            if (!set) foldedRows.Add(row);
+            // The rows of keys that do not register in "Nur Diktat" hide with it, in whichever card they are.
+            if (dictationOnlyRows.Contains(row)) _dictationOnlyKeyRows.Add((card, row));
+        }
         general.Controls.Add(keysCard);
+        _moreKeysToggle = new LinkLabel { Text = "▸ Weitere Tastenkürzel", AutoSize = true, Margin = new Padding(0, 8, 0, 4), AccessibleName = "Weitere Tastenkürzel zeigen" };
+        _moreKeysCard = moreKeysCard;
+        _moreKeysCard.Visible = false;
+        _moreKeysOutsideDictationOnly = foldedRows.Any(r => !dictationOnlyRows.Contains(r));
+        _moreKeysToggle.LinkClicked += (_, _) =>
+        {
+            bool open = !_moreKeysCard.Visible;
+            _moreKeysCard.Visible = open;
+            _moreKeysToggle.Text = open ? "▾ Weitere Tastenkürzel" : "▸ Weitere Tastenkürzel";
+            _moreKeysToggle.AccessibleName = open ? "Weitere Tastenkürzel verbergen" : "Weitere Tastenkürzel zeigen";
+            FitHints();
+        };
+        _moreKeysToggle.Visible = foldedRows.Count > 0;
+        general.Controls.Add(_moreKeysToggle);
+        general.Controls.Add(_moreKeysCard);
 
         // --- start ---
         general.Controls.Add(Section("Start", subtitle: "Ob WhisperShortcut mit Windows startet."));
@@ -277,27 +346,6 @@ internal sealed partial class SettingsForm : FastShowForm
 
         // --- updates (Mac #346: General → Updates, right after Startup; Über holds information only) ---
         AddUpdatesSection(general);
-
-        // --- microphone (Windows only: choice and level test) ---
-        general.Controls.Add(Section("Mikrofon", subtitle: "Welches Mikrofon aufnimmt. Gibt es nur unter Windows."));
-        _mic = new FluentCombo { Dock = DockStyle.Fill, AccessibleName = Core.UserCopy.MicAccessibleName };
-        FillMicrophones(settings.Microphone);
-        _micTest = new FluentButton("Testen") { MinimumSize = new Size(100, 32), AccessibleName = Core.UserCopy.MicTestAccessibleName };
-        var micBlock = Block();
-        micBlock.Controls.Add(Row(_mic, _micTest));
-        _micMeter = new Bar(level: true) { Margin = new Padding(0, 8, 0, 4), Visible = false };
-        micBlock.Controls.Add(_micMeter);
-        micBlock.Controls.Add(Wrap("„Windows-Standard“ folgt dem Gerät, das in Windows unter System → Sound als Eingabe gewählt ist. "
-            + "Ein Headset ist in der Praxis deutlich besser als das eingebaute Mikrofon. " + Core.UserCopy.MicTestHint,
-            2 * RowPadding, small: true));
-        var micCard = new Card();
-        micCard.AddRow(micBlock);
-        general.Controls.Add(micCard);
-        _micTest.Click += (_, _) => ToggleMicTest();
-        _mic.SelectedIndexChanged += (_, _) => { if (!_refillingMics && _probe != null) { StopMicTest(); ToggleMicTest(); } };
-        // A headset plugged in while the window is open shows up when the list is opened.
-        _mic.DropDown += (_, _) => RefreshMicrophones();
-        _meterTimer.Tick += (_, _) => _micMeter.Value = _probe?.Level ?? 0;
 
         // --- clipboard (Mac: Auto-paste, After auto-paste) ---
         general.Controls.Add(Section("Zwischenablage", subtitle: "Was passiert, wenn Diktieren oder Dictate Prompt fertig ist. Der Text liegt immer auch in der Zwischenablage."));
@@ -337,11 +385,12 @@ internal sealed partial class SettingsForm : FastShowForm
         _geminiKey = new KeyField(settings.ApiKey ?? "", (k, ct) => _gemini.CheckKeyAsync(k, ct), GeminiKeyMessage, k => SaveCheckedKey(k, Core.CloudProviders.Gemini));
         AddKeyCard(accounts, _geminiKey, "Google-API-Schlüssel", "Für Gemini: Diktieren und Dictate Prompt. Bitte einen Schlüssel aus einem "
             + "Google-Projekt mit Abrechnung verwenden: Im kostenlosen Kontingent darf Google die Aufnahmen zum Training nutzen.",
-            "Schlüssel in Google AI Studio erstellen", Core.CloudProviders.Gemini.KeyUrl);
+            "AIza…", ("Schlüssel in Google AI Studio erstellen", Core.CloudProviders.Gemini.KeyUrl),
+            ("Limits einstellen unter console.cloud.google.com/…/quotas", "https://console.cloud.google.com/apis/api/generativelanguage.googleapis.com/quotas"));
         _openAiKey = new KeyField(settings.OpenAiKey ?? "", (k, ct) => _openAi.CheckKeyAsync(k, ct), OpenAiKeyMessage, k => SaveCheckedKey(k, Core.CloudProviders.OpenAi));
         AddKeyCard(accounts, _openAiKey, "OpenAI-API-Schlüssel", "Für die Transkriptions- und Textmodelle von OpenAI. Ein API-Schlüssel mit "
             + "Guthaben auf platform.openai.com; ein ChatGPT-Abo zählt dafür nicht.",
-            "Schlüssel bei OpenAI erstellen", Core.CloudProviders.OpenAi.KeyUrl);
+            "sk-…", ("Schlüssel bei OpenAI erstellen", Core.CloudProviders.OpenAi.KeyUrl));
 
         // ================= page: Diktieren =================
         // --- Modus (Mac SpeechToTextSettingsTab.dictateModeSection): above the model, because Live depends on it ---
@@ -373,6 +422,27 @@ internal sealed partial class SettingsForm : FastShowForm
         _dictateMode.SelectedIndexChanged += (_, _) => UpdateDictateMode();
         dictate.Controls.Add(dictateModeCard);
 
+        // --- microphone (Mac MicrophoneSection: on Dictate, after Modus; the level test is Windows only) ---
+        dictate.Controls.Add(Section("Mikrofon", subtitle: "Mit welchem Mikrofon Diktieren, Dictate Prompt und Meetings aufnehmen."));
+        _mic = new FluentCombo { Dock = DockStyle.Fill, AccessibleName = Core.UserCopy.MicAccessibleName };
+        FillMicrophones(settings.Microphone);
+        _micTest = new FluentButton("Testen") { MinimumSize = new Size(100, 32), AccessibleName = Core.UserCopy.MicTestAccessibleName };
+        var micBlock = Block();
+        micBlock.Controls.Add(Row(_mic, _micTest));
+        _micMeter = new Bar(level: true) { Margin = new Padding(0, 8, 0, 4), Visible = false };
+        micBlock.Controls.Add(_micMeter);
+        micBlock.Controls.Add(Wrap("„Windows-Standard“ folgt dem Gerät, das in Windows unter System → Sound als Eingabe gewählt ist. "
+            + "Ein Headset ist in der Praxis deutlich besser als das eingebaute Mikrofon. " + Core.UserCopy.MicTestHint,
+            2 * RowPadding, small: true));
+        var micCard = new Card();
+        micCard.AddRow(micBlock);
+        dictate.Controls.Add(micCard);
+        _micTest.Click += (_, _) => ToggleMicTest();
+        _mic.SelectedIndexChanged += (_, _) => { if (!_refillingMics && _probe != null) { StopMicTest(); ToggleMicTest(); } };
+        // A headset plugged in while the window is open shows up when the list is opened.
+        _mic.DropDown += (_, _) => RefreshMicrophones();
+        _meterTimer.Tick += (_, _) => _micMeter.Value = _probe?.Level ?? 0;
+
         // --- transcription model: provider per step (Mac: one model picker that includes the offline models) ---
         var modelSection = Section("Transkriptionsmodell", subtitle: "Welches Modell deine Aufnahme in Text verwandelt.");
         dictate.Controls.Add(modelSection);
@@ -382,7 +452,7 @@ internal sealed partial class SettingsForm : FastShowForm
         speechEngineCard.AddRow(SettingRow("Anbieter", "Wer die Aufnahme in Text verwandelt, auch die gesprochene Anweisung bei Dictate Prompt.",
             _dictateStep.Engine, ComboWidth, out _));
         var engineNote = Block();
-        engineNote.Controls.Add(Wrap($"Gemischt geht auch: Die Spracherkennung auf diesem PC braucht nur {FormatBytes(ComponentSize(Core.OfflineCatalog.Parakeet))} "
+        engineNote.Controls.Add(Wrap($"Gemischt geht auch: Die Spracherkennung auf diesem PC braucht nur {Core.ByteSize.German(ComponentSize(Core.OfflineCatalog.Parakeet))} "
             + "und ist sehr schnell, die Texte gehen online. Das große Sprachmodell muss dafür nicht geladen werden.", 2 * RowPadding, small: true));
         speechEngineCard.AddRow(engineNote);
         _dictateGeminiCard = ModelCard(_dictateStep.Gemini, "Gemini-Modell", "Gilt, wenn die Spracherkennung über Gemini läuft. "
@@ -405,6 +475,18 @@ internal sealed partial class SettingsForm : FastShowForm
         speechCard.AddRow(_speechRow);
         dictate.Controls.Add(speechCard);
 
+        // Mac Diktieren → Sprache (languageSection, WhisperLanguage). Only the OpenAI API takes a language.
+        var languageSection = Section("Sprache", subtitle: "In welcher Sprache du diktierst.");
+        dictate.Controls.Add(languageSection);
+        _language = new FluentCombo { Width = ComboWidth, AccessibleName = "Sprache" };
+        foreach (var (code, name) in Core.TranscriptionLanguages.All) _language.Items.Add(new ChoiceItem<string>(code, name));
+        _language.SelectedItem = _language.Items.Cast<ChoiceItem<string>>().First(i => i.Value == Core.TranscriptionLanguages.Normalize(settings.TranscriptionLanguage));
+        var languageCard = new Card();
+        languageCard.AddRow(SettingRow("Sprache", "Gilt nur für OpenAI: Bei „Automatisch erkennen“ bestimmt das Modell die Sprache selbst. "
+            + "Gemini und Parakeet auf diesem PC erkennen die Sprache immer selbst und ignorieren diese Wahl.", _language, ComboWidth, out _));
+        dictate.Controls.Add(languageCard);
+        _languageOnly = new Control[] { languageSection, languageCard }; // also hidden in "Nur Diktat" (UpdateEngineSections)
+
         // Offline only (port of the Mac's Dictate → Punctuation): Gemini and OpenAI punctuate by themselves.
         var punctuationSection = Section("Satzzeichen", subtitle: "Wie Satzzeichen ins Diktat kommen.");
         dictate.Controls.Add(punctuationSection);
@@ -425,24 +507,12 @@ internal sealed partial class SettingsForm : FastShowForm
         dictate.Controls.Add(punctuationCard);
         _punctuationOnly = new Control[] { punctuationSection, punctuationCard };
 
-        // Mac Diktieren → Sprache (languageSection, WhisperLanguage). Only the OpenAI API takes a language.
-        var languageSection = Section("Sprache", subtitle: "In welcher Sprache du diktierst.");
-        dictate.Controls.Add(languageSection);
-        _language = new FluentCombo { Width = ComboWidth, AccessibleName = "Sprache" };
-        foreach (var (code, name) in Core.TranscriptionLanguages.All) _language.Items.Add(new ChoiceItem<string>(code, name));
-        _language.SelectedItem = _language.Items.Cast<ChoiceItem<string>>().First(i => i.Value == Core.TranscriptionLanguages.Normalize(settings.TranscriptionLanguage));
-        var languageCard = new Card();
-        languageCard.AddRow(SettingRow("Sprache", "Gilt nur für OpenAI: Bei „Automatisch erkennen“ bestimmt das Modell die Sprache selbst. "
-            + "Gemini und Parakeet auf diesem PC erkennen die Sprache immer selbst und ignorieren diese Wahl.", _language, ComboWidth, out _));
-        dictate.Controls.Add(languageCard);
-        _dictationOnlyHidden.Add(languageSection);
-        _dictationOnlyHidden.Add(languageCard);
-
         // --- glossary (Mac: in the Dictate tab) ---
-        dictate.Controls.Add(Section("Glossar"));
-        dictate.Controls.Add(Wrap("Ein Begriff pro Zeile: Namen, Medikamente, Fachwörter, die richtig geschrieben werden sollen. "
-            + "Gilt auch offline; dort braucht die Spracherkennung nach einer Änderung einige Sekunden. Schneller geht es mit dem "
-            + "Kürzel „Ins Glossar“ unter Allgemein.", 0));
+        var glossarySection = Section("Glossar");
+        dictate.Controls.Add(glossarySection);
+        var glossaryIntro = Wrap("Ein Begriff pro Zeile: Namen, Medikamente, Fachwörter, die richtig geschrieben werden sollen. "
+            + "Gilt auch offline; dort braucht die Spracherkennung nach einer Änderung einige Sekunden.", 0);
+        dictate.Controls.Add(glossaryIntro);
         _glossary = new TextBox
         {
             Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, AccessibleName = "Glossar",
@@ -451,15 +521,41 @@ internal sealed partial class SettingsForm : FastShowForm
         _glossaryCount = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Margin = new Padding(0, 4, 0, 0) };
         _glossary.TextChanged += (_, _) => UpdateGlossaryCount();
         UpdateGlossaryCount();
+        // Mac #472: one-click starter lists of specialist terms, appended as new lines.
+        var starterStatus = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(0, 4, 0, 0), Visible = false };
+        var starter = new FluentButton("Fachbegriffe hinzufügen ▾") { AccessibleName = "Fachbegriffe aus einer Startliste hinzufügen" };
+        _starterMenu = new ContextMenuStrip();
+        foreach (var list in Core.GlossaryStarterLists.All)
+            // "&" would be read as a mnemonic and vanish ("Psychiatrie & Psychotherapie").
+            _starterMenu.Items.Add(list.Name.Replace("&", "&&"), null, (_, _) => AddStarterList(list, starterStatus));
+        starter.Click += (_, _) => { Theme.Menu(_starterMenu); _starterMenu.Show(starter, new Point(0, starter.Height)); };
         var glossaryBlock = Block();
         glossaryBlock.Controls.Add(new FieldFrame(_glossary, multiline: true) { Height = 220 });
         glossaryBlock.Controls.Add(_glossaryCount);
+        glossaryBlock.Controls.Add(Row(Wrap("Fachbegriffe als Startpunkt. Lösche, was du nie diktierst.", 2 * RowPadding + 220, small: true), starter));
+        glossaryBlock.Controls.Add(starterStatus);
         var glossaryCard = new Card();
         glossaryCard.AddRow(glossaryBlock);
+        // Mac ShortcutHintRow „Auswahl ins Glossar:“ under the editor, with what the key does.
+        var glossaryKeyBlock = Block();
+        glossaryKeyBlock.Controls.Add(KeyHintLine("Auswahl ins Glossar:", _glossaryKey, "Kürzel für Auswahl ins Glossar ändern"));
+        glossaryKeyBlock.Controls.Add(Wrap("Markier einen richtig geschriebenen Begriff irgendwo, in der Praxissoftware, einem Dokument oder "
+            + "einer Mail, und drück das Kürzel: Er wird hier angehängt. Dabei ist kein Modell beteiligt, das geht also auch im Offline-Modus.",
+            2 * RowPadding, small: true));
+        glossaryCard.AddRow(glossaryKeyBlock);
         dictate.Controls.Add(glossaryCard);
 
         var promptSection = Section("System-Prompt");
         dictate.Controls.Add(promptSection);
+        // Mac: when the speech model ignores the prompt, the Glossary comes first and the prompt folds away behind this.
+        _dictatePromptToggle = new LinkLabel { AutoSize = true, Font = Theme.Strong, Margin = new Padding(0, 26, 0, 6) };
+        _dictatePromptToggle.LinkClicked += (_, _) =>
+        {
+            _dictatePromptOpen = !_dictatePromptOpen;
+            UpdateEngineSections();
+            FitHints();
+        };
+        dictate.Controls.Add(_dictatePromptToggle);
         var promptHint = Wrap("So soll Gemini transkribieren (gilt nur für Gemini): Füllwörter, Satzzeichen, Formatierung. Namen und Fachwörter gehören "
             + "ins Glossar, nicht hierher. Der Standardtext ist englisch; geschrieben wird trotzdem in der gesprochenen Sprache.", 0);
         dictate.Controls.Add(promptHint);
@@ -470,6 +566,12 @@ internal sealed partial class SettingsForm : FastShowForm
         _dictationOnlyHidden.Add(promptSection);
         _dictationOnlyHidden.Add(promptHint);
         _dictationOnlyHidden.Add(dictatePromptCard);
+        _dictatePromptIgnored = new ThemedLabel { AutoSize = true, Tone = Tone.Caution, Font = Theme.Small, Margin = new Padding(0, 6, 0, 0), UseMnemonic = false };
+        Fit(_dictatePromptIgnored, 0);
+        dictate.Controls.Add(_dictatePromptIgnored);
+        // UpdateEngineSections reorders these: prompt first for Gemini, the Glossary first for the rest (Mac SpeechToTextSettingsTab).
+        _glossaryGroup = new Control[] { glossarySection, glossaryIntro, glossaryCard };
+        _promptGroup = new Control[] { promptSection, _dictatePromptToggle, promptHint, dictatePromptCard, _dictatePromptIgnored };
 
         // Mac Diktieren → Advanced → „Genauigkeit“ (tuningSection): temperature and thinking for Gemini.
         _temperature = new FluentCombo { Width = ComboWidth, AccessibleName = "Temperatur" };
@@ -486,6 +588,14 @@ internal sealed partial class SettingsForm : FastShowForm
         tuningCard.AddRow(SettingRow("Denkaufwand", "Mehr Denkaufwand hilft bei schwierigem Ton, Akzenten und ungewöhnlichem Vokabular, "
             + "kostet aber Zeit: bei Flash-Lite fast nichts, bei Pro etwa das Doppelte. Nur Flash-Lite kann „Minimal“; die anderen "
             + "Gemini-Modelle werden auf „Niedrig“ angehoben.", _thinking, ComboWidth, out _));
+        AddHowTo(dictate, _dictateKey, "Kürzel für Diktieren ändern", new[]
+        {
+            "1. Drück dein Tastenkürzel",
+            "2. Sprich deinen Text",
+            "3. Zum Beenden das Tastenkürzel erneut drücken",
+            "4. Der Text erscheint dort, wo der Cursor steht. Ist „Automatisch einfügen“ aus, liegt er in der Zwischenablage.",
+        });
+
         _dictateAdvanced = AddAdvanced(dictate,
             Section("Genauigkeit", subtitle: "Wie frei das Modell vom Gehörten abweichen darf und wie lange es vorher nachdenken darf. "
                 + "Gilt nur für Gemini; OpenAI und Parakeet nehmen diese Werte nicht.", first: true), tuningCard);
@@ -501,7 +611,12 @@ internal sealed partial class SettingsForm : FastShowForm
             + "Auf diesem PC arbeitet das Sprachmodell darunter.");
         _promptOpenAiCard = ModelCard(_promptStep.OpenAi, "OpenAI-Modell", "Gilt, wenn Texte über OpenAI bearbeitet werden.");
         prompt.Controls.Add(Hidden(textEngineCard, _promptGeminiCard, _promptOpenAiCard));
-        prompt.Controls.Add(ModelPicker("Modell für Dictate Prompt", _promptStep));
+        var promptPicker = ModelPicker("Modell für Dictate Prompt", _promptStep);
+        prompt.Controls.Add(promptPicker);
+        // Mac #429: right under the speech note („Spracherkennung: … mit deinem Glossar“), inside the picker card, a way to that Glossary.
+        _promptGlossaryLink = new LinkLabel { Text = "Glossar bearbeiten", AutoSize = true, Margin = new Padding(0, 4, 0, 0), AccessibleName = "Glossar unter Diktieren bearbeiten" };
+        _promptGlossaryLink.LinkClicked += (_, _) => { ShowPage(DictatePage); _glossary.Focus(); };
+        promptPicker.Controls[0].Controls.Add(_promptGlossaryLink); // the card's one row: tiles, „Weitere Modelle“, note
 
         // --- offline language model (Mac: the local models in the Dictate Prompt picker) ---
         prompt.Controls.Add(Section("Offline-Sprachmodell"));
@@ -512,7 +627,7 @@ internal sealed partial class SettingsForm : FastShowForm
         _llmChoice.SelectedItem = _llmChoice.Items.Cast<LlmItem>().First(i => i.Llm.Id == offline.SelectedLlm.Id);
         var llmBlock = Block();
         llmBlock.Controls.Add(_llmChoice);
-        llmBlock.Controls.Add(Wrap($"Dieser PC hat {FormatBytes(OfflineEngine.TotalRam, binary: true)} Arbeitsspeicher. "
+        llmBlock.Controls.Add(Wrap($"Dieser PC hat {Core.ByteSize.German(OfflineEngine.TotalRam, binary: true)} Arbeitsspeicher. "
             + "Das größere Modell schreibt bessere Texte, braucht aber mehr Speicher und Zeit.", 2 * RowPadding, small: true));
         _llmRow = new ModelRow("Gewähltes Sprachmodell", null, this);
         var llmCard = new Card();
@@ -546,29 +661,22 @@ internal sealed partial class SettingsForm : FastShowForm
             + $"({Hotkey.Display(settings.ActiveKey(Core.HotkeyAction.Prompt).Length > 0 ? settings.ActiveKey(Core.HotkeyAction.Prompt) : settings.Key(Core.HotkeyAction.Prompt))}). "
             + $"Klick einen an oder drück {Core.QuickActionCard.KeyRange}, statt zu sprechen: Er wirkt auf die Markierung oder, ohne Markierung, "
             + "auf das gerade Diktierte. Bei Gleichstand gewinnt die obere. Leere Felder werden ausgelassen.", 0));
-        var quickTable = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0) };
-        quickTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
-        quickTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < _quick.Length; i++)
+        _quickRows = new TableLayoutPanel { ColumnCount = 1, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0) };
+        _quickAdd = new FluentButton("+ Anweisung hinzufügen") { MinimumSize = new Size(ButtonWidth, 32), Margin = new Padding(0, 4, 0, 0) };
+        _quickAdd.Click += (_, _) =>
         {
-            quickTable.Controls.Add(new ThemedLabel { Text = $"{i + 1}.", Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) }, 0, i);
-            _quick[i] = new TextBox
-            {
-                MaxLength = Core.QuickActionList.MaxLength, AccessibleName = $"Schnellanweisung {i + 1}",
-                Text = i < settings.QuickActions.Count ? settings.QuickActions[i] : "",
-                PlaceholderText = i == 0 ? "z. B. Als Arztbrief formulieren" : "",
-            };
-            quickTable.Controls.Add(new FieldFrame(_quick[i]) { Margin = new Padding(0, 3, 0, 3) }, 1, i);
-        }
-        var quickReset = new LinkLabel { Text = "Vorschläge wiederherstellen", AutoSize = true, Margin = new Padding(0, 8, 0, 0), AccessibleName = "Vorschläge wiederherstellen" };
-        quickReset.LinkClicked += (_, _) =>
-        {
-            for (int i = 0; i < _quick.Length; i++)
-                _quick[i].Text = i < Core.QuickActionList.Defaults.Count ? Core.QuickActionList.Defaults[i] : "";
+            ShowQuick(QuickTexts().Append("").ToList());
+            _quick[^1].Focus();
         };
+        var quickReset = new LinkLabel { Text = "Vorschläge wiederherstellen", AutoSize = true, Margin = new Padding(16, 12, 0, 0), AccessibleName = "Vorschläge wiederherstellen" };
+        quickReset.LinkClicked += (_, _) => ShowQuick(Core.QuickActionList.Defaults);
+        ShowQuick(settings.QuickActions);
         var quickBlock = Block();
-        quickBlock.Controls.Add(quickTable);
-        quickBlock.Controls.Add(quickReset);
+        quickBlock.Controls.Add(_quickRows);
+        var quickButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        quickButtons.Controls.Add(_quickAdd);
+        quickButtons.Controls.Add(quickReset);
+        quickBlock.Controls.Add(quickButtons);
         var quickCard = new Card();
         quickCard.AddRow(quickBlock);
         prompt.Controls.Add(quickCard);
@@ -607,14 +715,33 @@ internal sealed partial class SettingsForm : FastShowForm
         _promptHistory = new HistoryLink(_promptPrompt.Box, _history, Core.PromptField.PromptMode);
         prompt.Controls.Add(PromptCard(_promptPrompt, _promptHistory));
 
+        AddHowTo(prompt, _promptKey, "Kürzel für Dictate Prompt ändern", new[]
+        {
+            "1. Text markieren",
+            "2. Drück dein Tastenkürzel",
+            "3. Sprich deine Anweisung, etwa „freundlicher“ oder „ins Englische“",
+            "4. Zum Beenden das Tastenkürzel erneut drücken",
+            "5. Der geänderte Text ersetzt die Markierung. Ist „Automatisch einfügen“ aus, liegt er in der Zwischenablage.",
+        }, "Ohne Markierung schreibt das Modell einen neuen Text nach der „Vorlage für neue Texte“.");
+
         // ================= page: Vorlagen (dictation templates) =================
         _templates = (settings.Templates ?? new()).Select(t => t.Clone()).ToList();
         _templateKey = KeyBox(Core.HotkeyAction.TemplatePicker, "Tastenkürzel Vorlage");
-        templatesPage.Controls.Add(KeyCard(_templateKey, "Wendet die zuletzt benutzte Vorlage an. Ins Feld klicken und die Kombination "
-            + "drücken, z. B. Strg+Umschalt+V. Entf entfernt das Kürzel."));
+        // Mac TemplatesSettingsTab: the heading first, then the key (only once a template exists), then the templates.
+        templatesPage.Controls.Add(Section("Vorlagen", first: true, subtitle: "Diktiere direkt in ein festes Format, etwa eine Behandlungsnotiz."));
+        _templateKeyCard = KeyCard(_templateKey, "Wendet die zuletzt benutzte Vorlage an. Ins Feld klicken und die Kombination "
+            + "drücken, z. B. Strg+Umschalt+V. Entf entfernt das Kürzel.");
+        // Mac step chips under the key: „{Taste} drücken › Sprechen › {Taste} erneut drücken“ (UpdateTemplateState fills them).
+        var stepsBlock = Block();
+        stepsBlock.Padding = new Padding(RowPadding, 10, RowPadding, 12);
+        _templateSteps = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0), AccessibleName = "So geht's" };
+        stepsBlock.Controls.Add(_templateSteps);
+        _templateKeyCard.AddRow(stepsBlock);
+        templatesPage.Controls.Add(_templateKeyCard);
+        // Was the page intro: the Mac's line under the key („Ist Text markiert, …“), in what Windows does.
+        _templateSelectionHint = Wrap("Ist beim Drücken Text markiert, bringt die Vorlage die Markierung in das Format.", 0, small: true);
+        templatesPage.Controls.Add(_templateSelectionHint);
         _templateKey.ValueChanged += UpdateTemplateState;
-
-        templatesPage.Controls.Add(Section("Vorlagen"));
         _templateChoice = new FluentCombo { AccessibleName = "Vorlage auswählen" };
         var templateAdd = new FluentButton("Vorlage hinzufügen");
         _templateRemove = new FluentButton("Löschen");
@@ -622,9 +749,11 @@ internal sealed partial class SettingsForm : FastShowForm
         _templateRemove.Click += (_, _) => RemoveTemplate();
         _templateChoice.SelectedIndexChanged += (_, _) => { if (!_loadingTemplate) LoadTemplate(); };
         var listBlock = Block();
-        listBlock.Controls.Add(Row(_templateChoice, templateAdd, _templateRemove));
-        _templateEmpty = Wrap("Noch keine Vorlage. „Vorlage hinzufügen“ legt eine an.", 2 * RowPadding, small: true);
+        // Empty (Mac): the example sentence above „Vorlage hinzufügen“; with templates the list row alone.
+        _templateEmpty = Wrap("Zum Beispiel eine Behandlungsnotiz: Du sprichst wie gewohnt, und die Notiz kommt mit Anamnese, Befund "
+            + "und Therapie zurück.", 2 * RowPadding, small: true);
         listBlock.Controls.Add(_templateEmpty);
+        listBlock.Controls.Add(Row(_templateChoice, templateAdd, _templateRemove));
         var listCard = new Card();
         listCard.AddRow(listBlock);
         templatesPage.Controls.Add(listCard);
@@ -652,7 +781,18 @@ internal sealed partial class SettingsForm : FastShowForm
         formatBlock.Controls.Add(new ThemedLabel { Text = "Format", AutoSize = true, Margin = new Padding(0, 0, 0, 4) });
         formatBlock.Controls.Add(Wrap("Was gesagt wird, wird wie gewohnt erkannt und dann in dieses Format gebracht. Nur diese Anweisungen gelten: "
             + "nicht die Anweisungen, die Vorlage für neue Texte oder die Schnellanweisungen von Dictate Prompt.", 2 * RowPadding, small: true));
-        formatBlock.Controls.Add(new FieldFrame(_templateInstructions, multiline: true) { Height = 240 });
+        _templateFormatFrame = new FieldFrame(_templateInstructions, multiline: true) { Height = 140 };
+        formatBlock.Controls.Add(_templateFormatFrame);
+        _templateInstructions.TextChanged += (_, _) => FitTemplateFormat();
+        // Only a new width changes the line count; reacting to the height the frame just gave it would re-enter mid-layout.
+        int formatWidth = 0;
+        _templateInstructions.SizeChanged += (_, _) =>
+        {
+            if (_templateInstructions.Width == formatWidth) return;
+            formatWidth = _templateInstructions.Width;
+            FitTemplateFormat();
+        };
+        _templateInstructions.HandleCreated += (_, _) => FitTemplateFormat();
         var formatFooter = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
         formatFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         formatFooter.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -661,35 +801,43 @@ internal sealed partial class SettingsForm : FastShowForm
         formatFooter.Controls.Add(example, 1, 0);
         formatBlock.Controls.Add(formatFooter);
         _templateEditor.AddRow(formatBlock);
-        _templateEditor.AddRow(SettingRow("Eigenes Kürzel (optional)", "Startet genau diese Vorlage, z. B. über eine Taste am Diktiermikrofon. "
+        // Mac: the own key is folded away (open once it is set); a click opens the row, the row is the unchanged SettingRow.
+        _templateOwnKeyRow = SettingRow("Eigenes Kürzel (optional)", "Startet genau diese Vorlage, z. B. über eine Taste am Diktiermikrofon. "
             + "Meist reicht das Kürzel oben. Entf entfernt es.",
-            new FieldFrame(_templateOwnKey) { Width = KeyWidth, Dock = DockStyle.None }, KeyWidth, out _));
+            new FieldFrame(_templateOwnKey) { Width = KeyWidth, Dock = DockStyle.None }, KeyWidth, out _);
+        _templateOwnKeyFold = Block();
+        var openOwnKey = new LinkLabel { Text = "▸ Eigenes Kürzel (optional)", AutoSize = true, Margin = new Padding(0), AccessibleName = "Eigenes Kürzel der Vorlage zeigen" };
+        openOwnKey.LinkClicked += (_, _) =>
+        {
+            ShowTemplateOwnKey(true);
+            _templateOwnKey.Focus();
+        };
+        _templateOwnKeyFold.Controls.Add(openOwnKey);
+        _templateEditor.AddRow(_templateOwnKeyFold);
+        _templateEditor.AddRow(_templateOwnKeyRow);
         templatesPage.Controls.Add(_templateEditor);
         FillTemplateChoice(Math.Max(0, _templates.FindIndex(t => t.Id == settings.LastTemplateId)));
 
         // ================= page: Bildschirmfoto (Mac: How it works; saving to a folder does not exist on Windows) =================
-        screenshotPage.Controls.Add(Section("So geht's", first: true));
-        var shotKeyShown = new ThemedLabel { AutoSize = true, Font = Theme.Strong, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) };
-        void ShowShotKey() => shotKeyShown.Text = Hotkey.TryParse(_screenshotKey.Value, out var k) ? k.ToDisplayString() : "Nicht festgelegt";
-        _screenshotKey.ValueChanged += ShowShotKey;
-        ShowShotKey();
-        var changeShotKey = new LinkLabel { Text = "Ändern …", AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = "Kürzel für Bildschirmfoto ändern" };
-        changeShotKey.LinkClicked += (_, _) => { ShowPage(General); _screenshotKey.Focus(); };
-        var shotKeyLine = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        shotKeyLine.Controls.Add(shotKeyShown);
-        shotKeyLine.Controls.Add(changeShotKey);
-        var shotHowCard = new Card();
-        shotHowCard.AddRow(SettingRow("Tastenkürzel", null, shotKeyLine, ComboWidth, out _));
-        var shotHow = Block();
-        shotHow.Controls.Add(Wrap("Kürzel drücken und einen Bereich aufziehen. Das Bild landet in der Zwischenablage und lässt sich überall "
-            + "mit Strg+V einfügen.", 2 * RowPadding));
-        shotHow.Controls.Add(Wrap("Ist unter Dictate Prompt „Bildschirmfoto mitschicken“ an, geht es außerdem einmal mit der nächsten "
-            + "Anweisung oder Vorlage an das Sprachmodell.", 2 * RowPadding));
-        shotHowCard.AddRow(shotHow);
-        screenshotPage.Controls.Add(shotHowCard);
+        AddHowTo(screenshotPage, _screenshotKey, "Kürzel für Bildschirmfoto ändern", new[]
+        {
+            "Kürzel drücken und einen Bereich aufziehen. Das Bild landet in der Zwischenablage und lässt sich überall mit Strg+V einfügen.",
+            "Ist unter Dictate Prompt „Bildschirmfoto mitschicken“ an, geht es außerdem einmal mit der nächsten Anweisung oder Vorlage an das Sprachmodell.",
+        }, first: true);
 
         // ================= page: Datenschutz & Berechtigungen =================
-        privacy.Controls.Add(Section("Offline-Modus", first: true));
+        // Mac order (PrivacyPermissionsTab): permissions, offline mode, the privacy promise last.
+        privacy.Controls.Add(Section("Berechtigungen", first: true, subtitle: "Worauf WhisperShortcut auf diesem PC zugreift."));
+        var micPrivacy = new FluentButton("Windows-Einstellungen öffnen") { MinimumSize = new Size(ButtonWidth + 100, 32), AccessibleName = "Mikrofon-Datenschutz in Windows öffnen" };
+        micPrivacy.Click += (_, _) => OpenLocal("ms-settings:privacy-microphone");
+        var permissionsCard = new Card();
+        var micRow = SettingRow("Mikrofon", "Nimmt auf, was du für Diktieren und Dictate Prompt sagst. Ist der Zugriff "
+            + "gesperrt, unter Datenschutz → Mikrofon „Desktop-Apps den Zugriff erlauben“ einschalten.", micPrivacy, ButtonWidth + 100, out _);
+        TitleBadge(micRow, new Pill("Erforderlich")); // Mac PermissionsOverview: name + „Erforderlich“ capsule
+        permissionsCard.AddRow(micRow);
+        privacy.Controls.Add(permissionsCard);
+
+        // Mac OfflineModeSection: a card of its own (no section heading), the switch in its head, the ✓ lines while on.
         _onlineMode = new OptionButton("Online") { Checked = !settings.OfflineMode, AccessibleName = "Arbeitsweise Online" };
         _offlineMode = new OptionButton("Offline auf diesem PC") { Checked = settings.OfflineMode, AccessibleName = "Arbeitsweise Offline auf diesem PC" };
         // Each option sits in its own card row, so the automatic radio grouping (same parent) does not apply.
@@ -699,11 +847,22 @@ internal sealed partial class SettingsForm : FastShowForm
         var offlineSwitch = new ToggleSwitch { Checked = settings.OfflineMode, AccessibleName = "Offline-Modus" };
         offlineSwitch.CheckedChanged += (_, _) => (offlineSwitch.Checked ? _offlineMode : _onlineMode).Checked = true;
         _offlineMode.CheckedChanged += (_, _) => offlineSwitch.Checked = _offlineMode.Checked;
-        var modeCard = new Card();
+        var modeCard = new Card { Margin = new Padding(0, 28, 0, 4) };
         modeCard.AddRow(SettingRow("Offline-Modus", "Alles läuft auf diesem PC: Diktat und Dictate Prompt nutzen die Modelle auf "
             + "diesem PC, keine Anfrage verlässt den Rechner, egal was sonst eingestellt ist. Gebaut für Diktate mit Patientendaten, bei "
             + "denen „die Aufnahme verlässt dieses Gerät nie“ gelten muss. Die Modelle werden einmal geladen (Diktieren, Dictate Prompt).",
             offlineSwitch, ToggleWidth, out _));
+        var offlineBullets = Block();
+        offlineBullets.Padding = new Padding(RowPadding, 10, RowPadding, 12);
+        foreach (var bullet in Core.PrivacyCopy.OfflineBullets) offlineBullets.Controls.Add(PrivacyPromise.CheckRow(bullet, Fit, 2 * RowPadding, small: true));
+        modeCard.AddRow(offlineBullets);
+        void ShowOfflineBullets()
+        {
+            modeCard.SetRowVisible(offlineBullets, offlineSwitch.Checked);
+            modeCard.Highlighted = offlineSwitch.Checked;
+        }
+        offlineSwitch.CheckedChanged += (_, _) => { ShowOfflineBullets(); FitHints(); };
+        ShowOfflineBullets();
         privacy.Controls.Add(modeCard);
         _offlineState = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Margin = new Padding(0, 4, 0, 4) };
         Fit(_offlineState, 0);
@@ -716,18 +875,41 @@ internal sealed partial class SettingsForm : FastShowForm
             if (_onlineMode.Checked && IsHandleCreated) CheckVisibleKeys();
         };
         _dictateStep.Engine.SelectedIndexChanged += (_, _) => UpdateMode();
+        // The folded system prompt names the speech model („von gpt-4o-transcribe nicht genutzt“).
+        _dictateStep.OpenAi.SelectedIndexChanged += (_, _) => UpdateEngineSections();
         _promptStep.Engine.SelectedIndexChanged += (_, _) => UpdateMode();
         // „Schlüssel nötig“ on the tiles follows the key fields on Konten.
         _geminiKey.Box.TextChanged += (_, _) => RefreshPickers();
         _openAiKey.Box.TextChanged += (_, _) => RefreshPickers();
 
-        privacy.Controls.Add(Section("Berechtigungen", subtitle: "Worauf WhisperShortcut auf diesem PC zugreift."));
-        var micPrivacy = new FluentButton("Windows-Einstellungen öffnen") { MinimumSize = new Size(ButtonWidth + 100, 32), AccessibleName = "Mikrofon-Datenschutz in Windows öffnen" };
-        micPrivacy.Click += (_, _) => OpenLocal("ms-settings:privacy-microphone");
-        var permissionsCard = new Card();
-        permissionsCard.AddRow(SettingRow("Mikrofon (erforderlich)", "Nimmt auf, was du für Diktieren und Dictate Prompt sagst. Ist der Zugriff "
-            + "gesperrt, unter Datenschutz → Mikrofon „Desktop-Apps den Zugriff erlauben“ einschalten.", micPrivacy, ButtonWidth + 100, out _));
-        privacy.Controls.Add(permissionsCard);
+        // --- Nutzungsdaten (Mac UsageDataSection). Hidden in Nur Diktat like on the Mac; paused, not hidden, in Offline Mode. ---
+        var usageSection = Section(Core.UsageDataCopy.Section);
+        privacy.Controls.Add(usageSection);
+        _saveUsageData = new ToggleSwitch { Checked = settings.SaveUsageData, AccessibleName = Core.UsageDataCopy.Title };
+        _usageCard = new Card();
+        _usageCard.AddRow(SettingRow(Core.UsageDataCopy.Title, Core.UsageDataCopy.SettingsCaption, _saveUsageData, ToggleWidth, out _));
+        var paused = Block();
+        var pausedText = new ThemedLabel { Text = Core.UsageDataCopy.PausedOffline, AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(0) };
+        Fit(pausedText, 2 * RowPadding);
+        paused.Controls.Add(pausedText);
+        _usagePausedRow = paused;
+        _usageCard.AddRow(paused);
+        _usageCard.SetRowVisible(paused, settings.OfflineMode);
+        var openUsage = new FluentButton(Core.UsageDataCopy.OpenButton) { MinimumSize = new Size(ButtonWidth + 40, 32), AccessibleName = Core.UsageDataCopy.OpenAccessible };
+        openUsage.Click += (_, _) => OpenFolder(_usage?.Folder ?? Core.UsageLog.DefaultDirectory);
+        var deleteUsage = new FluentButton(Core.UsageDataCopy.DeleteButton) { MinimumSize = new Size(ButtonWidth + 40, 32), Danger = true, AccessibleName = Core.UsageDataCopy.DeleteAccessible };
+        deleteUsage.Click += (_, _) => DeleteUsageData();
+        var usageButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        usageButtons.Controls.Add(openUsage);
+        usageButtons.Controls.Add(deleteUsage);
+        _usageCard.AddRow(SettingRow(Core.UsageDataCopy.FolderTitle, Core.UsageDataCopy.FolderCaption, usageButtons, 2 * (ButtonWidth + 40) + 8, out _usageStatus));
+        privacy.Controls.Add(_usageCard);
+        _dictationOnlyHidden.Add(usageSection);
+        _dictationOnlyHidden.Add(_usageCard);
+
+        // Mac PrivacyPermissionsTab „Privacy“ (PrivacyCopy): what the app does and does not do with your data.
+        privacy.Controls.Add(Section(Core.PrivacyCopy.SectionTitle, subtitle: Core.PrivacyCopy.SectionSubtitle));
+        privacy.Controls.Add(PrivacyPromise.Build(Fit, OpenWeb));
 
         // ================= page: Vorlesen (SettingsForm.ReadAloud.cs) =================
         BuildReadAloudPage();
@@ -826,7 +1008,7 @@ internal sealed partial class SettingsForm : FastShowForm
             FitHints();
             foreach (var b in _bindings) b.Rebase(_settings);
             _loaded = true;
-            _openedPrompts = (_settings.DictateSystemPrompt, _settings.PromptModeSystemPrompt, _settings.DictatePromptTemplate);
+            _openedPrompts = Core.PromptTexts.Of(_settings);
         };
         UpdateMode();
         UpdateModelRows();
@@ -860,16 +1042,15 @@ internal sealed partial class SettingsForm : FastShowForm
         // A running mic test keeps the microphone (and the Windows mic indicator) busy in the background.
         Deactivate += (_, _) => { if (_probe != null) StopMicTest(); };
         // Light/dark switched in Windows while the window is open: follow it.
-        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        Theme.Follow(this);
         FormClosed += (_, _) =>
         {
-            if (!_discard) RecordPromptHistory(_openedPrompts.Dictate, _openedPrompts.PromptMode, _openedPrompts.Template);
+            if (!_discard) RecordPromptHistory(_openedPrompts, Core.PromptTexts.Of(_settings));
         };
         // WHY on Disposed and not on FormClosed: a window built in advance that went stale is disposed without ever
         // being closed. Its subscriptions kept it alive and ran its handlers (download ticks, theme switches) forever.
         Disposed += (_, _) =>
         {
-            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             dirtyTimer.Dispose();
             _geminiKey.Dispose();
             _openAiKey.Dispose();
@@ -896,20 +1077,6 @@ internal sealed partial class SettingsForm : FastShowForm
         Theme.TitleBar(this);
     }
 
-    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
-    {
-        if (e.Category is not (Microsoft.Win32.UserPreferenceCategory.General
-                or Microsoft.Win32.UserPreferenceCategory.Color
-                or Microsoft.Win32.UserPreferenceCategory.Accessibility)
-            || IsDisposed || !IsHandleCreated) return;
-        BeginInvoke(() =>
-        {
-            if (!Theme.Refresh()) return;
-            Core.Log.Info($"Settings theme {(Theme.Dark ? "dark" : "light")}");
-            Theme.Apply(this);
-        });
-    }
-
     /// <summary>Opens one of the pages (<see cref="General"/>, <see cref="DictatePage"/>, …).</summary>
     public void ShowPage(string name)
     {
@@ -922,7 +1089,7 @@ internal sealed partial class SettingsForm : FastShowForm
         // Suspended: a page becoming visible otherwise lays itself out once per container (see SetVisibleCore).
         LayoutBatch.Run(page, () => { foreach (var p in _pages.Values) p.Visible = p == page; });
         foreach (var n in _nav) n.Selected = n.Text == name;
-        if (name != General) StopMicTest();
+        if (name != DictatePage) StopMicTest();
         FitHints();
     }
 
@@ -996,15 +1163,18 @@ internal sealed partial class SettingsForm : FastShowForm
             LinkButton("GitHub", "https://github.com/" + Core.AppIdentity.GitHubRepo), ButtonWidth, out _));
         info.Controls.Add(links);
 
-        info.Controls.Add(Section("Lizenz"));
-        info.Controls.Add(Wrap("Freie Software unter der GNU AGPL-3.0. Die Windows-Version ist ein Ableger von WhisperShortcut für macOS.", 0));
+        // Mac AboutSettingsTab.acknowledgementsSection: the credits the licences require (CC BY 4.0 asks for attribution).
+        // The app's own licence stays as a first sentence; the Mac names none.
+        info.Controls.Add(Section("Danksagungen"));
+        info.Controls.Add(Wrap("Freie Software unter der GNU AGPL-3.0. Die Windows-Version ist ein Ableger von WhisperShortcut für macOS.", 0, small: true));
         info.Controls.Add(Wrap("Offline-Spracherkennung: NVIDIA Parakeet TDT 0.6B v3, lizenziert unter CC BY 4.0, "
             + "als int8-Umrechnung von csukuangfj, ausgeführt mit sherpa-onnx (Apache 2.0). "
-            + "Offline-Sprachmodell: Qwen (Alibaba) über Unsloth-GGUF, ausgeführt mit llama.cpp (MIT).", 0));
+            + "Offline-Sprachmodell: Qwen (Alibaba) über Unsloth-GGUF, ausgeführt mit llama.cpp (MIT).", 0, small: true));
         var licenseLinks = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 8, 0, 0) };
         licenseLinks.Controls.Add(LinkButton("NVIDIA Parakeet", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"));
         licenseLinks.Controls.Add(LinkButton("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"));
         licenseLinks.Controls.Add(LinkButton("sherpa-onnx", "https://github.com/k2-fsa/sherpa-onnx"));
+        licenseLinks.Controls.Add(LinkButton("llama.cpp", "https://github.com/ggml-org/llama.cpp"));
         info.Controls.Add(licenseLinks);
     }
 
@@ -1019,6 +1189,10 @@ internal sealed partial class SettingsForm : FastShowForm
             _updateButton = new FluentButton("Suchen");
             _updateStatus = new ThemedLabel();
             _autoUpdate = new ToggleSwitch { Checked = _settings.AutoUpdateCheck };
+            // The "updateChannel" binding reads this combo when the window loads; left null it threw in OnLoad,
+            // so the Dev window never finished loading and saved no change.
+            _updateChannel = new FluentCombo();
+            FillChoices(_updateChannel, Core.Choices.UpdateChannel, _settings.UpdateChannel);
             var note = new ThemedLabel
             {
                 Text = "Die Dev-Version wird über die Aufgabenplanung aktualisiert (tools/dev).",
@@ -1079,19 +1253,149 @@ internal sealed partial class SettingsForm : FastShowForm
         reset.Click += (_, _) => ResetApp();
         var uninstall = new FluentButton("Deinstallieren …") { MinimumSize = new Size(ButtonWidth, 32), Danger = true, AccessibleName = "WhisperShortcut deinstallieren" };
         uninstall.Click += (_, _) => StartUninstall();
+        var export = new FluentButton("Exportieren …") { MinimumSize = new Size(ButtonWidth, 32), AccessibleName = "Einstellungen exportieren" };
+        export.Click += (_, _) => ExportSettings();
+        var import = new FluentButton("Importieren …") { MinimumSize = new Size(96, 32), AccessibleName = "Einstellungen importieren" };
+        import.Click += (_, _) => ImportSettings();
+        var transferButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        transferButtons.Controls.Add(export);
+        transferButtons.Controls.Add(import);
         var dataCard = new Card();
+        dataCard.AddRow(SettingRow("Einrichtung übertragen", "Vorlagen, Glossar, Anweisungen und Modellwahl als Datei, etwa um eine getestete "
+            + "Einrichtung auf einen anderen PC oder Mac zu bringen. API-Schlüssel, Kürzel und Mikrofon bleiben draußen.",
+            transferButtons, ButtonWidth + 104, out _));
         dataCard.AddRow(SettingRow("Einstellungen und Glossar", "Einstellungen, Glossar, eigene Anweisungen und der Schlüssel (verschlüsselt).",
             dataFolder, ButtonWidth, out _));
-        dataCard.AddRow(SettingRow("Offline-Modelle und Protokoll", "Die geladenen Modelle (Unterordner Offline) und das Protokoll. "
+        dataCard.AddRow(SettingRow("Offline-Modelle und Protokoll", "Die geladenen Modelle (Unterordner Offline), das Protokoll und, wenn du sie speicherst, die Nutzungsdaten (Unterordner UsageData). "
             + "Das Protokoll hilft bei Fehlermeldungen und enthält keine diktierten Texte und keinen Schlüssel.", logButtons, ButtonWidth + 104, out _));
-        dataCard.AddRow(SettingRow("App zurücksetzen", "Löscht alles, auch den API-Schlüssel, das Glossar und die Offline-Modelle. "
-            + "Danach beendet sich WhisperShortcut und startet beim nächsten Mal wie neu installiert.", reset, ButtonWidth, out _));
+        dataCard.AddRow(SettingRow("App zurücksetzen", "Löscht alle Einstellungen, das Glossar, die Anweisungen und das Protokoll. "
+            + "API-Schlüssel und Offline-Modelle bleiben. Danach beendet sich WhisperShortcut und beginnt beim nächsten Start mit der Einführung.",
+            reset, ButtonWidth, out _));
         dataCard.AddRow(SettingRow("WhisperShortcut deinstallieren", "Entfernt die App ganz: Start mit Windows, Startmenü, Einstellungen, Schlüssel, "
             + "Glossar, Offline-Modelle und den Eintrag in Claude. Vorher fragt ein eigenes Fenster noch einmal nach.", uninstall, ButtonWidth, out _));
         page.Controls.Add(dataCard);
     }
 
     private static string AppVersion => Application.ProductVersion.Split('+')[0];
+
+    private const string TransferFilter = "WhisperShortcut-Einstellungen (*" + Core.SettingsTransfer.FileExtension + ")|*"
+        + Core.SettingsTransfer.FileExtension + "|JSON-Dateien (*.json)|*.json";
+
+    /// <summary>„Exportieren …“: templates, glossary and the Windows settings as one file (docs/einstellungen-export-format.md).</summary>
+    private void ExportSettings()
+    {
+        TrySave(); // edits still waiting for the apply timer belong in the file
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Einstellungen exportieren",
+            Filter = TransferFilter,
+            FileName = $"WhisperShortcut-Einstellungen-{DateTime.Now:yyyy-MM-dd}{Core.SettingsTransfer.FileExtension}",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            OverwritePrompt = true,
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            File.WriteAllText(dialog.FileName, Core.SettingsTransfer.Export(_settings, AppVersion, DateTimeOffset.Now),
+                new System.Text.UTF8Encoding(false));
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Settings export failed", e);
+            Warn(Core.UserCopy.TechnicalFallback("Die Datei konnte nicht gespeichert werden.", e.Message));
+            return;
+        }
+        Core.Log.Info("Settings: exported");
+        if (ChoiceDialog.Ask(this, "Einstellungen exportiert",
+                $"Gespeichert als „{Path.GetFileName(dialog.FileName)}“. Auf dem anderen Rechner unter Einstellungen → Allgemein → "
+                + "„Importieren …“ wählen. Den API-Schlüssel trägt dort jeder selbst ein.",
+                new[] { "Im Ordner zeigen", "Fertig" }) == 0)
+        {
+            try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{dialog.FileName}\""); }
+            catch (Exception e) { Core.Log.Error("Showing the exported file failed", e); }
+        }
+    }
+
+    /// <summary>„Importieren …“: reads a file, shows what it changes, merges templates and glossary and takes the Windows settings over.</summary>
+    private void ImportSettings()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Einstellungen importieren",
+            Filter = TransferFilter,
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        Core.SettingsImport file;
+        try
+        {
+            file = Core.SettingsTransfer.Read(File.ReadAllText(dialog.FileName));
+        }
+        catch (Core.SettingsImportException e)
+        {
+            Warn(e.Message);
+            return;
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Reading the settings file failed", e);
+            Warn(Core.UserCopy.TechnicalFallback("Die Datei konnte nicht gelesen werden.", e.Message));
+            return;
+        }
+        try
+        {
+            if (!TrySave()) return; // pending edits first, so the preview compares against what the window shows
+            var plan = Core.SettingsTransfer.Plan(_settings, file);
+            if (ChoiceDialog.Ask(this, "Einstellungen übernehmen?",
+                    Core.SettingsTransfer.Summary(plan) + "\n\nVorlagen mit gleichem Namen werden ersetzt, ihre Kürzel bleiben. "
+                    + "Das Glossar wird nur ergänzt. API-Schlüssel, Kürzel und Mikrofon ändern sich nicht.",
+                    new[] { "Übernehmen", "Abbrechen" }) != 0) return;
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Previewing the settings file failed", e);
+            Warn(Core.UserCopy.TechnicalFallback("Die Einstellungen konnten nicht übernommen werden.", e.Message));
+            return;
+        }
+        TakeOver(file);
+    }
+
+    /// <summary>Applies a confirmed import, saves it and shows it in the window. The replaced prompts go into "Frühere Fassungen".</summary>
+    internal void TakeOver(Core.SettingsImport file)
+    {
+        Core.SettingsState? before = null;
+        var saved = false;
+        try
+        {
+            before = _settings.Capture();
+            var oldPrompts = Core.PromptTexts.Of(_settings);
+            Core.SettingsTransfer.Apply(_settings, file);
+            if (!_settings.TrySave(out var error))
+            {
+                _settings.Restore(before);
+                Warn(error ?? Core.UserCopy.TechnicalFallback("Die Einstellungen konnten nicht gespeichert werden.", null));
+                return;
+            }
+            saved = true;
+            Core.Log.Info($"Settings: imported from {file.SourcePlatform} {file.SourceAppVersion}");
+            // WHY here and not on close: Pull makes the imported texts the opened ones, so closing sees no change.
+            // The text from opening the window first: it may have been edited since.
+            var newPrompts = Core.PromptTexts.Of(_settings);
+            RecordPromptHistory(_openedPrompts, oldPrompts);
+            RecordPromptHistory(oldPrompts, newPrompts);
+            Pull();
+            _openedPrompts = newPrompts;
+            Saved?.Invoke();
+        }
+        catch (Exception e)
+        {
+            Core.Log.Error("Importing the settings file failed", e);
+            if (before != null && !saved) _settings.Restore(before);
+            Warn(Core.UserCopy.TechnicalFallback(saved
+                ? "Die Einstellungen wurden übernommen, aber nicht vollständig angewendet. Bitte WhisperShortcut neu starten."
+                : "Die Einstellungen konnten nicht übernommen werden.", e.Message));
+        }
+    }
 
     private async Task CheckUpdateAsync()
     {
@@ -1127,21 +1431,43 @@ internal sealed partial class SettingsForm : FastShowForm
         _updateButton.Accent = true;
     }
 
+    /// <summary>„Kontextdaten löschen …“: only the usage-log files; prompts, chat commands and settings stay (Windows keeps prompts in settings.json).</summary>
+    private void DeleteUsageData()
+    {
+        if (ChoiceDialog.Ask(this, Core.UsageDataCopy.DeleteHeading, Core.UsageDataCopy.DeleteText,
+            new[] { Core.UsageDataCopy.DeleteConfirm, Core.UsageDataCopy.Cancel }, danger: true) != 0) return;
+        try
+        {
+            if (_usage != null) _usage.DeleteAll();
+            else Core.UsageLog.DeleteFiles(Core.UsageLog.DefaultDirectory);
+            _usageStatus.Text = Core.UsageDataCopy.Deleted;
+            _usageStatus.Tone = Tone.Good;
+        }
+        catch (Exception e)
+        {
+            Warn(Core.UserCopy.TechnicalFallback("Nicht alles konnte gelöscht werden, vermutlich ist eine Datei noch geöffnet.", e.Message));
+        }
+    }
+
+    internal bool UsageToggleEnabledForTests => _saveUsageData.Enabled;
+    internal bool UsagePausedVisibleForTests => _usagePausedRow.Visible;
+    internal bool UsageSectionVisibleForTests => _usageCard.Visible;
+
     private void ResetApp()
     {
-        if (ChoiceDialog.Ask(this, "App zurücksetzen und beenden?",
-            "Gelöscht werden alle Einstellungen, der API-Schlüssel, das Glossar, die Schnellanweisungen, die Vorlage und die "
-            + "eigenen Anweisungen mit ihren früheren Fassungen"
-            + (Core.AppIdentity.Current.IsDev ? " und das Protokoll (die gemeinsamen Offline-Modelle bleiben)" : ", die geladenen Offline-Modelle und das Protokoll")
-            + ". Der Start mit Windows wird abgeschaltet.\n\n"
-            + "Danach beendet sich WhisperShortcut. Beim nächsten Start ist es wie neu installiert. Das lässt sich nicht rückgängig machen.",
-            new[] { "Zurücksetzen", "Abbrechen" }, danger: true) != 0) return;
+        // Mac „Reset app to default?“: everything goes except the API keys (and, there as here, the downloaded models).
+        if (ChoiceDialog.Ask(this, "App auf Standard zurücksetzen?",
+            "Gelöscht werden alle Einstellungen, das Glossar, die Schnellanweisungen, die Vorlagen, die eigenen Anweisungen mit "
+            + "ihren früheren Fassungen, die Nutzungsdaten und das Protokoll. Der Start mit Windows wird abgeschaltet. API-Schlüssel und geladene "
+            + "Offline-Modelle bleiben erhalten.\n\n"
+            + "Danach beendet sich WhisperShortcut. Beim nächsten Start beginnt es mit der Einführung. Das lässt sich nicht rückgängig machen.",
+            new[] { "Zurücksetzen und beenden", "Abbrechen" }, danger: true) != 0) return;
         Core.Log.Info("Settings: reset app");
         StopMicTest();
         // The language model server and the speech model keep files open that the reset has to delete.
         _offline.Dispose();
         AutoStart.Disable();
-        try { Core.AppData.Reset(); }
+        try { Core.AppData.ResetKeepingKeysAndModels(_settings); }
         catch (Exception e)
         {
             Warn(Core.UserCopy.TechnicalFallback(
@@ -1192,6 +1518,77 @@ internal sealed partial class SettingsForm : FastShowForm
     }
 
     /// <summary>Controls that hold state but are not shown (the provider and model combos behind the model tiles).</summary>
+    /// <summary>For the UI tests: the Schnellanweisungen rows as shown.</summary>
+    internal IReadOnlyList<string> QuickTextsForTests => QuickTexts();
+
+    /// <summary>What the Schnellanweisungen rows hold, blank rows included (the binding drops them).</summary>
+    private List<string> QuickTexts() => _quick.Select(q => q.Text).ToList();
+
+    /// <summary>
+    /// Mac QuickPromptsSection: one row per instruction with its key (Strg+n), „nach oben“ and „entfernen“; at most
+    /// <see cref="Core.QuickActionList.Max"/>, one per Strg key.
+    /// </summary>
+    private void ShowQuick(IReadOnlyList<string> texts)
+    {
+        _quickRows.SuspendLayout();
+        foreach (Control c in _quickRows.Controls.Cast<Control>().ToList()) c.Dispose();
+        _quickRows.Controls.Clear();
+        _quick.Clear();
+        if (texts.Count == 0)
+            _quickRows.Controls.Add(Wrap("Noch keine Schnellanweisungen. Leg eine an oder hol die Vorschläge zurück.", 2 * RowPadding, small: true));
+        for (int i = 0; i < texts.Count && i < Core.QuickActionList.Max; i++)
+        {
+            int index = i;
+            var box = new TextBox
+            {
+                MaxLength = Core.QuickActionList.MaxLength, AccessibleName = $"Schnellanweisung {i + 1}", Text = texts[i],
+                PlaceholderText = "z. B. Als Arztbrief formulieren",
+            };
+            _quick.Add(box);
+            var row = new TableLayoutPanel { ColumnCount = 4, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 6) };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int c = 0; c < 3; c++) row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.Controls.Add(new FieldFrame(box) { Dock = DockStyle.Fill, Margin = new Padding(0) }, 0, 0);
+            row.Controls.Add(new ThemedLabel
+            {
+                Text = $"Strg+{i + 1}", Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.None, Margin = new Padding(8, 0, 4, 0),
+                AccessibleRole = AccessibleRole.None,
+            }, 1, 0);
+            var up = IconButton("\uE74A", $"Schnellanweisung {i + 1} nach oben", "Nach oben – eine kleinere Nummer");
+            up.Enabled = i > 0;
+            up.Click += (_, _) =>
+            {
+                var list = QuickTexts();
+                (list[index - 1], list[index]) = (list[index], list[index - 1]);
+                ShowQuick(list);
+                _quick[index - 1].Focus();
+            };
+            var remove = IconButton("\uE738", $"Schnellanweisung {i + 1} entfernen", "Diese Anweisung entfernen");
+            remove.Click += (_, _) =>
+            {
+                var list = QuickTexts();
+                list.RemoveAt(index);
+                ShowQuick(list);
+            };
+            row.Controls.Add(up, 2, 0);
+            row.Controls.Add(remove, 3, 0);
+            _quickRows.Controls.Add(row);
+        }
+        _quickAdd.Enabled = _quick.Count < Core.QuickActionList.Max;
+        new ToolTip().SetToolTip(_quickAdd, _quickAdd.Enabled ? "Eine eigene Anweisung hinzufügen"
+            : $"Höchstens {Core.QuickActionList.Max} Anweisungen, eine je Strg-Taste");
+        _quickRows.ResumeLayout(true);
+        Theme.Apply(_quickRows);
+        if (_loaded) FitHints();
+
+        FluentButton IconButton(string glyph, string name, string tip)
+        {
+            var b = new FluentButton(glyph) { Font = Theme.Icons, AutoSize = false, MinimumSize = new Size(36, 30), Size = new Size(36, 30), Margin = new Padding(4, 0, 0, 0), AccessibleName = name };
+            new ToolTip().SetToolTip(b, tip);
+            return b;
+        }
+    }
+
     private static Panel Hidden(params Control[] controls)
     {
         var holder = new Panel { Visible = false, Size = Size.Empty, Margin = new Padding(0) };
@@ -1355,17 +1752,19 @@ internal sealed partial class SettingsForm : FastShowForm
     };
 
     // Mac SectionHeader: an accent symbol before each heading. Segoe Fluent Icons / MDL2 glyphs, by heading text.
-    private static readonly Dictionary<string, string> SectionIcons = new()
+    // Concurrent: the pages add their own symbols while they are built, and the UI tests build several windows at once.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> SectionIcons = new()
     {
-        ["Tastenkürzel"] = "\uE765", ["Start"] = "\uE7E8", ["Mikrofon"] = "\uE720", ["Zwischenablage"] = "\uE77F",
+        ["Einführung"] = "\uE7BE", ["Tastenkürzel"] = "\uE765", ["Start"] = "\uE7E8", ["Mikrofon"] = "\uE720", ["Zwischenablage"] = "\uE77F",
         ["Töne"] = "\uE767", ["Modus"] = "\uE8AC", ["Während einer Aufnahme"] = "\uE916", ["Transkriptionsmodell"] = "\uE8D6",
-        ["Offline-Modell"] = "\uE896", ["Offline-Sprachmodell"] = "\uE896", ["Satzzeichen"] = "\uE8D2", ["Glossar"] = "\uE82D",
+        ["Offline-Modell"] = "\uE896", ["Offline-Sprachmodell"] = "\uE896", ["Satzzeichen"] = "\uE8D2", ["Sprache"] = "\uE774", ["Glossar"] = "\uE82D",
         ["System-Prompt"] = "\uE8BD", ["Modell"] = "\uE950", ["Bildschirminhalt"] = "\uE7F4", ["Schnellanweisungen"] = "\uE945",
         ["Vorlage für neue Texte"] = "\uE8A5", ["Vorlagen"] = "\uE8A5", ["So geht's"] = "\uE897", ["Offline-Modus"] = "\uE839",
-        ["Berechtigungen"] = "\uEA18", ["Einführung"] = "\uE734", ["Daten & Zurücksetzen"] = "\uE7B8",
-        ["Hilfe und Entwickler"] = "\uE897", ["Lizenz"] = "\uE8A5", ["Verbindung"] = "\uE71B", ["Was KI-Apps dürfen"] = "\uE72E",
+        ["Berechtigungen"] = "\uEA18", ["Datenschutz"] = "\uE72E", ["Einführung"] = "\uE734", ["Daten & Zurücksetzen"] = "\uE7B8",
+        ["Hilfe und Entwickler"] = "\uE897", ["Danksagungen"] = "\uEB51", ["Verbindung"] = "\uE71B", ["Was KI-Apps dürfen"] = "\uE72E",
         ["Mit Claude verbinden"] = "\uE8F2", ["Änderungen durch KI-Apps"] = "\uE81C",
         ["Google-API-Schlüssel"] = "\uE8D7", ["OpenAI-API-Schlüssel"] = "\uE8D7",
+        ["Nutzungsdaten"] = "\uE81C",
     };
 
     /// <summary>
@@ -1474,6 +1873,59 @@ internal sealed partial class SettingsForm : FastShowForm
         return row;
     }
 
+    /// <summary>
+    /// Mac „So geht's“ (SectionHeader + ShortcutHintRow + callout text): the heading, the line „⌨ Tastenkürzel: Alt+3  Ändern …“
+    /// and the steps as plain secondary text, no card. <paramref name="note"/> is a smaller last line.
+    /// </summary>
+    private void AddHowTo(TableLayoutPanel page, HotkeyBox key, string changeName, IEnumerable<string> lines, string? note = null, bool first = false)
+    {
+        page.Controls.Add(Section("So geht's", first));
+        var keyLine = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 8) };
+        keyLine.Controls.Add(new ThemedLabel { Text = "\uE765", Font = Theme.Icons, Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 8, 0), AccessibleRole = AccessibleRole.None });
+        keyLine.Controls.Add(new ThemedLabel { Text = "Tastenkürzel:", Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) });
+        var shown = new ThemedLabel { AutoSize = true, Font = Theme.Strong, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) };
+        void ShowKey()
+        {
+            bool set = Hotkey.TryParse(key.Value, out var k);
+            shown.Text = set ? k.ToDisplayString() : "Nicht festgelegt";
+            shown.Font = set ? Theme.Strong : Theme.Body;
+            shown.Tone = set ? Tone.Primary : Tone.Secondary;
+        }
+        key.ValueChanged += ShowKey;
+        ShowKey();
+        keyLine.Controls.Add(shown);
+        var change = new LinkLabel { Text = "Ändern …", AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = changeName };
+        change.LinkClicked += (_, _) => { ShowPage(General); key.Focus(); };
+        keyLine.Controls.Add(change);
+        page.Controls.Add(keyLine);
+        foreach (var line in lines)
+        {
+            var text = Wrap(line, 0);
+            text.Margin = new Padding(0, 0, 0, 6);
+            page.Controls.Add(text);
+        }
+        if (note != null)
+        {
+            var small = Wrap(note, 0, small: true);
+            small.Margin = new Padding(0, 4, 0, 6);
+            page.Controls.Add(small);
+        }
+    }
+
+    /// <summary>Puts <paramref name="badge"/> right of a <see cref="SettingRow"/>'s title (Mac: name + capsule badge).</summary>
+    private static void TitleBadge(TableLayoutPanel row, Control badge)
+    {
+        var text = (FlowLayoutPanel)row.GetControlFromPosition(0, 0)!;
+        var title = text.Controls[0];
+        var line = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        text.Controls.Remove(title);
+        line.Controls.Add(title);
+        badge.Margin = new Padding(8, 2, 0, 0);
+        line.Controls.Add(badge);
+        text.Controls.Add(line);
+        text.Controls.SetChildIndex(line, 0);
+    }
+
     /// <summary>An option (online/offline) with its explanation below, as one card row.</summary>
     private TableLayoutPanel OptionRow(OptionButton option, string description)
     {
@@ -1512,6 +1964,21 @@ internal sealed partial class SettingsForm : FastShowForm
             && ChoiceDialog.Ask(this, "Vorlage ersetzen?", "Die jetzige Vorlage wird ersetzt.",
                 new[] { "Ersetzen", "Abbrechen" }) != 0) return;
         _template.Text = text.ReplaceLineEndings("\r\n");
+    }
+
+    /// <summary>Mac #472: appends a starter list in one edit, skipping terms already there, within the glossary budget.</summary>
+    private void AddStarterList(Core.GlossaryStarterList list, Label status)
+    {
+        var plan = Core.GlossaryStarterLists.Plan(list.Terms, _glossary.Lines);
+        if (plan.Added.Count > 0)
+        {
+            _glossary.Text = string.Join("\r\n", plan.Updated);
+            _glossary.SelectionStart = _glossary.TextLength;
+            _glossary.ScrollToCaret();
+            Core.Log.Info($"GLOSSARY: Added starter list {list.Id}, {plan.Added.Count} terms ({string.Join(", ", plan.Updated.Where(l => l.Trim().Length > 0).Select(l => l.Trim())).Length} chars total)");
+        }
+        status.Text = Core.GlossaryStarterLists.StatusText(plan.Added.Count, plan.AlreadyThere.Count, plan.DidNotFit.Count);
+        status.Visible = true;
     }
 
     private void UpdateGlossaryCount()
@@ -1576,6 +2043,8 @@ internal sealed partial class SettingsForm : FastShowForm
     {
         public TextBox Box { get; }
         public ThemedLabel Status { get; } = new() { AutoSize = true, Margin = new Padding(0, 4, 0, 0), Text = "" };
+        /// <summary>Mac APIKeyStatusChip: the short state next to the section heading; <see cref="Status"/> says why.</summary>
+        public Pill Badge { get; } = new("Nicht festgelegt", Tone.Secondary);
         public Control Section { get; set; } = null!;
         public Card Card { get; set; } = null!;
         public string Value => Box.Text.Trim();
@@ -1594,10 +2063,12 @@ internal sealed partial class SettingsForm : FastShowForm
             _message = message;
             _commit = commit;
             Box = new TextBox { UseSystemPasswordChar = true, Text = value };
+            ShowUnchecked();
             // Pasting a key is the moment to know whether it works.
             Box.TextChanged += (_, _) =>
             {
                 SetStatus("", Tone.Secondary);
+                ShowUnchecked();
                 _debounce.Stop();
                 if (Value.Length >= 20) _debounce.Start();
             };
@@ -1612,9 +2083,11 @@ internal sealed partial class SettingsForm : FastShowForm
             if (key.Length == 0)
             {
                 SetStatus("", Tone.Secondary);
+                ShowUnchecked();
                 return;
             }
             SetStatus("Wird geprüft …", Tone.Secondary);
+            Badge.Set("Wird geprüft …", Tone.Secondary);
             Core.KeyCheck result;
             try { result = await _check(key, cts.Token); }
             catch (OperationCanceledException) { return; }
@@ -1628,6 +2101,23 @@ internal sealed partial class SettingsForm : FastShowForm
             // Value may have changed while Google answered: only the key that was checked is saved.
             if (result == Core.KeyCheck.Ok && key == Value && _commit(key)) text = "✓ Schlüssel funktioniert und ist gespeichert";
             SetStatus(text, tone);
+            var (badge, badgeTone, glyph) = BadgeFor(result);
+            Badge.Set(badge, badgeTone, glyph);
+        }
+
+        /// <summary>Mac APIKeyStatus: connected, invalid, or present but not verified (no connection, odd answer).</summary>
+        internal static (string Text, Tone Tone, string Glyph) BadgeFor(Core.KeyCheck result) => result switch
+        {
+            Core.KeyCheck.Ok => ("Verbunden", Tone.Good, "\uE73E"),
+            Core.KeyCheck.Invalid or Core.KeyCheck.Forbidden => ("Ungültiger Schlüssel", Tone.Bad, "\uE711"),
+            _ => ("Nicht geprüft", Tone.Caution, "\uE9CE"),
+        };
+
+        /// <summary>Before a check: „Nicht festgelegt“ for an empty field, otherwise „Nicht geprüft“.</summary>
+        private void ShowUnchecked()
+        {
+            if (Value.Length == 0) Badge.Set("Nicht festgelegt", Tone.Secondary);
+            else Badge.Set("Nicht geprüft", Tone.Secondary);
         }
 
         private void SetStatus(string text, Tone tone)
@@ -1641,19 +2131,40 @@ internal sealed partial class SettingsForm : FastShowForm
         {
             _debounce.Dispose();
             _cts?.Cancel();
+            Badge.Dispose(); // the tour shows no badge, so nothing else disposes it there
         }
     }
 
-    private void AddKeyCard(Control page, KeyField key, string title, string note, string linkText, string url)
+    /// <summary>
+    /// Mac APIKeyEntrySection: heading with the status capsule at its right, the field with the provider's key prefix as
+    /// placeholder and an eye to show the key, then the help links. Windows adds „Prüfen“ and a line that says why.
+    /// </summary>
+    private void AddKeyCard(Control page, KeyField key, string title, string note, string placeholder, params (string Text, string Url)[] links)
     {
-        key.Section = Section(title);
-        page.Controls.Add(key.Section);
+        var head = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0), Padding = new Padding(0) };
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var section = Section(title);
+        head.Controls.Add(section, 0, 0);
+        key.Badge.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+        key.Badge.Margin = new Padding(12, 0, 0, section.Margin.Bottom + 2);
+        head.Controls.Add(key.Badge, 1, 0);
+        key.Section = head;
+        page.Controls.Add(head);
         key.Box.AccessibleName = title;
-        var show = new FluentButton("Anzeigen") { MinimumSize = new Size(100, 32), AccessibleName = title + " anzeigen oder verbergen" };
+        key.Box.PlaceholderText = placeholder;
+        const string ShowGlyph = "\uE7B3", HideGlyph = "\uED1A";
+        var show = new FluentButton(ShowGlyph) { Font = Theme.Icons, AutoSize = false, MinimumSize = new Size(40, 32), Size = new Size(40, 32), AccessibleName = "API-Schlüssel anzeigen" };
+        var tip = new ToolTip();
+        tip.SetToolTip(show, "API-Schlüssel anzeigen");
+        show.Disposed += (_, _) => tip.Dispose();
         show.Click += (_, _) =>
         {
             key.Box.UseSystemPasswordChar = !key.Box.UseSystemPasswordChar;
-            show.Text = key.Box.UseSystemPasswordChar ? "Anzeigen" : "Verbergen";
+            bool hidden = key.Box.UseSystemPasswordChar;
+            show.Text = hidden ? ShowGlyph : HideGlyph;
+            show.AccessibleName = hidden ? "API-Schlüssel anzeigen" : "API-Schlüssel ausblenden";
+            tip.SetToolTip(show, show.AccessibleName);
         };
         var check = new FluentButton("Prüfen") { MinimumSize = new Size(100, 32), AccessibleName = title + " prüfen" };
         check.Click += (_, _) => _ = key.CheckAsync();
@@ -1662,9 +2173,12 @@ internal sealed partial class SettingsForm : FastShowForm
         Fit(key.Status, 2 * RowPadding);
         block.Controls.Add(key.Status);
         block.Controls.Add(Wrap(note, 2 * RowPadding, small: true));
-        var link = new LinkLabel { Text = linkText, AutoSize = true, Margin = new Padding(0, 2, 0, 0) };
-        link.LinkClicked += (_, _) => OpenWeb(url);
-        block.Controls.Add(link);
+        foreach (var (text, url) in links)
+        {
+            var link = new LinkLabel { Text = text, AutoSize = true, Margin = new Padding(0, 2, 0, 0) };
+            link.LinkClicked += (_, _) => OpenWeb(url);
+            block.Controls.Add(link);
+        }
         key.Card = new Card();
         key.Card.AddRow(block);
         page.Controls.Add(key.Card);
@@ -1886,17 +2400,97 @@ internal sealed partial class SettingsForm : FastShowForm
     {
         bool on = DictationOnlyOn;
         foreach (var (card, row) in _dictationOnlyKeyRows) card.SetRowVisible(row, !on);
+        // „Weitere Tastenkürzel“ only while one of its rows can show.
+        bool anyFolded = _moreKeysCard.Controls.Count > 0 && (!on || _moreKeysOutsideDictationOnly);
+        _moreKeysToggle.Visible = anyFolded;
+        if (!anyFolded) _moreKeysCard.Visible = false;
         foreach (var c in _dictationOnlyHidden) c.Visible = !on;
-        _dictateAdvanced.Toggle.Visible = !on;
         if (on)
         {
-            foreach (var i in _dictateAdvanced.Items) i.Visible = false;
             _dictateAdvanced.Toggle.Text = "▸ Erweitert";
             _dictateAdvanced.Toggle.AccessibleName = "Erweiterte Einstellungen zeigen";
         }
+        UpdateEngineSections();
         LayoutNav(scaled: IsHandleCreated);
         if (_nav.FirstOrDefault(n => n.Selected) is { } sel && !sel.Visible) ShowPage(General);
         FitHints();
+    }
+
+    /// <summary>
+    /// Diktieren sections that depend on the speech engine and on "Nur Diktat": Sprache only for OpenAI (Mac: hidden for Gemini),
+    /// Erweitert (Genauigkeit) only for Gemini (Mac tuningSection), neither in "Nur Diktat".
+    /// </summary>
+    private void UpdateEngineSections()
+    {
+        // WHY: the model picker is filled (and calls this) before these sections and the offline switch exist.
+        if (_onlineMode == null || _promptGroup == null) return;
+        bool online = _onlineMode.Checked, full = !DictationOnlyOn;
+        foreach (var c in _languageOnly) c.Visible = full && online && _dictateStep.SelectedEngine == Core.Engine.OpenAI;
+        bool tuning = full && online && _dictateStep.SelectedEngine == Core.Engine.Gemini;
+        _dictateAdvanced.Toggle.Visible = tuning;
+        bool advancedOpen = _dictateAdvanced.Toggle.Text.StartsWith("▾", StringComparison.Ordinal);
+        foreach (var c in _dictateAdvanced.Items) c.Visible = tuning && advancedOpen;
+
+        // Only Gemini reads the Diktieren system prompt. For the others the Glossary is the only lever: it comes first,
+        // the prompt folds away behind „System-Prompt – von X nicht genutzt“ with a note (Mac systemPromptIgnoredReason).
+        // Gemini 3.5 Transcribe takes audio only: neither the prompt nor the Glossary reaches it (Mac systemPromptIgnoredReason).
+        bool audioOnly = online && _dictateStep.SelectedEngine == Core.Engine.Gemini
+            && Core.GeminiModels.IsAudioOnly(SelectedModel(_dictateStep.Gemini));
+        bool promptRead = online && _dictateStep.SelectedEngine == Core.Engine.Gemini && !audioOnly;
+        var (promptSection, toggle, hint, card, ignored) = (_promptGroup[0], _promptGroup[1], _promptGroup[2], _promptGroup[3], _promptGroup[4]);
+        var page = (TableLayoutPanel)card.Parent!;
+        int at = _glossaryGroup.Concat(_promptGroup).Min(c => page.Controls.GetChildIndex(c));
+        foreach (var c in promptRead ? _promptGroup.Concat(_glossaryGroup) : _glossaryGroup.Concat(_promptGroup))
+            page.Controls.SetChildIndex(c, at++);
+        string model = DictateModelName();
+        promptSection.Visible = full && promptRead;
+        toggle.Visible = full && !promptRead;
+        hint.Visible = card.Visible = full && (promptRead || _dictatePromptOpen);
+        ignored.Visible = full && !promptRead;
+        _dictatePromptToggle.Text = $"{(_dictatePromptOpen ? "▾" : "▸")} System-Prompt – von {model} nicht genutzt";
+        _dictatePromptToggle.AccessibleName = _dictatePromptOpen ? "System-Prompt verbergen" : "System-Prompt zeigen";
+        _dictatePromptIgnored.Text = audioOnly
+            ? $"{model} ignoriert den System-Prompt: Es ist ein reines Spracherkennungsmodell, das nur Audio annimmt. Auch dein Glossar "
+              + "wird nicht mitgeschickt, und Regeln zu Füllwörtern, Satzzeichen und Formatierung wirken nicht. Wähl ein anderes "
+              + "Gemini-Modell, wenn Prompt und Glossar beachtet werden sollen."
+            : $"{model} ignoriert den System-Prompt, er gilt nur für Gemini. Regeln zu Füllwörtern, Satzzeichen "
+              + "und Formatierung wirken nicht; dein Glossar gilt weiterhin. Wähl ein Gemini-Modell, wenn der Prompt beachtet werden soll.";
+    }
+
+    /// <summary>The speech model Diktieren uses now, by its picker name (offline: the local one).</summary>
+    private string DictateModelName()
+    {
+        bool offline = !_onlineMode.Checked;
+        var picker = _pickers.FirstOrDefault(x => x.Engine == _dictateStep.Engine);
+        if (picker == null) return "Dieses Modell";
+        var models = picker.Models();
+        var model = offline ? models.FirstOrDefault(m => m.Engine == Core.Engine.Local) : Current(picker, models);
+        return model?.Name ?? "Dieses Modell";
+    }
+
+    /// <summary>
+    /// Mac ShortcutHintRow: „⌨ {label} Alt+G  Ändern …“ in one line; „Ändern …“ jumps to the key under Allgemein.
+    /// </summary>
+    private FlowLayoutPanel KeyHintLine(string label, HotkeyBox key, string changeName)
+    {
+        var line = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+        line.Controls.Add(new ThemedLabel { Text = "\uE765", Font = Theme.Icons, Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 8, 0), AccessibleRole = AccessibleRole.None });
+        line.Controls.Add(new ThemedLabel { Text = label, Tone = Tone.Secondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) });
+        var shown = new ThemedLabel { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) };
+        void ShowKey()
+        {
+            bool set = Hotkey.TryParse(key.Value, out var k);
+            shown.Text = set ? k.ToDisplayString() : "Nicht festgelegt";
+            shown.Font = set ? Theme.Strong : Theme.Body;
+            shown.Tone = set ? Tone.Primary : Tone.Secondary;
+        }
+        key.ValueChanged += ShowKey;
+        ShowKey();
+        line.Controls.Add(shown);
+        var change = new LinkLabel { Text = "Ändern …", AutoSize = true, Anchor = AnchorStyles.Left, AccessibleName = changeName };
+        change.LinkClicked += (_, _) => { ShowPage(General); key.Focus(); };
+        line.Controls.Add(change);
+        return line;
     }
 
     /// <summary>Online shows the key, offline a summary of the models. Hidden, not greyed out: one way of working at a time.</summary>
@@ -1908,6 +2502,7 @@ internal sealed partial class SettingsForm : FastShowForm
         foreach (var c in _engineOnly) c.Visible = online;
         bool offlineSpeech = !online || _dictateStep.SelectedEngine == Core.Engine.Local;
         foreach (var c in _punctuationOnly) c.Visible = offlineSpeech;
+        UpdateEngineSections();
         UpdateDictateMode();
         bool openAiSpeech = online && _dictateStep.SelectedEngine == Core.Engine.OpenAI;
         bool openAiText = online && _promptStep.SelectedEngine == Core.Engine.OpenAI;
@@ -1916,6 +2511,8 @@ internal sealed partial class SettingsForm : FastShowForm
         bool shotsPossible = online && _promptStep.SelectedEngine != Core.Engine.Local;
         _sendScreenshots.Enabled = _screenshotKey.Enabled = shotsPossible;
         _screenshotOff.Visible = !shotsPossible;
+        // Gemini online hears the instruction itself, without the Glossary (PromptSpeechNote): then no link.
+        _promptGlossaryLink.Visible = !online || _promptStep.SelectedEngine != Core.Engine.Gemini;
         _offlineState.Text = _offlineMode.Checked
             ? "Der Offline-Modus ist an: Aufnahmen und Texte bleiben auf diesem PC. Beides muss einmal geladen sein."
             : _dictateStep.SelectedEngine == Core.Engine.Local && _promptStep.SelectedEngine != Core.Engine.Local
@@ -1923,6 +2520,12 @@ internal sealed partial class SettingsForm : FastShowForm
             : _promptStep.SelectedEngine == Core.Engine.Local && _dictateStep.SelectedEngine != Core.Engine.Local
                 ? "Texte werden auf diesem PC bearbeitet, die Spracherkennung läuft online. Dafür muss das Sprachmodell geladen sein."
             : "Der Offline-Modus ist aus. Die Modelle lassen sich schon vorher laden (Diktieren, Dictate Prompt).";
+        // Mac: the switch keeps its value and is disabled while Offline Mode pauses the log.
+        if (_usageCard != null)
+        {
+            _saveUsageData.Enabled = !_offlineMode.Checked;
+            _usageCard.SetRowVisible(_usagePausedRow, _offlineMode.Checked);
+        }
         ApplyDictationOnly();
         ResumeLayout(true);
     }
@@ -1980,49 +2583,24 @@ internal sealed partial class SettingsForm : FastShowForm
     private void UpdateRow(ModelRow row, string id, bool installed, long size, OfflineEngine.Download? download)
     {
         bool mine = download?.Id == id;
-        string? error = download == null && _offline.LastFinished is { Error: { } e } last && last.Id == id ? e : null;
+        string? error = _offline.LastFinished is { Error: { } e } last && last.Id == id ? e : null;
+        var status = Core.OfflineDownloadStatus.For(installed, mine, download != null && !mine, download?.Fraction ?? 0,
+            size, error, Core.OfflineRowOptions.Settings(Core.AppIdentity.Current.IsDev));
         // WHY: this runs on every download tick. On a page that is not in front, setting Visible = true lays out the
         // whole page each time even when nothing changed (about 120 ms), so the window froze during a download.
-        var state = (installed, mine, busy: download != null, error, size, percent: mine ? (int)Math.Round(download!.Fraction * 100) : -1);
-        if (Equals(row.Shown, state)) return;
-        row.Shown = state;
-        row.Progress.Visible = mine;
-        row.Remove.Visible = installed && !mine;
-        row.Remove.Enabled = !Core.AppIdentity.Current.IsDev; // Dev: the normal app uses the same models
-        row.Action.Visible = !installed || mine;
-        row.Action.Enabled = download == null || mine;
-        row.Action.Text = mine ? "Abbrechen" : "Laden";
-        if (mine)
-        {
-            int percent = (int)Math.Round(download!.Fraction * 100);
-            row.Progress.Value = Math.Clamp(percent, 0, 100) / 100f;
-            row.SetStatus($"Wird geladen … {percent} % von {FormatBytes(size)}", Tone.Secondary);
-        }
-        else if (installed)
-        {
-            row.SetStatus($"✓ Geladen ({FormatBytes(size)} auf diesem PC)"
-                + (Core.AppIdentity.Current.IsDev ? "\n" + Core.AppIdentity.OfflineDeleteLockedReason : ""), Tone.Good);
-        }
-        else if (error != null)
-        {
-            row.SetStatus(error, Tone.Bad);
-        }
-        else
-        {
-            row.SetStatus($"Noch nicht geladen, ca. {FormatBytes(size)}", Tone.Secondary);
-        }
+        if (Equals(row.Shown, status)) return;
+        row.Shown = status;
+        row.Progress.Visible = status.ShowProgress;
+        row.Remove.Visible = status.RemoveVisible;
+        row.Remove.Enabled = status.RemoveEnabled;
+        row.Action.Visible = status.ActionVisible;
+        row.Action.Enabled = status.ActionEnabled;
+        row.Action.Text = status.ActionText;
+        if (status.ShowProgress) row.Progress.Value = status.Progress;
+        row.SetStatus(status.Text, Theme.ToneOf(status.Tone));
     }
 
     private static long ComponentSize(Core.OfflineComponent c) => c.Files.Sum(f => f.Size);
-
-    /// <summary>"670 MB", "5,7 GB" (German decimal comma). <paramref name="binary"/> for RAM (16 GB, not 17,2).</summary>
-    private static string FormatBytes(long bytes, bool binary = false)
-    {
-        var de = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
-        double unit = binary ? 1024.0 * 1024 * 1024 : 1e9;
-        if (bytes >= unit) return (bytes / unit).ToString(binary ? "0" : "0.0", de) + " GB";
-        return (bytes / (binary ? 1024.0 * 1024 : 1e6)).ToString("0", de) + " MB";
-    }
 
     private sealed record LlmItem(Core.LocalLlm Llm, bool Recommended)
     {
@@ -2217,7 +2795,7 @@ internal sealed partial class SettingsForm : FastShowForm
     private string? BoxValue(Core.HotkeySlot slot) => BoxOf(slot)?.Value;
 
     /// <summary>The German wording of one conflict; the table knows the owners' names.</summary>
-    private static string KeyProblemText(Core.HotkeyConflict c)
+    internal static string KeyProblemText(Core.HotkeyConflict c)
     {
         var offender = c.Offender;
         bool template = offender.Action == Core.HotkeyAction.Template;
@@ -2229,7 +2807,7 @@ internal sealed partial class SettingsForm : FastShowForm
     }
 
     /// <summary>One field's key to the settings (Mac isEnabled: empty switches a shortcut off and keeps the key as the suggestion).</summary>
-    private static void StoreKey(Core.Settings s, Core.HotkeySlot slot, string box)
+    internal static void StoreKey(Core.Settings s, Core.HotkeySlot slot, string box)
     {
         if (!slot.HasSwitch) { slot.Set(s, Core.HotkeySlots.Normalize(box) ?? ""); return; }
         var (key, on) = StoredKey(box, slot.Get(s));
@@ -2277,14 +2855,10 @@ internal sealed partial class SettingsForm : FastShowForm
         return true;
     }
 
-    /// <summary>On close: the prompt texts that were replaced go into "Frühere Fassungen".</summary>
-    private void RecordPromptHistory(string dictate, string promptMode, string template)
+    /// <summary>On close and on import: the prompt texts that were replaced go into "Frühere Fassungen".</summary>
+    private void RecordPromptHistory(Core.PromptTexts previous, Core.PromptTexts current)
     {
-        var now = DateTime.UtcNow;
-        bool changed = _history.Record(Core.PromptField.Dictate, dictate, _settings.DictateSystemPrompt, now)
-            | _history.Record(Core.PromptField.PromptMode, promptMode, _settings.PromptModeSystemPrompt, now)
-            | _history.Record(Core.PromptField.Template, template, _settings.DictatePromptTemplate, now);
-        if (!changed) return;
+        if (!_history.Record(previous, current, DateTime.UtcNow)) return;
         try { _history.Save(); }
         catch (Exception e) { Core.Log.Error($"Saving prompt history failed: {e.GetType().Name}"); }
         _dictateHistory.Reload();
@@ -2327,14 +2901,22 @@ internal sealed partial class SettingsForm : FastShowForm
         bool any = t != null;
         _templateEditor.Visible = any;
         _templateEmpty.Visible = !any;
-        _templateChoice.Enabled = any;
-        _templateRemove.Enabled = any;
+        _templateChoice.Visible = _templateRemove.Visible = any;
+        _templateKeyCard.Visible = _templateSelectionHint.Visible = any;
         _loadingTemplate = true;
         _templateName.Text = t?.Name ?? "";
         _templateInstructions.Text = (t?.Instructions ?? "").ReplaceLineEndings("\r\n");
         _templateOwnKey.SetValue(t?.Hotkey ?? "");
         _loadingTemplate = false;
+        ShowTemplateOwnKey(!string.IsNullOrEmpty(t?.Hotkey));
         UpdateTemplateState();
+    }
+
+    /// <summary>The own key row, or the „▸ Eigenes Kürzel (optional)“ line that opens it.</summary>
+    private void ShowTemplateOwnKey(bool open)
+    {
+        _templateEditor.SetRowVisible(_templateOwnKeyFold, !open);
+        _templateEditor.SetRowVisible(_templateOwnKeyRow, open);
     }
 
     /// <summary>A field of the selected template changed: keep it in the working copy, refresh the list entry.</summary>
@@ -2358,6 +2940,9 @@ internal sealed partial class SettingsForm : FastShowForm
     }
 
     /// <summary>One line under the format box: what is missing, or which key starts this template.</summary>
+    private FlowLayoutPanel _templateSteps = null!;
+    private TableLayoutPanel _templateOwnKeyRow = null!, _templateOwnKeyFold = null!;
+
     private void UpdateTemplateState()
     {
         var t = CurrentTemplate;
@@ -2368,7 +2953,43 @@ internal sealed partial class SettingsForm : FastShowForm
                 ? $"Startet mit {own.ToDisplayString()}" + (hasPicker ? $", als zuletzt benutzte auch mit {picker.ToDisplayString()}" : "")
             : hasPicker ? $"Startet als zuletzt benutzte Vorlage mit {picker.ToDisplayString()}"
             : "Noch ohne Kürzel: oben das Kürzel für Vorlagen festlegen oder unten ein eigenes.";
+
+        // Mac TemplatesSettingsTab step chips; without a key the generic words.
+        string key = hasPicker ? picker.ToDisplayString() : "";
+        var steps = hasPicker
+            ? new[] { $"{key} drücken", "Sprechen", $"{key} erneut drücken" }
+            : new[] { "Taste drücken", "Sprechen", "Erneut drücken" };
+        _templateSteps.SuspendLayout();
+        foreach (Control c in _templateSteps.Controls.Cast<Control>().ToList()) c.Dispose();
+        for (int i = 0; i < steps.Length; i++)
+        {
+            if (i > 0)
+                _templateSteps.Controls.Add(new ThemedLabel { Text = "›", Tone = Tone.Secondary, AutoSize = true, Margin = new Padding(6, 1, 6, 0), AccessibleRole = AccessibleRole.None });
+            _templateSteps.Controls.Add(new Pill(steps[i], Tone.Secondary) { Margin = new Padding(0, 2, 0, 0) });
+        }
+        _templateSteps.ResumeLayout();
     }
+
+    /// <summary>The format box is as tall as its text (at least 140, at most 480 at 96 dpi; beyond that it scrolls).</summary>
+    private void FitTemplateFormat()
+    {
+        var box = _templateInstructions;
+        if (!box.IsHandleCreated) return;
+        int lines = box.TextLength == 0 ? 1 : box.GetLineFromCharIndex(box.TextLength) + 1;
+        // One empty line below the text, plus the frame's padding and the box's own inner margin.
+        int wanted = (lines + 1) * box.Font.Height + _templateFormatFrame.Padding.Vertical + LogicalToDeviceUnits(14);
+        int height = Math.Clamp(wanted, LogicalToDeviceUnits(140), LogicalToDeviceUnits(480));
+        if (_fittingTemplateFormat || _templateFormatFrame.Height == height) return;
+        _fittingTemplateFormat = true;
+        try
+        {
+            _templateFormatFrame.Height = height;
+            _templateFormatFrame.PerformLayout(); // the text box fills the frame again
+        }
+        finally { _fittingTemplateFormat = false; }
+    }
+
+    private bool _fittingTemplateFormat;
 
     private void AddTemplate()
     {
@@ -2380,7 +3001,7 @@ internal sealed partial class SettingsForm : FastShowForm
     private void RemoveTemplate()
     {
         if (CurrentTemplate is not { } t) return;
-        if (ChoiceDialog.Ask(this, "Vorlage löschen?", $"„{t.DisplayName}“ wird gelöscht.",
+        if (ChoiceDialog.Ask(this, $"„{t.DisplayName}“ löschen?", "Die Vorlage wird gelöscht.",
                 new[] { "Löschen", "Abbrechen" }, danger: true) != 0) return;
         int index = _templateChoice.SelectedIndex;
         _templates.RemoveAt(index);
@@ -2411,24 +3032,12 @@ internal sealed partial class SettingsForm : FastShowForm
         _templateOwnKey.Focus();
     }
 
-    /// <summary>
-    /// Two of Ctrl/Alt/Shift, one of them Ctrl or Alt, or Alt+digit (Mac digits). Ctrl+V or Alt+F as a
-    /// global hotkey would take that key away from every program. Ctrl+Alt without Shift is AltGr on
-    /// German keyboards (Ctrl+Alt+Q would swallow every @). Rule: <see cref="Core.HotkeyText.IsSafe"/>.
-    /// </summary>
-    private static bool IsSafe(Hotkey hotkey) => hotkey.IsSafe;
-
     private void Warn(string text) =>
         MessageBox.Show(this, text, Core.AppIdentity.Current.DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
     private static void OpenWeb(string url)
     {
-        if (!Core.NetworkPolicy.IsAllowedBrowserUrl(url))
-        {
-            Core.Log.Error("Opening URL refused: not HTTPS");
-            return;
-        }
-        OpenLocal(url);
+        Shell.OpenBrowser(url);
     }
 
     private static void OpenLocal(string path)
@@ -2438,128 +3047,11 @@ internal sealed partial class SettingsForm : FastShowForm
     }
 
     /// <summary>A hotkey field has the focus: the global hotkeys are off meanwhile (see TrayApp.SyncGlobalHotkeys).</summary>
-    internal bool RecordingHotkey => ActiveControl is HotkeyBox;
+    public bool RecordingHotkey => ActiveControl is HotkeyBox;
 
     /// <summary>A hotkey field got or lost the focus.</summary>
     internal event Action? HotkeyFieldFocusChanged;
 
-    /// <summary>Text box that records a key combination instead of text.</summary>
-    private sealed class HotkeyBox : TextBox
-    {
-        private readonly bool _allowEmpty;
+    void IHotkeyRecordingHost.HotkeyFieldFocusChanged() => HotkeyFieldFocusChanged?.Invoke();
 
-        public string Value { get; private set; }
-
-        /// <summary>The user recorded or removed a combination (not raised by <see cref="SetValue"/>).</summary>
-        public event Action? ValueChanged;
-
-        /// <param name="allowEmpty">Optional key (Vorlagen): Entf or Backspace removes it, the field then reads „Kein Kürzel“.</param>
-        public HotkeyBox(string stored, bool allowEmpty = false)
-        {
-            _allowEmpty = allowEmpty;
-            Value = stored;
-            Text = Hotkey.Display(stored);
-            ReadOnly = true;
-            ShortcutsEnabled = false;
-            TextAlign = HorizontalAlignment.Center;
-            if (allowEmpty) PlaceholderText = "Kein Kürzel";
-        }
-
-        /// <summary>
-        /// Shows another stored combination ("" = none), e.g. when a different template is selected.
-        /// <paramref name="notify"/>: also raise <see cref="ValueChanged"/> (a value taken over from the settings, not a template switch).
-        /// </summary>
-        public void SetValue(string stored, bool notify = false)
-        {
-            Value = stored;
-            Text = Hotkey.Display(stored);
-            if (notify) ValueChanged?.Invoke();
-        }
-
-        protected override bool IsInputKey(Keys keyData) => true;
-
-        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
-        {
-            // Alt combinations arrive here, not in OnKeyDown.
-            if (Focused && (keyData & Keys.Alt) != 0)
-            {
-                Apply(keyData & Keys.KeyCode, keyData & Keys.Modifiers);
-                return true;
-            }
-            return base.ProcessCmdKey(ref msg, keyData);
-        }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            e.SuppressKeyPress = true;
-            e.Handled = true;
-            if (e.KeyCode == Keys.Tab && e.Modifiers is Keys.None or Keys.Shift)
-            {
-                // Form-wide: the parent is the small field frame, where Tab would go nowhere.
-                FindForm()?.SelectNextControl(this, e.Modifiers == Keys.None, true, true, true);
-                return;
-            }
-            // Ctrl+Tab / Ctrl+PageDown belong to the settings pages, not to a new hotkey.
-            if (e.Modifiers.HasFlag(Keys.Control) && e.KeyCode is Keys.Tab or Keys.Next or Keys.PageUp)
-            {
-                e.SuppressKeyPress = false;
-                e.Handled = false;
-                return;
-            }
-            if (_allowEmpty && e.KeyCode is Keys.Delete or Keys.Back && e.Modifiers == Keys.None)
-            {
-                Value = "";
-                Text = "";
-                ValueChanged?.Invoke();
-                return;
-            }
-            Apply(e.KeyCode, e.Modifiers);
-        }
-
-        protected override void OnKeyUp(KeyEventArgs e)
-        {
-            // Released without a main key: show the stored combination again.
-            if (Text.EndsWith('+')) Text = Hotkey.Display(Value);
-        }
-
-        protected override void OnLeave(EventArgs e)
-        {
-            Text = Hotkey.Display(Value);
-            base.OnLeave(e);
-        }
-
-        // One place for all hotkey fields: the form tells the tray, which re-evaluates the global hotkeys.
-        protected override void OnGotFocus(EventArgs e)
-        {
-            base.OnGotFocus(e);
-            (FindForm() as SettingsForm)?.HotkeyFieldFocusChanged?.Invoke();
-        }
-
-        protected override void OnLostFocus(EventArgs e)
-        {
-            base.OnLostFocus(e);
-            (FindForm() as SettingsForm)?.HotkeyFieldFocusChanged?.Invoke();
-        }
-
-        private void Apply(Keys key, Keys modifiers)
-        {
-            var prefix = (modifiers.HasFlag(Keys.Control) ? "Strg+" : "") + (modifiers.HasFlag(Keys.Alt) ? "Alt+" : "")
-                + (modifiers.HasFlag(Keys.Shift) ? "Umschalt+" : "");
-            if (key is Keys.ControlKey or Keys.Menu or Keys.ShiftKey or Keys.LWin or Keys.RWin or Keys.None)
-            {
-                Text = prefix;
-                return;
-            }
-            var stored = (modifiers.HasFlag(Keys.Control) ? "Ctrl+" : "") + (modifiers.HasFlag(Keys.Alt) ? "Alt+" : "")
-                + (modifiers.HasFlag(Keys.Shift) ? "Shift+" : "") + key;
-            if (!Hotkey.TryParse(stored, out var parsed) || !IsSafe(parsed))
-            {
-                Text = "Bitte Strg+Umschalt+… verwenden";
-                return;
-            }
-            Value = parsed.ToString();
-            Text = parsed.ToDisplayString();
-            ValueChanged?.Invoke();
-        }
-    }
 }

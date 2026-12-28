@@ -1,7 +1,10 @@
-Version 0.7.21 bringt praktische Neuerungen für die Tastensteuerung, eine vereinfachte Ansicht und Erweiterungen im Chat-Fenster:
+Diese Version bringt den Export und Import von Einstellungen, eine übersichtlichere Diktieren-Seite sowie Verbesserungen für den Offline-Betrieb:
 
-- **Neuer „Nur Diktat“-Modus:** Sie können die Oberfläche jetzt auf reine Diktierfunktionen reduzieren, wodurch Menüs, Tastenkürzel und Einstellungen übersichtlich minimiert werden. Die Auswahl ist direkt in der Begrüßungstour oder in den allgemeinen Einstellungen möglich.
-- **Feststelltaste als Diktier-Taste:** Die Feststelltaste (Caps Lock) lässt sich nun optional als zusätzliche Taste zum Diktieren belegen. Die dauerhafte Großschreibung bleibt dabei über die Kombination Umschalt + Feststelltaste weiterhin nutzbar.
-- **Aktionen und Freigaben im Chat:** Bei der Nutzung von Cloud-Modellen führt der Chat Werkzeuge nun Schritt für Schritt aus und bittet vorab über ein Hinweisfeld um Ihre Bestätigung.
+- **Einstellungen exportieren und importieren:** Unter „Allgemein → Daten & Zurücksetzen“ kannst du deine Vorlagen, das Glossar und ausgewählte Einstellungen sichern und auf andere PCs übertragen. Eine deutsche Vorschau zeigt vor dem Import genau an, was übernommen wird, während private API-Schlüssel geschützt auf deinem Gerät bleiben.
+- **Aufgeräumte Diktier-Einstellungen:** Die Mikrofon-Auswahl inklusive Pegeltest befindet sich nun direkt im Bereich „Diktieren“. Zudem werden Einstellungen für Sprache, Genauigkeit oder System-Prompts nur noch dann angezeigt, wenn das aktuell gewählte Diktatmodell sie auch tatsächlich unterstützt.
+- **Zuverlässigerer Offline-Betrieb:** Lokale Modelle brechen bei längeren Texten nicht mehr vorzeitig ab und laufen stabiler auf schwächeren Systemen oder integrierter Grafik. Sollte der Grafikspeicher nicht ausreichen, schaltet die App automatisch und nahtlos auf den Prozessor um.
+- **Bequemere Einführung:** Im Schritt „Jetzt ausprobieren“ kannst du die Aufnahme nun auch direkt per Mausklick testen, falls dein Tastenkürzel blockiert ist. Zudem bleibt die Statusanzeige beim Abbrechen mit der Esc-Taste nicht mehr hängen.
+- **Optimiertes Taskleisten-Menü:** Der Eintrag für die Meeting-Transkription ist nun direkt bei den übrigen Aufnahme-Aktionen im Menü des Benachrichtigungsbereichs zu finden.
+- **Fehlerbehebung im Chat:** Ein Fehler wurde behoben, durch den das Chatfenster beim automatischen Beibehalten der Scrollposition unerwartet abstürzen konnte.
 
-Alle Änderungen: https://github.com/mgsgde/whisper-shortcut-windows/compare/v0.7.20...v0.7.21
+Alle Änderungen: https://github.com/mgsgde/whisper-shortcut-windows/compare/v0.7.23...v0.7.24

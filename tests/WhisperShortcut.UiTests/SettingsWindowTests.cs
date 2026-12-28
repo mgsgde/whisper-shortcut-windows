@@ -491,6 +491,22 @@ public sealed class SettingsWindowTests : IDisposable
         return form;
     }
 
+    /// <summary>Mac WelcomeTourSection: „Einführung öffnen …“ on Allgemein asks the tray to open the tour.</summary>
+    [Fact]
+    public void General_TourButton_RequestsTheWelcomeTour()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings();
+            static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(x => All(x).Prepend(x));
+            var button = Assert.Single(All(form).OfType<FluentButton>(), b => b.Text == "Einführung öffnen …");
+            int requested = 0;
+            form.WelcomeRequested += () => requested++;
+            button.PerformClick();
+            Assert.Equal(1, requested);
+        });
+    }
+
     private SettingsForm OpenSettings() => OpenSettings(out _);
 
     private SettingsForm OpenSettings(out Core.Settings settings)
@@ -506,5 +522,81 @@ public sealed class SettingsWindowTests : IDisposable
         form.Show();
         Application.DoEvents();
         return form;
+    }
+
+    /// <summary>An import replaces the user's own instructions: the old ones must be in „Frühere Fassungen“, at once and after closing.</summary>
+    [Fact]
+    public void Import_KeepsReplacedPromptsInHistory()
+    {
+        Sta.Run(() =>
+        {
+            Core.Settings settings = null!;
+            using (var form = OpenSettings(s =>
+            {
+                settings = s;
+                s.DictateSystemPrompt = "Diktat alt";
+                s.PromptModeSystemPrompt = "Prompt alt";
+                s.DictatePromptTemplate = "Vorlage alt";
+            }))
+            {
+                form.TakeOver(Core.SettingsTransfer.Read("""
+                    {"format":"whispershortcut-settings","version":1,"windows":{"dictateSystemPrompt":"Diktat neu",
+                     "promptModeSystemPrompt":"Prompt neu","dictatePromptTemplate":"Vorlage neu"}}
+                    """));
+                Assert.Equal("Diktat neu", settings.DictateSystemPrompt);
+                AssertHistory();
+                form.Close();
+            }
+            AssertHistory();
+
+            void AssertHistory()
+            {
+                var history = Core.PromptHistory.Load(Core.PromptHistory.PathFor(settings));
+                Assert.Equal("Diktat alt", Assert.Single(history.Versions(Core.PromptField.Dictate)).Text);
+                Assert.Equal("Prompt alt", Assert.Single(history.Versions(Core.PromptField.PromptMode)).Text);
+                Assert.Equal("Vorlage alt", Assert.Single(history.Versions(Core.PromptField.Template)).Text);
+            }
+        });
+    }
+
+    // ---- Nutzungsdaten (Mac UsageDataSection) ----
+
+    [Fact]
+    public void UsageData_Online_ToggleEnabled_NoPausedNote()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings();
+            form.ShowPage(SettingsForm.PrivacyPage);
+            Application.DoEvents();
+            Assert.True(form.UsageToggleEnabledForTests);
+            Assert.False(form.UsagePausedVisibleForTests);
+            Assert.True(form.UsageSectionVisibleForTests);
+        });
+    }
+
+    [Fact]
+    public void UsageData_Offline_ToggleDisabled_PausedNote()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings(s => s.OfflineMode = true);
+            form.ShowPage(SettingsForm.PrivacyPage);
+            Application.DoEvents();
+            Assert.False(form.UsageToggleEnabledForTests);
+            Assert.True(form.UsagePausedVisibleForTests);
+        });
+    }
+
+    [Fact]
+    public void UsageData_HiddenInNurDiktat()
+    {
+        Sta.Run(() =>
+        {
+            using var form = OpenSettings(s => { s.DictationOnlyMode = true; s.OfflineMode = true; });
+            form.ShowPage(SettingsForm.PrivacyPage);
+            Application.DoEvents();
+            Assert.False(form.UsageSectionVisibleForTests);
+        });
     }
 }

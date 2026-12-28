@@ -100,9 +100,9 @@ Lesehilfe: **fehlt** = Windows hat die Funktion, aber nicht diese Änderung (Gr�
 | #453 | Live: gesprochener Doppelpunkt trotz „Doppelgun“ | 4f82ae6 | schon da |  |
 | #454 | Einwilligung Bildschirmkontext schaltet Schalter nicht um | - | bewusst anders | Mac-Dialog, kein Gegenstück |
 | #456 | Standard-Prompts gestrafft | 86e3e07 | schon da |  |
-| #457 | Dictate Prompt: Planungsblock vor dem Einfügen entfernen | 27822b5 (TextCleanup.StripLeakedPlanning) | schon da | Abkürzungs-Fix #538 fehlt noch |
+| #457 | Dictate Prompt: Planungsblock vor dem Einfügen entfernen | 27822b5 (TextCleanup.StripLeakedPlanning) | schon da | Abkürzungs-Fix #538 kam mit PR #80 |
 | #458 | Nutzungslog: keine Testzeilen, Latenz | - | bewusst anders | §8 kein Nutzungslog |
-| #459 | Dictate Prompt: Antworten mit eigenen Anfrage-Labels oder Überlänge nicht einfügen; schlecht erkannte Anweisung ablehnen | ReplyGuards hat nur AnswerSuspiciouslyShort | fehlt | M, hoch (Schutz vor ~11 000 Zeichen Denktext über der Auswahl). Swift: DictatePromptGuards.swift, PromptConversationHistory.swift, SpeechErrorFormatter.swift. Alle Anbieter: Zeile beginnt mit „SELECTED TEXT FROM CLIPBOARD“/„VOICE INSTRUCTION:“ oder Länge > max(2000, 8×(Auswahl+Anweisung)) → wiederholbarer Fehler, nichts eingefügt. Nur lokaler Pfad: Anweisung < 3 Buchstaben oder SRT-Zeitstempel ablehnen; ≤5 Wörter mit ≥0,8 Ähnlichkeit zu genau einer eigenen Schnellanweisung ersetzen. |
+| #459 | Dictate Prompt: Antworten mit eigenen Anfrage-Labels oder Überlänge nicht einfügen; schlecht erkannte Anweisung ablehnen | DictatePromptGuards.cs (PromptReplyGuard, PromptInstructionGuard), DictationPipeline.GuardPromptReply vor RememberPrompt | erledigt (PR #80) | M, hoch (Schutz vor ~11 000 Zeichen Denktext über der Auswahl). Swift: DictatePromptGuards.swift, PromptConversationHistory.swift, SpeechErrorFormatter.swift. Alle Anbieter: Zeile beginnt mit „SELECTED TEXT FROM CLIPBOARD“/„VOICE INSTRUCTION:“ oder Länge > max(2000, 8×(Auswahl+Anweisung)) → wiederholbarer Fehler, nichts eingefügt. Nur lokaler Pfad: Anweisung < 3 Buchstaben oder SRT-Zeitstempel ablehnen; ≤5 Wörter mit ≥0,8 Ähnlichkeit zu genau einer eigenen Schnellanweisung ersetzen. |
 | #460 | Chat legt Termine/Aufgaben ohne Rückfrage an | - | bewusst anders | §8: keine Chat-Dienste |
 | #461 | Screenshot: Hinweis, wenn kein Speicherordner gewählt | - | bewusst anders | Windows speichert Screenshots nie in einen Ordner (nur Zwischenablage) |
 | #462 | Live: Mengenzahlen als Ziffern, GdB-Kleben | 2e0cdd4, 63e3c6e | schon da |  |
@@ -115,7 +115,7 @@ Lesehilfe: **fehlt** = Windows hat die Funktion, aber nicht diese Änderung (Gr�
 | #469 | Chat: „Immer erlauben“ für Kalender/Aufgaben/Trello | - | bewusst anders | §8 keine Chat-Dienste |
 | #470 | Pill nennt das aktive Eingabegerät | RecordingOverlay.cs | anderswo (Session/Bug) | Overlay-Session; Mikrofonwahl und Pegel hat Windows schon (#527) |
 | #471 | Prompt-Fingerprints (Mac-intern) | - | n/a (Mac-Tooling/Docs) |  |
-| #472 | Glossar: Startlisten für Fachbegriffe (Orthopädie, Psychiatrie, Gutachten) mit einem Klick | keine Startlisten (GlossaryEdit nur Einzelbegriff) | fehlt | S, hoher Nutzen für Praxis-Einrichtung (auch Direkt-Commit b0def6cd). Swift: GlossaryStarterLists.swift, SpeechToTextSettingsTab.swift. 3 Listen à 15 Begriffe, neue Zeilen, Vorhandenes überspringen, 1 200-Zeichen-Budget, Statuszeile „n hinzugefügt, m schon da, k passten nicht“. |
+| #472 | Glossar: Startlisten für Fachbegriffe (Orthopädie, Psychiatrie, Gutachten) mit einem Klick | Branch claude/port-glossary-starter-lists-d29d6f: Core/GlossaryStarterLists.cs, Einstellungen → Diktieren → Glossar „Fachbegriffe hinzufügen ▾“ | erledigt (Branch claude/port-glossary-starter-lists-d29d6f) | Listen und Budget (1 200 Zeichen, Mac-Arithmetik) wie Mac, Begriffe als neue Zeilen; Statuszeile mit Einzahl („1 Begriff“), Hinweis in Du-Form. Auf dem PC noch zu prüfen (needs-device-test). |
 | #473 | Vokabel-Wächter: bedeutungsdrehende Ersetzungen | - | bewusst anders | Plan 11.26: kein CTC-Rescorer, nur Hotwords (Score 2,5) |
 | #474 | Fn: Verwerfen vor Mikrostart strandet nicht | HotkeyPressGate, RightCtrlDictationToggle (+Tests) | schon da | anders gebaut (rechte Strg) |
 | #475 | Vorlesen: Return pausiert, Tasten überleben Klick auf die Pill | s. #438 | fehlt | gehört zu #438 |
@@ -174,7 +174,7 @@ Lesehilfe: **fehlt** = Windows hat die Funktion, aber nicht diese Änderung (Gr�
 | #535 | Chat-Werkzeug-Richtlinien (Freigabe für forget_about_user …) | - | Feature fehlt auf Windows ganz | hängt an Chat-Werkzeugen (#424) |
 | #536 | Refactor: keyOwner | - | n/a (Mac-Tooling/Docs) |  |
 | #537 | Nutzungsdaten speichern: neu an, in der Tour | - | bewusst anders | §8 |
-| #538 | Planungsblock-Entfernung schneidet Antworten nicht an Abkürzungen an | TextCleanup.GluedAnswerStart schneidet an jedem Satzzeichen + Großbuchstabe | fehlt | S. Swift: LeakedThoughtStrip.swift (gluedAnswerStart: Wort davor ≥3 Zeichen, endet klein). „Task: Ship it to the U.S. office“ wird sonst „S. office“. |
+| #538 | Planungsblock-Entfernung schneidet Antworten nicht an Abkürzungen an | TextCleanup.IsGlueWord (Wort davor ≥3 Zeichen, endet klein oder Ziffer), Test in LeakedThoughtStripTests | erledigt (PR #80) | S. Swift: LeakedThoughtStrip.swift (gluedAnswerStart: Wort davor ≥3 Zeichen, endet klein). „Task: Ship it to the U.S. office“ wird sonst „S. office“. |
 | #539 | Refactor: isOwnAppFrontmost | - | n/a (Mac-Tooling/Docs) |  |
 | #540 | Refactor: ConsentToggleRow | - | n/a (Mac-Tooling/Docs) |  |
 | #541 | Refactor: ein Prompt-Startpfad | - | n/a (Mac-Tooling/Docs) |  |
@@ -202,9 +202,10 @@ Lesehilfe: **fehlt** = Windows hat die Funktion, aber nicht diese Änderung (Gr�
 | #568 | stable-promote stündlich | - | n/a (Mac-Tooling/Docs) |  |
 | #569 | Wechsel zum Dev-Build (Wartezeit) | - | n/a (Mac-Tooling/Docs) |  |
 | #570 | Dictate Live mit Cloud-Modellen | LiveDictation.UnavailableReason: nur lokal (Parakeet) | fehlt | L. Swift: LiveDictation.swift (unavailableReason, .noAPIKey), LiveDictationSession.swift (decodesConcurrently: Stücke parallel hochladen, Einfügen in Sprechreihenfolge), MenuBarController.swift, SpeechToTextSettingsTab.swift. Abhängigkeit: Cloud-Pfad = TranscribeOnlineAsync/Silero-Gate (andere Session). Direkt-Commits ed5f5762, afa7366a. |
+| #608 (nach v9.08) | Diktat: Gemini 3.5 Transcribe ersetzt 3.8 Flash und wird Gemini-Standard | GeminiModels.Transcription, Settings.DefaultTranscriptionModel, GeminiClient (Anfrage nur Audio, Text aus audioTranscription.text) | erledigt (Branch claude/port-gemini-35-transcribe-bb86ec) | Gespeichertes 3.8 Flash im Diktat wandert auf 3.1 Flash-Lite (wie Mac); Dictate Prompt behält 3.8 Flash. Mac #604 (Füllwort-Pass für GPT Transcribe) gehört nicht dazu. |
 | 4701520f | Feedback-Sprache (Direktcommit) | Branch port/mac-feedback-mail | erledigt (Branch port/mac-feedback-mail) | |
 | 232324ea | Dictate Prompt ohne Markierung erfindet nichts (Marker-Text) | Prompts.DictatePromptComposeMarker ist wortgleich (86e3e07/Mac #456 Abgleich) | schon da | Pill-Hinweis „eigenes Fenster vorne“ gehört zur Overlay-Session |
-| b0def6cd | Glossar-Startlisten (Direktcommit) | siehe #472 | fehlt | S, wie #472 |
+| b0def6cd | Glossar-Startlisten (Direktcommit) | siehe #472 | erledigt (Branch claude/port-glossary-starter-lists-d29d6f) | wie #472 |
 | ed5f5762, afa7366a | Dictate Live mit Cloud-Modellen (Direktcommits) | siehe #570 | fehlt | L, wie #570 |
 | 2466fd10, acf1808d, c4b53f54 | Gemini 4 Hydrogen/Neon, Argon abgelöst; Neon als Chat-Empfehlung (Direktcommits) | siehe #562 | fehlt | S, wie #562 (c4b53f54 hängt an Chat-Werkzeugen, #559) |
 | 23761f33 | Größere Offline-Modelle für Dictate Prompt (Direktcommit) | siehe #553 | unklar | Entscheidung 4B/9B nötig, wie #553 |

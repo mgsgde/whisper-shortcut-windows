@@ -29,7 +29,7 @@ public static class OpenAiModels
     /// </summary>
     public static IReadOnlyList<ModelInfo> Transcription { get; } = new[]
     {
-        new ModelInfo(KeywordModel, "GPT Transcribe", "Empfohlen. Glossar als Stichwörter, ohne eigene Anweisungen") { TranscriptionSpeed = 5 },
+        new ModelInfo(KeywordModel, "GPT Transcribe", "Empfohlen. Glossar als Stichwörter, ohne eigene Anweisungen") { TranscriptionSpeed = 3 },
         new ModelInfo("gpt-4o-mini-transcribe", "GPT-4o mini Transcribe", "Günstiger, etwas ungenauer") { TranscriptionSpeed = 2 },
     };
 

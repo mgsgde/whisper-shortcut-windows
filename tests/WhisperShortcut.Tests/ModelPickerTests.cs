@@ -80,8 +80,8 @@ public class ModelPickerTests
     {
         var transcription = new Dictionary<string, int>
         {
-            ["gemini-3.1-flash-lite"] = 1, ["gpt-4o-mini-transcribe"] = 2, ["gemini-3.5-flash-lite"] = 3,
-            ["gpt-transcribe"] = 5, ["gemini-3.8-flash"] = 6,
+            ["gpt-4o-mini-transcribe"] = 2, ["gpt-transcribe"] = 3, ["gemini-3.5-transcribe"] = 4,
+            ["gemini-3.1-flash-lite"] = 5, ["gemini-3.5-flash-lite"] = 6,
         };
         var prompt = new Dictionary<string, int>
         {
@@ -91,5 +91,17 @@ public class ModelPickerTests
         foreach (var (models, expected) in new[] { (ModelPickers.Transcription("x"), transcription), (ModelPickers.Prompt("x"), prompt) })
             foreach (var m in models)
                 Assert.Equal(expected.TryGetValue(m.Id, out var r) ? r : (int?)null, m.SpeedRank);
+    }
+
+    [Fact]
+    public void TextToSpeech_ListsEveryVoiceModel_WindowsVoiceIsTheLocalEntry()
+    {
+        var models = ModelPickers.TextToSpeech();
+        Assert.Equal(ReadAloud.Models.Count, models.Count);
+        var local = Assert.Single(models, m => m.Engine == Engine.Local);
+        Assert.Equal(ReadAloud.SystemModel, ModelPickers.TextToSpeechId(local));
+        Assert.All(models.Where(m => m.Engine != Engine.Local), m => Assert.Equal(m.Id, ModelPickers.TextToSpeechId(m)));
+        var rec = ModelPickers.Recommended(models, ReadAloud.DefaultModel, "");
+        Assert.Equal(ReadAloud.DefaultModel, Assert.Single(rec).Id);
     }
 }

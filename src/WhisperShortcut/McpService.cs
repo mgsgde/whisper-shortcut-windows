@@ -40,7 +40,10 @@ internal sealed class McpService : IMcpHost, IDisposable
     /// approval card instead of the approval window.
     /// </summary>
     public Core.ChatToolbox CreateChatToolbox(Func<Core.ChatApprovalRequest, CancellationToken, Task<bool>> approve) =>
-        new(_settings, this, Config, ChangeLog, Proposals.Applier!, approve);
+        new(_settings, this, Config, ChangeLog, Proposals.Applier!, approve, Core.ImproveState.Shared);
+
+    /// <summary>The settings AI apps and the chat can read and change; /improve reviews them without a model in offline mode.</summary>
+    public IReadOnlyList<McpSetting> Catalog => Proposals.Applier!.Catalog;
 
     /// <summary>Anything the settings page shows changed (status, clients, changes, proposals). Raised on the UI thread.</summary>
     public event Action? Changed;

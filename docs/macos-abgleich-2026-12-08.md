@@ -71,7 +71,24 @@ parallelen Session gebaut. Größe S/M/L und Nutzen nur bei Lücken.
 | #628 | swift-collections 1.7.7 | - | Mac-Werkzeug-Doku | |
 | #629 | swift-asn1 1.7.6 | - | Mac-Werkzeug-Doku | |
 | #630 | FluidAudio 0.18.5 | - | Mac-Werkzeug-Doku | |
-| #631 | Refactor-Ledger Lauf 24 (R282–R297) | - | Mac-Werkzeug-Doku | Alle neuen R-Funde stehen auf dem Mac noch offen. Für Windows prüfen, wenn der Mac sie behebt: R293 (überholtes Einfügen gibt Restore-Punkt nie frei → ClipboardPaster.cs), R286/R287 (3.5 Transcribe: Sprecherlabels im Meeting, Glossar-Echo → nach #103), R282–R284 (Meeting-Audio/Stücke → LiveMeetingSession.cs) |
+| #631 | Refactor-Ledger Lauf 24 (R282–R297) | - | Mac-Werkzeug-Doku | Stand je Fund: Abschnitt „Mac-Refactor-Lauf 24“ unten |
+
+## Mac-Refactor-Lauf 24 (R282–R297): was auf Windows noch offen ist
+
+Übernommen aus PR #105 und am 22.12.2026 je Zeile am Windows-`main` nachgeprüft (Code gelesen, nichts auf einem Gerät).
+
+- **R282, PC-Ton im Meeting nach Gerätewechsel:** auf `main` noch offen, `SystemAudioRebuild.RetryDelaySeconds` gibt nach
+  0,5/1/2 s auf. Fertig in PR #112 (weitere Versuche nach 10/30/60 s), wartet auf den Gerätetest.
+- **R283, Rest:** Text und WAV gehen nicht verloren. `MeetingStore.AppendChunk` hängt aber erst den Text an und schreibt
+  danach die Merkliste (`WriteDto`). Schlägt nur dieses Schreiben fehl, steht der Abschnitt nach dem neuen Versuch doppelt
+  im Transkript. S, niedrig, kein PR.
+- **R290/R291, „Diktat bereinigen“:** erst mit dem Port (#609, Entwurf PR #119) wichtig. Dessen Bauplan sieht beide schon
+  vor: kein toter Prompt-Zweig, MCP-Einstellung nur als Vorschlag und mit Grund, wenn sie nicht verfügbar ist.
+- **R297, Wächter der Pill:** erst mit „Pill schon beim Tastendruck“ (#594) wichtig: nicht ausblenden, solange die Karte
+  offen ist. Steht im Plan zu Paket 10 in [`weiter-ab-2026-12-15.md`](weiter-ab-2026-12-15.md).
+
+Nichts zu tun: R287 (mit #103) und R288 (mit #116) sind auf `main`, R293 kann durch die Sequenznummern in
+`ClipboardPaster.cs` nicht auftreten. R284, R285, R286, R289, R292 und R294–R296 haben auf Windows kein Gegenstück.
 
 ## Nachprüfung der offenen Zeilen vom 23.11.
 
