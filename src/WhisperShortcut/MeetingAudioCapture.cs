@@ -60,6 +60,17 @@ internal sealed class MeetingAudioCapture : IDisposable
     /// <summary>The loopback really started and is still running.</summary>
     public bool SystemAudioActive => _systemActive;
 
+    /// <summary>Raised (on any thread) when <see cref="SystemAudioActive"/> changes.</summary>
+    public event Action? SystemAudioChanged;
+
+    private void SetSystemActive(bool value)
+    {
+        if (_systemActive == value) return;
+        _systemActive = value;
+        try { SystemAudioChanged?.Invoke(); }
+        catch (Exception e) { Log.Warn($"Meeting: PC audio state handler failed ({e.GetType().Name})"); }
+    }
+
     /// <summary>Peak of the last mixed buffer, 0..1. Read from the UI thread, hence volatile.</summary>
     public float Level => _level;
 
@@ -256,7 +267,7 @@ internal sealed class MeetingAudioCapture : IDisposable
         {
             if (_stopped || _rebuild.InFlight) return;
             Log.Warn("Meeting: PC audio capture failed at start, retrying");
-            var (state, wait) = SystemAudioRebuild.AttemptFinished(new SystemAudioRebuild.State(0, true, false), false);
+            var (state, wait) = SystemAudioRebuild.AttemptFinished(_rebuild with { InFlight = true }, false);
             _rebuild = state;
             Arm(wait);
         }
@@ -277,6 +288,8 @@ internal sealed class MeetingAudioCapture : IDisposable
         {
             await Task.Delay(TimeSpan.FromSeconds(waitSeconds)).ConfigureAwait(false);
             int attempt;
+            bool slow;
+            int slowRetries;
             lock (_gate)
             {
                 if (_stopped || generation != _rebuildGeneration) return;
@@ -284,8 +297,13 @@ internal sealed class MeetingAudioCapture : IDisposable
                 _restarting = 1;
                 _loopbackDied = false;
                 attempt = _rebuild.Failures + 1;
+                slow = _rebuild.SlowAttempt;
+                slowRetries = _rebuild.SlowRetries;
             }
-            Log.Info($"Meeting: rebuilding PC audio capture (attempt {attempt})");
+            if (slow)
+                Log.Info($"Meeting: retrying PC audio capture (slow retry {slowRetries} of {SystemAudioRebuild.MaxSlowRetries})");
+            else
+                Log.Info($"Meeting: rebuilding PC audio capture (attempt {attempt})");
             var previous = ExchangeLoopback(null);
             DisposeLoopback(previous);
             _system.Clear();
@@ -318,7 +336,9 @@ internal sealed class MeetingAudioCapture : IDisposable
                 _rebuild = state;
                 if (ok) Log.Info("Meeting: PC audio capture rebuilt");
                 else if (next == null)
-                    Log.Warn("Meeting: PC audio rebuild failed after 3 retries; the next output change will try again");
+                    Log.Warn("Meeting: PC audio retries used up for this meeting; the next output change will try again");
+                else if (state.SlowAttempt)
+                    Log.Warn($"Meeting: PC audio rebuild failed, retrying in {next}s (slow retry {state.SlowRetries} of {SystemAudioRebuild.MaxSlowRetries})");
                 Arm(next);
             }
         }
@@ -432,7 +452,7 @@ internal sealed class MeetingAudioCapture : IDisposable
                     }
                     else
                     {
-                        _systemActive = true;
+                        SetSystemActive(true);
                         _loopbackStartedAt = DateTime.UtcNow;
                     }
                 }
@@ -445,7 +465,7 @@ internal sealed class MeetingAudioCapture : IDisposable
                 {
                     _loopback = null;
                     _resampler = null;
-                    _systemActive = false;
+                    SetSystemActive(false);
                     _loopbackDeviceId = null;
                     Interlocked.Increment(ref _loopbackToken);
                 }
@@ -473,7 +493,7 @@ internal sealed class MeetingAudioCapture : IDisposable
             // _loopbackDied under the lock: a death in that window has to be visible or the attempt
             // is counted as a success and never rebuilt.
             _loopbackDied = true;
-            _systemActive = false;
+            SetSystemActive(false);
             if (_restarting != 0) return;
             lock (_gate)
             {
@@ -485,7 +505,9 @@ internal sealed class MeetingAudioCapture : IDisposable
                 if (wait == null && state.Equals(_rebuild)) return;
                 _rebuild = state;
                 if (wait == null)
-                    Log.Warn("Meeting: PC audio stopped and the rebuild budget is used; the next output change will try again");
+                    Log.Warn("Meeting: PC audio retries used up for this meeting; the next output change will try again");
+                else if (state.SlowAttempt)
+                    Log.Warn($"Meeting: PC audio stopped ({error.GetType().Name}), retrying in {wait}s (slow retry {state.SlowRetries} of {SystemAudioRebuild.MaxSlowRetries})");
                 else
                     Log.Warn($"Meeting: PC audio stopped ({error.GetType().Name}), rebuilding");
                 Arm(wait);
@@ -509,7 +531,7 @@ internal sealed class MeetingAudioCapture : IDisposable
             if (next == null)
             {
                 _resampler = null;
-                _systemActive = false;
+                SetSystemActive(false);
             }
             Interlocked.Increment(ref _loopbackToken);
             return previous;
