@@ -68,6 +68,11 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
     private readonly ThemedLabel _tryStatus;
     private readonly TextBox _tryText;
     private readonly ThemedLabel _trySubtitle;
+    private readonly LinkLabel _tryByClick;
+    private bool _tryListening;
+
+    /// <summary>„Lieber per Klick testen“ was clicked: start or stop a dictation as the tray's „Diktieren“ does.</summary>
+    public event Action? TryDictateRequested;
     private readonly Card _trySentenceCard;
     private readonly ThemedLabel _trySentence, _trySpokenHint;
 
@@ -306,7 +311,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         privacyBlock.Controls.Add(Row(Wrap("Hört der Balken nichts? Unter Windows → Datenschutz und Sicherheit → Mikrofon müssen „Mikrofonzugriff“ und "
             + "„Desktop-Apps den Zugriff auf das Mikrofon erlauben“ eingeschaltet sein.", 2 * 16 + 260, small: true), privacyButton));
         privacyBlock.Controls.Add(Wrap("Das falsche Mikrofon? Wähl oben das richtige, etwa dein Headset. Später änderbar unter "
-            + "Einstellungen → Allgemein → Mikrofon.", 2 * 16, small: true, top: 6));
+            + "Einstellungen → Diktieren → Mikrofon.", 2 * 16, small: true, top: 6));
         micCard.AddRow(privacyBlock);
         mic.Controls.Add(micCard);
         _micTimer.Tick += (_, _) => UpdateMicTest();
@@ -334,6 +339,14 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         tryBlock.Controls.Add(new FieldFrame(_tryText, multiline: true) { Height = 130 });
         tryCard.AddRow(tryBlock);
         tryIt.Controls.Add(tryCard);
+        // Mac RealKeyTryIt: „Taste funktioniert nicht? Lieber per Klick testen“. A shortcut taken by another program (or a
+        // keyboard without a right Ctrl) otherwise leaves this step with nothing to try.
+        var byClick = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
+        byClick.Controls.Add(new ThemedLabel { Text = "Taste funktioniert nicht?", Font = Theme.Small, Tone = Tone.Secondary, AutoSize = true, Margin = new Padding(0) });
+        _tryByClick = new LinkLabel { AutoSize = true, Font = Theme.Small, Margin = new Padding(4, 0, 0, 0) };
+        _tryByClick.LinkClicked += (_, _) => TryDictateRequested?.Invoke();
+        byClick.Controls.Add(_tryByClick);
+        tryIt.Controls.Add(byClick);
         tryIt.Controls.Add(Wrap("Du kannst diesen Schritt auch überspringen.", 0, small: true, top: 8));
         ResetTry();
 
@@ -922,6 +935,12 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
         }
     }
 
+    private void SetTryListening(bool on)
+    {
+        _tryListening = on;
+        _tryByClick.Text = on ? "Diktat beenden" : "Lieber per Klick testen";
+    }
+
     /// <summary>
     /// The instruction on „Jetzt ausprobieren“ (Mac RealKeyTryItCopy.freeInstruction). The single key comes first, as Fn
     /// does on the Mac: it is the quickest way to dictate.
@@ -938,6 +957,7 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
 
     private void ResetTry()
     {
+        SetTryListening(false);
         _tryText.Text = "";
         SetStatus(_tryStatus, "Wartet auf dein Diktat …", Tone.Secondary);
     }
@@ -947,13 +967,24 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
     {
         if (!TakesTryResult) return;
         _tryText.Text = "";
-        SetStatus(_tryStatus, "Hört zu … drück das Kürzel noch einmal, wenn du fertig bist.", Tone.Accent);
+        SetTryListening(true);
+        SetStatus(_tryStatus, "Hört zu … drück das Kürzel noch einmal oder klick auf „Diktat beenden“, wenn du fertig bist.", Tone.Accent);
     }
+
+    /// <summary>The app is idle again: a dictation that ended without a result (Esc, a failure) must not leave „Hört zu …“ standing.</summary>
+    public void EndTryListening()
+    {
+        if (!IsDisposed && _tryListening) ResetTry();
+    }
+
+    internal string TryStatusForTests => _tryStatus.Text;
+    internal string TryByClickForTests => _tryByClick.Text;
 
     /// <summary>The dictation of „Ausprobieren“ is done (Mac OnboardingTryItPanel: „Es funktioniert“).</summary>
     public void ShowTryResult(string text)
     {
         if (IsDisposed) return;
+        SetTryListening(false);
         _tryText.Text = text.Length > 0 ? text.ReplaceLineEndings("\r\n") : "(keine Sprache erkannt)";
         SetStatus(_tryStatus, text.Length > 0 ? "✓ Es funktioniert. Der Text liegt auch in der Zwischenablage." : "Nichts verstanden. Versuch es noch einmal.",
             text.Length > 0 ? Tone.Good : Tone.Caution);
@@ -1201,9 +1232,8 @@ internal sealed class WelcomeForm : FastShowForm, IHotkeyRecordingHost
 
     private static void OpenUri(string uri)
     {
-        if (!uri.StartsWith("ms-settings:", StringComparison.Ordinal) && !Core.NetworkPolicy.IsAllowedBrowserUrl(uri)) return;
-        try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); }
-        catch (Exception e) { Core.Log.Error($"Welcome: opening {uri} failed: {e.GetType().Name}"); }
+        if (uri.StartsWith("ms-settings:", StringComparison.Ordinal)) Shell.OpenSystemSettings(uri);
+        else Shell.OpenBrowser(uri);
     }
 
     /// <summary>"670 MB", "1,2 GB" (German decimal comma).</summary>

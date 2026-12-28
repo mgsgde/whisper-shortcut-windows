@@ -175,13 +175,27 @@ public static class GlossaryPrompt
     public static string ApplyTermSpellings(string text, IReadOnlyList<string> terms)
     {
         if (string.IsNullOrEmpty(text) || terms.Count == 0) return text;
+        return ApplyTermSpellings(text, SpellingsByKey(terms));
+    }
 
+    /// <inheritdoc cref="ApplyTermSpellings(string, IReadOnlyList{string})"/>
+    public static string ApplyTermSpellings(string text, GlossaryIndex glossary) =>
+        string.IsNullOrEmpty(text) ? text : ApplyTermSpellings(text, glossary.SpellingByKey);
+
+    /// <summary>Single-word terms by their transliteration key; the first of two that fold alike wins.</summary>
+    internal static Dictionary<string, string> SpellingsByKey(IReadOnlyList<string> terms)
+    {
         var byKey = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var term in terms)
         {
             if (term.Length == 0 || !term.All(IsLetterOrMark)) continue;
             byKey.TryAdd(TranslitFold(term), term);
         }
+        return byKey;
+    }
+
+    private static string ApplyTermSpellings(string text, IReadOnlyDictionary<string, string> byKey)
+    {
         if (byKey.Count == 0) return text;
 
         var replaced = 0;
@@ -211,10 +225,15 @@ public static class GlossaryPrompt
     /// alone ("Google Cloud CLI" survives, "die Cloud CLI" becomes "die Claude CLI"). Both rules fail
     /// toward changing nothing.
     /// </summary>
-    public static string CorrectRejectedSpellings(string text, IReadOnlyList<string> lines)
+    public static string CorrectRejectedSpellings(string text, IReadOnlyList<string> lines) =>
+        string.IsNullOrEmpty(text) ? text : CorrectRejectedSpellings(text, Parse(lines).Corrections);
+
+    /// <inheritdoc cref="CorrectRejectedSpellings(string, IReadOnlyList{string})"/>
+    public static string CorrectRejectedSpellings(string text, GlossaryIndex glossary) =>
+        string.IsNullOrEmpty(text) ? text : CorrectRejectedSpellings(text, glossary.Parsed.Corrections);
+
+    private static string CorrectRejectedSpellings(string text, IReadOnlyList<Correction> corrections)
     {
-        if (string.IsNullOrEmpty(text)) return text;
-        var corrections = Parse(lines).Corrections;
         if (corrections.Count == 0) return text;
 
         var result = text;

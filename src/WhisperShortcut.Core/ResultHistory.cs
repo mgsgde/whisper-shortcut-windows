@@ -4,9 +4,12 @@ namespace WhisperShortcut.Core;
 public sealed record DictationResult(DateTime Ts, string Text, string Mode, string? Model, string? TemplateName,
     double? AudioSeconds, string? RawOutput, string AppVersion, string? ConfigHash, IReadOnlyList<string>? GlossaryEchoRemoved);
 
-/// <summary>The last Dictate Prompt answer.</summary>
+/// <summary>
+/// The last Dictate Prompt answer. FrontApp: process name (no .exe) of the window in front when the recording
+/// started (the paste target); never a window title.
+/// </summary>
 public sealed record PromptResult(DateTime Ts, string Instruction, string? SelectedText, string Response, string? Model,
-    string? Provider, bool HadScreenshot, int HistoryTurns, string? QuickInstruction);
+    string? Provider, bool HadScreenshot, int HistoryTurns, string? QuickInstruction, string? FrontApp = null);
 
 /// <summary>The last Read Aloud.</summary>
 public sealed record ReadAloudResult(DateTime Ts, string Text, string? Model, string? Voice);

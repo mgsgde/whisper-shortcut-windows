@@ -75,11 +75,11 @@ public static class GermanNumberWords
 
     /// <summary>
     /// The value of one German cardinal word from 0 to 999, or null. Case-insensitive, "ß" or "ss",
-    /// "ü" or "ue". "ein" alone is null (an article); inside a compound it counts ("einundzwanzig").
+    /// "ü" or "ue", "ö" or "oe" ("zwölf" / "zwoelf"). "ein" alone is null (an article); inside a compound it counts ("einundzwanzig").
     /// </summary>
     public static int? Value(string word)
     {
-        var folded = word.ToLowerInvariant().Replace("ue", "ü").Replace("ß", "ss");
+        var folded = word.ToLowerInvariant().Replace("ue", "ü").Replace("oe", "ö").Replace("ß", "ss");
         if (folded == "null") return 0;
         return BelowThousand(folded);
     }
@@ -239,6 +239,37 @@ public static class GermanNumberWords
         ["zwanzig"] = 20, ["dreissig"] = 30, ["vierzig"] = 40, ["fünfzig"] = 50, ["sechzig"] = 60,
         ["siebzig"] = 70, ["achtzig"] = 80, ["neunzig"] = 90,
     };
+
+    // ---- The spoken forms other rules match, generated from the tables above so there is one list ----
+
+    /// <summary>The word and, when it has an umlaut, the way Parakeet writes it without ("fünf", "fuenf").</summary>
+    private static IEnumerable<string> Spellings(string word)
+    {
+        yield return word;
+        var plain = word.Replace("ä", "ae").Replace("ö", "oe").Replace("ü", "ue");
+        if (plain != word) yield return plain;
+    }
+
+    /// <summary>"null", then 1 to 9 as "eins" and "ein" (for "ein Komma fünf"), each spelling, with its value.</summary>
+    internal static readonly IReadOnlyList<(string Word, int Value)> SpokenDigits = BuildSpokenDigits();
+
+    private static List<(string, int)> BuildSpokenDigits()
+    {
+        var digits = new List<(string, int)> { ("null", 0) };
+        foreach (var (word, value) in Ones)
+        {
+            foreach (var spelling in Spellings(word)) digits.Add((spelling, value));
+            if (value == 1) digits.Add((CompoundOnes.First(c => c.Value == 1).Key, 1));
+        }
+        return digits;
+    }
+
+    /// <summary>Regex alternation of <see cref="SpokenDigits"/>: "null|eins|ein|zwei|…|neun".</summary>
+    internal static readonly string SpokenDigitAlternation = string.Join("|", SpokenDigits.Select(d => d.Word));
+
+    /// <summary>Regex alternation of the words one to twelve ("eins|zwei|…|neun|zehn|elf|zwölf|zwoelf"): what "Punkt" followed by it is not a command.</summary>
+    internal static readonly string OneToTwelveAlternation = string.Join("|",
+        Ones.Keys.Concat(Teens.Where(t => t.Value <= 12).Select(t => t.Key)).SelectMany(Spellings));
 
     private static int? BelowThousand(string word)
     {

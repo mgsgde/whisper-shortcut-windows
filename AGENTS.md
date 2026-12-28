@@ -122,18 +122,19 @@ deleting them is locked in Dev). Magnus sets the task up himself; never start ei
 - **Abort:** cancel the run (`gh run cancel <id>`) and check `gh release view vx.y.z`: publishing is the last step,
   so a cancelled run leaves at most a draft. Say „not published“ only after that check.
 
-## Model tiering: Opus 5.5 thinks, cheap hands type
+## Model tiering: Opus thinks, cheap hands type
 
 Same split as sabaki.dance and the macOS app; the full wording and the daily cap live in
 `~/.claude/CLAUDE.md`. Magnus, 2026-10-02: „Opus 5.5 fürs Planen und fürs Evaluieren und für die UI …
 stupide Tätigkeiten wie Typing: Grok oder Sonnet“.
+Opus and Sonnet always mean the newest version (aliases `opus`, `sonnet`; Magnus, 2026-12-23).
 
 - **Fable 5.2 only for the hard thinking, on Magnus's word or an accepted proposal** (2026-11-13, replaces „no Fable"): „entweder ich sage Opus 5.5 … für das und das möchte ich, dass du Fable 5.2 nutzt, weil es wichtig ist, oder Opus 5.5 soll mir den Vorschlag machen und ich akzeptiere". Opus proposes in one line and waits for the yes (important UI component or screen, hard-to-reverse decision, strategy, a problem it failed at twice; never tweaks), then one `Agent` subagent with `model: "fable"` as consultant on a full brief; Opus builds. Never switch a running session to Fable. Full wording: `~/.claude/CLAUDE.md` → Models.
 
 | Job | Who |
 |---|---|
-| Plan, spec, review, judge, talk to Magnus | Opus 5.5 session |
-| UI: settings window layout, tray menu, copy, states | Opus 5.5 session itself, checked with screenshots in a Claude Code session on the Windows PC |
+| Plan, spec, review, judge, talk to Magnus | Opus session |
+| UI: settings window layout, tray menu, copy, states | Opus session itself, checked with screenshots in a Claude Code session on the Windows PC |
 | Typing from a finished plan (C#, tests, scripts, csproj) | 1. Grok 4.7: `grok-build -f <brief>` · 2. exit ≠ 0 or 75 (cap): `Agent` with `model: "sonnet"`, same brief, no asking |
 
 - **Enforced:** the user-level hook `~/.claude/hooks/typing-guard.py` refuses Edit/Write/sed/heredoc

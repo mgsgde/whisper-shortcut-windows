@@ -78,14 +78,15 @@ public class DictationPipelineTests
         public List<(OutcomeSignal Kind, string Mode, IReadOnlyDictionary<string, string>? Detail)> Signals = new();
         public List<(string Name, string? Selection, string Transcript, string Response)> Templates = new();
 
-        public Task<string> TranscribeAsync(TranscribePurpose purpose, byte[] wav, CancellationToken ct)
+        public TranscriptContext ContextFor(TranscribePurpose purpose, double audioSeconds) =>
+            new(purpose, Engine.Gemini, PunctuationMode.Automatic, false, audioSeconds, GlossaryIndex.Empty);
+        public GlossaryIndex CurrentGlossary => GlossaryIndex.Empty;
+        public Task<string> RecognizeAsync(TranscribePurpose purpose, byte[] wav, TranscriptContext ctx, CancellationToken ct)
         {
             TranscribeCalls++;
             ct.ThrowIfCancellationRequested();
             return Task.FromResult(Transcript(purpose, ct));
         }
-        public PunctuationMode PunctuationFor(TranscribePurpose purpose) => PunctuationMode.Automatic;
-        public string Backstops(TranscribePurpose purpose, string raw) => raw;
         public ITextProvider PromptProvider(IProgress<string> progress) => Text;
         public Task<string> PromptWithAudioAsync(byte[] wav, string? selection, string systemPrompt, ScreenshotImage? image,
             IReadOnlyList<PromptTurn>? history, CancellationToken ct)

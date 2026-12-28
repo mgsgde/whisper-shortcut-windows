@@ -22,7 +22,7 @@ internal sealed partial class TrayApp
 
     /// <summary>Process name of the foreground window, null when it is one of ours (Mac: our own windows are no target app).</summary>
     private static string? ForegroundAppName() =>
-        ClipboardPaster.ForegroundIsOwnWindow() ? null : FocusedTextContext.ProcessName(ClipboardPaster.ForegroundRoot());
+        ForegroundWindow.IsOwnWindow() ? null : ForegroundWindow.ProcessName(ForegroundWindow.Root());
 
     private Core.InteractionContext UsageContext(Take? take, string? sectionText) => new(
         AppName: take?.TargetApp,

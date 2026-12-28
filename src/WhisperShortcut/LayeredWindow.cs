@@ -1,5 +1,6 @@
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using static WhisperShortcut.NativeMethods;
 
 namespace WhisperShortcut;
 
@@ -21,8 +22,8 @@ internal static class LayeredWindow
         try
         {
             var size = new SIZE { cx = bmp.Width, cy = bmp.Height };
-            var src = new POINT { x = 0, y = 0 };
-            var dst = new POINT { x = position.X, y = position.Y };
+            var src = new POINT { X = 0, Y = 0 };
+            var dst = new POINT { X = position.X, Y = position.Y };
             var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = alpha, AlphaFormat = 1 };
             UpdateLayeredWindow(hwnd, screenDc, ref dst, ref size, memDc, ref src, 0, ref blend, 2);
         }
@@ -48,9 +49,6 @@ internal static class LayeredWindow
             g.FillPath(b, path);
         }
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT { public int x, y; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct SIZE { public int cx, cy; }

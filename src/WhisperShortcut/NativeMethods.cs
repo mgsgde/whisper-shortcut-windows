@@ -28,7 +28,8 @@ internal static class NativeMethods
     /// <summary>Unassigned virtual key; tapped while Alt is held so Alt's release does not open the app's menu.</summary>
     public const ushort VK_MENU_MASK = 0xE8;
 
-    public delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+    /// <summary>The callback shape of every low-level hook (keyboard and mouse).</summary>
+    public delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct KBDLLHOOKSTRUCT
@@ -38,7 +39,7 @@ internal static class NativeMethods
     }
 
     [DllImport("user32.dll", SetLastError = true)]
-    public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+    public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool UnhookWindowsHookEx(IntPtr hhk);
@@ -123,6 +124,34 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
+    // ---- scroll bars and window messages (chat transcript, settings wheel hand-over) ----
+
+    public const int SB_VERT = 1;
+    public const int SIF_RANGE = 0x1, SIF_PAGE = 0x2, SIF_POS = 0x4, SIF_ALL = 0x17;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SCROLLINFO
+    {
+        public uint cbSize, fMask;
+        public int nMin, nMax;
+        public uint nPage;
+        public int nPos, nTrackPos;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern bool GetScrollInfo(IntPtr hwnd, int bar, ref SCROLLINFO info);
+
+    /// <summary>wParam/lParam are pointer-sized: an int pair would shift the arguments on x64.</summary>
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X, Y; }
+
+    // ---- extended window styles ----
+
+    public const int WS_EX_TRANSPARENT = 0x20;
+
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
     public static extern int GetWindowLong(IntPtr hwnd, int index);
 
@@ -131,6 +160,9 @@ internal static class NativeMethods
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWA_BORDER_COLOR = 34,
+        DWMWA_CAPTION_COLOR = 35;
 
     public const uint GA_ROOT = 2;
 

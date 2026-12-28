@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using static WhisperShortcut.NativeMethods;
 
 namespace WhisperShortcut;
 
@@ -63,23 +64,6 @@ internal static class FocusedTextContext
         }
     }
 
-    /// <summary>The process name (without ".exe") that owns <paramref name="hwnd"/>, or null.</summary>
-    public static string? ProcessName(IntPtr hwnd)
-    {
-        if (hwnd == IntPtr.Zero) return null;
-        try
-        {
-            GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == 0) return null;
-            using var p = System.Diagnostics.Process.GetProcessById((int)pid);
-            return p.ProcessName;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
-
     private const uint TimeoutMs = 150; // Mac: AXUIElementSetMessagingTimeout 0.15 s
     private const long MaxChars = 0xFFFF;
     private const int EM_GETSEL = 0x00B0, WM_GETTEXT = 0x000D, WM_GETTEXTLENGTH = 0x000E;
@@ -102,12 +86,6 @@ internal static class FocusedTextContext
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO info);
 
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
-
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
 
@@ -128,7 +106,7 @@ internal sealed class LiveInsertionMemory : IDisposable
 {
     private readonly Func<Keys, bool> _isOwnShortcut;
     private readonly System.Windows.Forms.Timer _foregroundPoll = new() { Interval = 500 };
-    private LowLevelProc? _keyboardProc, _mouseProc; // kept alive while hooked
+    private LowLevelHookProc? _keyboardProc, _mouseProc; // kept alive while hooked
     private IntPtr _keyboardHook, _mouseHook;
     private long _armedAt;
 
@@ -139,7 +117,7 @@ internal sealed class LiveInsertionMemory : IDisposable
         _foregroundPoll.Tick += (_, _) =>
         {
             if (Last == null) return;
-            var app = FocusedTextContext.ProcessName(ClipboardPaster.ForegroundRoot());
+            var app = ForegroundWindow.ProcessName(ForegroundWindow.Root());
             if (app != null && !string.Equals(app, Last.App, StringComparison.OrdinalIgnoreCase)) Forget("app switch");
         };
     }
@@ -223,36 +201,14 @@ internal sealed class LiveInsertionMemory : IDisposable
         else Forget(reason);
     }
 
-    private static bool Down(Keys k) => (GetAsyncKeyState((int)k) & 0x8000) != 0;
+    private static bool Down(Keys k) => KeyboardInput.IsDown((int)k);
 
-    private static bool IsModifier(Keys k) => k is Keys.ShiftKey or Keys.LShiftKey or Keys.RShiftKey or Keys.ControlKey
-        or Keys.LControlKey or Keys.RControlKey or Keys.Menu or Keys.LMenu or Keys.RMenu or Keys.LWin or Keys.RWin;
+    private static bool IsModifier(Keys k) => KeyboardInput.IsModifier((uint)k);
 
-    private delegate IntPtr LowLevelProc(int nCode, IntPtr wParam, IntPtr lParam);
-
-    private const int WH_KEYBOARD_LL = 13, WH_MOUSE_LL = 14;
-    private static readonly IntPtr WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
+    private const int WH_MOUSE_LL = 14;
     private const int WM_LBUTTONDOWN = 0x0201, WM_RBUTTONDOWN = 0x0204, WM_MBUTTONDOWN = 0x0207, WM_XBUTTONDOWN = 0x020B;
-    private const uint LLKHF_INJECTED = 0x10, LLMHF_INJECTED = 0x01;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public IntPtr dwExtraInfo; }
+    private const uint LLMHF_INJECTED = 0x01;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MSLLHOOKSTRUCT { public int x, y; public uint mouseData, flags, time; public IntPtr dwExtraInfo; }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelProc proc, IntPtr module, uint threadId);
-
-    [DllImport("user32.dll")]
-    private static extern bool UnhookWindowsHookEx(IntPtr hook);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hook, int nCode, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? name);
-
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int key);
 }

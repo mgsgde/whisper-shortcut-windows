@@ -33,7 +33,7 @@ internal sealed class LiveRun : IDisposable
             caret: caret);
         _retryTimer.Tick += (_, _) =>
         {
-            if (Session.HasHeldText && ClipboardPaster.ForegroundRoot() == Target) Session.RetryHeld();
+            if (Session.HasHeldText && ForegroundWindow.Root() == Target) Session.RetryHeld();
         };
     }
 
@@ -64,7 +64,7 @@ internal sealed class LiveRun : IDisposable
     {
         var tail = _feed.Finish();
         Drain();
-        if (tail != null) Session.Add(tail.Wav, tail.Silent, new Core.LivePieceInfo("Stop", Stopwatch.GetTimestamp()));
+        if (tail != null) Session.Add(tail.Wav, tail.Silent, tail.LoudestWindowDb, new Core.LivePieceInfo(tail.Reason, Stopwatch.GetTimestamp()));
     }
 
     /// <summary>UI thread: hands the finished pieces to the session, in order.</summary>
@@ -73,9 +73,7 @@ internal sealed class LiveRun : IDisposable
         while (!_closed && _feed.TryTake(out var cut))
         {
             var chunk = cut.Chunk;
-            var reason = chunk.SoftCut ? "Soft"
-                : chunk.DurationSeconds >= Core.LiveDictation.ChunkPolicy.MaxChunk.TotalSeconds - 0.01 ? "Max" : "Pause";
-            Session.Add(chunk.Wav, chunk.Silent, new Core.LivePieceInfo(reason, cut.Cut));
+            Session.Add(chunk.Wav, chunk.Silent, chunk.LoudestWindowDb, new Core.LivePieceInfo(chunk.Reason, cut.Cut));
         }
     }
 
