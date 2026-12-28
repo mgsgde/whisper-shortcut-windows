@@ -59,6 +59,7 @@ public sealed class McpSettingsTools(McpToolContext ctx) : IMcpToolProvider
                 ["requires_approval"] = s.ProposalOnly,
             };
             if (s.Description != null) o["description"] = s.Description;
+            if (s.UnavailableReason?.Invoke() is { } why) o["unavailable_reason"] = why;
             if (s.Type == McpSettingType.Enum)
             {
                 var options = new JsonArray();

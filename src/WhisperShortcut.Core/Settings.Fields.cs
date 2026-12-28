@@ -345,6 +345,9 @@ public sealed partial class Settings
         Parsed("dictateMode", s => s.DictateMode, (s, v) => s.DictateMode = v, DictateMode.Dictate,
             missing: _ => DictateMode.Dictate, Choices.DictateMode.Parse, Choices.DictateMode.Token)
             .Is(SettingsPage.Dictate, ControlKind.Choice, "Modus", ["dictation.mode"], s => Choices.DictateMode.Label(s.DictateMode)),
+        // Mac SpeechToTextSettingsTab cleanupSection; AI apps may only propose it (the text goes to a second model).
+        Flag("dictateCleanupEnabled", s => s.DictateCleanupEnabled, (s, v) => s.DictateCleanupEnabled = v, false, missing: _ => false)
+            .Is(SettingsPage.Dictate, ControlKind.Toggle, "Transkript vor dem Einfügen bereinigen", ["dictation.cleanup"]),
         Text("transcriptionLanguage", s => s.TranscriptionLanguage, (s, v) => s.TranscriptionLanguage = v, TranscriptionLanguages.Auto,
             missing: _ => TranscriptionLanguages.Auto, normalize: v => TranscriptionLanguages.Normalize(v), normalizeOnWrite: true)
             .Is(SettingsPage.Dictate, ControlKind.Choice, "Sprache (OpenAI-Transkription)", ["dictation.language"]),

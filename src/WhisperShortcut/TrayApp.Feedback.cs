@@ -72,13 +72,14 @@ internal sealed partial class TrayApp
 
     /// <summary>A finished dictation, live dictation or template run for the report window.</summary>
     private void RememberDictationResult(string text, string mode, double? seconds, string? templateName = null, string? raw = null,
-        IReadOnlyList<string>? echoRemoved = null)
+        IReadOnlyList<string>? echoRemoved = null, string? preCleanup = null, string? cleanupOutcome = null)
     {
         try
         {
             _results.AddDictation(new Core.DictationResult(DateTime.Now, text, mode,
                 mode == "Dictate Live" ? "Parakeet (lokal)" : ReportModel(_settings.Dictate, "Parakeet"), templateName, seconds,
-                raw, UpdateService.CurrentVersion, Core.ReportConfigFingerprint.Current(_settings), echoRemoved));
+                raw, UpdateService.CurrentVersion, Core.ReportConfigFingerprint.Current(_settings), echoRemoved,
+                PreCleanupText: preCleanup, CleanupOutcome: cleanupOutcome));
         }
         catch (Exception e)
         {

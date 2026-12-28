@@ -15,7 +15,7 @@ public class McpSettingsTests
         using var s = new McpStack();
         var o = s.ToolJson("get_settings", new JsonObject(), McpAccess.Read);
         var list = o["settings"]!.AsArray();
-        Assert.Equal(27, list.Count);
+        Assert.Equal(28, list.Count);
         var engine = list.First(x => x!["id"]!.GetValue<string>() == "dictation.engine")!;
         Assert.Equal("enum", engine["type"]!.GetValue<string>());
         Assert.Equal(3, engine["options"]!.AsArray().Count);
@@ -28,7 +28,7 @@ public class McpSettingsTests
         Assert.True(list.First(x => x!["id"]!.GetValue<string>() == "general.launch_at_login")!["requires_approval"]!.GetValue<bool>());
 
         var models = s.ToolJson("get_settings", A("{\"category\":\"models\"}"), McpAccess.Read)["settings"]!.AsArray();
-        Assert.Equal(13, models.Count);
+        Assert.Equal(14, models.Count);
     }
 
     [Fact]
@@ -70,6 +70,31 @@ public class McpSettingsTests
         Assert.Equal(DictateMode.Live, s.ReloadSettings().DictateMode);
         Assert.Equal("applied", s.ToolJson("update_settings", A($"{{\"changes\":{{\"dictation.mode\":\"dictate\"}},{R}}}"))["status"]!.GetValue<string>());
         Assert.Equal(DictateMode.Dictate, s.ReloadSettings().DictateMode);
+    }
+
+    [Fact]
+    public void Cleanup_IsProposalOnly_AndRefusedWithoutACloudRecognizer()
+    {
+        using var s = new McpStack();
+        var row = s.Catalog.First(c => c.Id == "dictation.cleanup");
+        Assert.True(row.ProposalOnly);
+        Assert.Equal("models", row.Category);
+        JsonNode Listed() => s.ToolJson("get_settings", new JsonObject(), McpAccess.Read)["settings"]!.AsArray()
+            .First(x => x!["id"]!.GetValue<string>() == "dictation.cleanup")!;
+
+        s.Settings.Dictate = s.Settings.Dictate with { Engine = Engine.Gemini };
+        s.Settings.ApiKey = "key";
+        Assert.Null(row.Validate(JsonValue.Create(true)));
+        Assert.Null(Listed()["unavailable_reason"]);
+
+        s.Settings.OfflineMode = true;
+        Assert.NotNull(row.Validate(JsonValue.Create(true)));
+        Assert.NotNull(Listed()["unavailable_reason"]);
+
+        s.Settings.OfflineMode = false;
+        s.Settings.Dictate = s.Settings.Dictate with { Engine = Engine.Local };
+        Assert.Contains("speech recognition", row.Validate(JsonValue.Create(true))!);
+        Assert.NotNull(Listed()["unavailable_reason"]);
     }
 
     [Fact]

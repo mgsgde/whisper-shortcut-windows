@@ -38,6 +38,7 @@ public class DictationPipelineTests
         public string? Selection, System, User;
         public ScreenshotImage? Image;
         public int Calls;
+        public Exception? Fail;
         public Task PrewarmConnection() => Task.CompletedTask;
         public Task<string> PromptTextAsync(string? selection, string instruction, string? customSystemPrompt, CancellationToken ct = default,
             IReadOnlyList<PromptTurn>? history = null) => PromptTextAsync(selection, instruction, customSystemPrompt, ct, history, null);
@@ -50,7 +51,7 @@ public class DictationPipelineTests
         public Task<string> CompleteTextAsync(string systemPrompt, string userText, ScreenshotImage? image, CancellationToken ct = default)
         {
             Calls++; System = systemPrompt; User = userText; Image = image;
-            return Task.FromResult(Reply);
+            return Fail == null ? Task.FromResult(Reply) : Task.FromException<string>(Fail);
         }
     }
 
@@ -102,6 +103,12 @@ public class DictationPipelineTests
             Templates.Add((templateName, selection, transcript, response));
         public void UsageSignal(OutcomeSignal kind, string mode, IReadOnlyDictionary<string, string>? detail = null) =>
             Signals.Add((kind, mode, detail));
+
+        public bool DictationCleanupEnabled { get; set; }
+        public Engine DictationSpeechEngine { get; set; } = Engine.Gemini;
+        public FakeText Cleanup = new() { Reply = "Bereinigter Text." };
+        public bool NoCleanupKey;
+        public ITextProvider? CleanupProvider(Engine engine, string model) => NoCleanupKey ? null : Cleanup;
     }
 
     private static Task<TakeResult> Run(FakeHost host, TakeInput input, CancellationToken ct = default) =>
@@ -121,6 +128,85 @@ public class DictationPipelineTests
         Assert.Equal(title, stop.Title);
         Assert.Equal(text, stop.Text);
         Assert.Equal(errorSound, stop.ErrorSound);
+    }
+
+    private const string Dictated = "der Patient hat seit gestern Kopfschmerzen";
+
+    private static FakeHost CleanupHost() => new() { DictationCleanupEnabled = true, Transcript = (_, _) => Dictated };
+
+    [Fact]
+    public async Task Cleanup_OffByDefault_NeverCallsTheModel()
+    {
+        var host = new FakeHost { Transcript = (_, _) => Dictated };
+        var r = await Run(host, Input(RecordingKindName.Dictate));
+        Assert.Equal(0, host.Cleanup.Calls);
+        Assert.Null(r.PreCleanupText);
+        Assert.Null(r.CleanupOutcome);
+    }
+
+    [Fact]
+    public async Task Cleanup_On_PastesTheReply_AndKeepsTheTextBefore()
+    {
+        var plain = (await Run(new FakeHost { Transcript = (_, _) => Dictated }, Input(RecordingKindName.Dictate))).Text;
+        var host = CleanupHost();
+        var progress = new List<string>();
+        var r = await new DictationPipeline(host).RunAsync(Input(RecordingKindName.Dictate), new SyncProgress<string>(progress.Add), default);
+        Assert.Equal("Bereinigter Text.", r.Text);
+        Assert.Equal(Dictated, r.RawText);
+        Assert.Equal(plain, r.PreCleanupText);
+        Assert.Equal("cleaned", r.CleanupOutcome);
+        Assert.Contains(UserCopy.CleaningUp, progress);
+        Assert.Equal(DictationCleanup.UserTurn(plain), host.Cleanup.User);
+    }
+
+    [Fact]
+    public async Task Cleanup_Failing_PastesTheUncleanedDictation()
+    {
+        var host = CleanupHost();
+        host.Cleanup.Fail = new InvalidOperationException("boom");
+        var r = await Run(host, Input(RecordingKindName.Dictate));
+        Assert.Contains("Kopfschmerzen", r.Text);
+        Assert.Null(r.PreCleanupText);
+        Assert.Equal("fellBack:error", r.CleanupOutcome);
+    }
+
+    [Theory]
+    [InlineData(Engine.Local, false, "skipped:no model")]
+    [InlineData(Engine.Gemini, true, "skipped:no key")]
+    public async Task Cleanup_WithoutModelOrKey_IsSkipped(Engine engine, bool noKey, string label)
+    {
+        var host = CleanupHost();
+        host.DictationSpeechEngine = engine;
+        host.NoCleanupKey = noKey;
+        var r = await Run(host, Input(RecordingKindName.Dictate));
+        Assert.Equal(0, host.Cleanup.Calls);
+        Assert.Equal(label, r.CleanupOutcome);
+        Assert.Contains("Kopfschmerzen", r.Text);
+    }
+
+    [Fact]
+    public async Task Cleanup_FakeGemini_AndShortDictations_NeverCallTheModel()
+    {
+        var fake = CleanupHost();
+        fake.FakeGemini = true;
+        await Run(fake, Input(RecordingKindName.Dictate));
+        Assert.Equal(0, fake.Cleanup.Calls);
+
+        var brief = CleanupHost();
+        brief.Transcript = (_, _) => "das geht so";
+        var r = await Run(brief, Input(RecordingKindName.Dictate));
+        Assert.Equal(0, brief.Cleanup.Calls);
+        Assert.Equal("skipped:too short", r.CleanupOutcome);
+    }
+
+    [Fact]
+    public async Task Cleanup_TemplateAndPromptRuns_NeverCallIt()
+    {
+        var host = CleanupHost();
+        host.Text.Reply = "Der Patient hat seit gestern Kopfschmerzen.";
+        await Run(host, Input(RecordingKindName.Template, template: new DictationTemplate { Name = "Brief", Instructions = "Formatiere." }));
+        await Run(host, Input(RecordingKindName.Prompt, selection: "Hallo Welt"));
+        Assert.Equal(0, host.Cleanup.Calls);
     }
 
     private const string NoInstruction = "In der Aufnahme war keine Anweisung zu hören. Sprich sie noch einmal.";

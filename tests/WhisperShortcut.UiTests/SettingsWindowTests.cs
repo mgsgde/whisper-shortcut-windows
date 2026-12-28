@@ -599,4 +599,54 @@ public sealed class SettingsWindowTests : IDisposable
             Assert.False(form.UsageSectionVisibleForTests);
         });
     }
+
+    /// <summary>
+    /// Diktieren → Erweitert → „Diktat bereinigen“ (Mac cleanupSection): there for Gemini and OpenAI with that provider's model,
+    /// gone with speech on this PC or in "Nur Diktat"; „Genauigkeit“ stays Gemini-only when „Erweitert“ is unfolded.
+    /// WS_SETTINGS_SHOTS=folder also saves what it looks like.
+    /// </summary>
+    [Theory]
+    [InlineData(Core.Engine.Gemini, false, true, true, "Textmodell: Gemini 3.5 Flash-Lite")]
+    [InlineData(Core.Engine.OpenAI, false, true, false, "Textmodell: GPT-5.4 mini")]
+    [InlineData(Core.Engine.Local, false, false, false, null)]
+    [InlineData(Core.Engine.Gemini, true, false, false, null)]
+    public void DictateCleanup_FollowsTheSpeechEngine(Core.Engine engine, bool dictationOnly, bool cleanup, bool tuning, string? model)
+    {
+        Sta.Run(() =>
+        {
+            Core.Settings settings = null!;
+            using var form = OpenSettings(s =>
+            {
+                settings = s;
+                s.Dictate = s.Dictate with { Engine = engine };
+                s.DictationOnlyMode = dictationOnly;
+            });
+            form.ShowPage("Diktieren");
+            Application.DoEvents();
+            Assert.Equal((false, false, false), form.DictateAdvancedForTests);
+            form.ToggleDictateAdvancedForTests();
+            Assert.Equal((cleanup, tuning, false), form.DictateAdvancedForTests);
+            if (model == null) return;
+
+            form.DictateCleanupForTests.Checked = true;
+            Application.DoEvents();
+            Assert.Equal((true, tuning, true), form.DictateAdvancedForTests);
+            Assert.Equal(model, form.DictateCleanupModelForTests);
+            Assert.True((bool)typeof(SettingsForm).GetMethod("TrySave", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, null)!);
+            Assert.True(settings.DictateCleanupEnabled);
+
+            if (Environment.GetEnvironmentVariable("WS_SETTINGS_SHOTS") is { Length: > 0 } shots)
+            {
+                Directory.CreateDirectory(shots);
+                form.ScrollToDictateAdvancedEndForTests();
+                Application.DoEvents();
+                using var image = new System.Drawing.Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(image, new System.Drawing.Rectangle(0, 0, form.Width, form.Height));
+                image.Save(Path.Combine(shots, $"cleanup-{engine}.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            form.ToggleDictateAdvancedForTests(); // folds everything away again
+            Assert.Equal((false, false), (form.DictateAdvancedForTests.Cleanup, form.DictateAdvancedForTests.Tuning));
+        });
+    }
 }

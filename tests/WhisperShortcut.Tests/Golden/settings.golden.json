@@ -5,6 +5,7 @@
   "textEngine": "openai",
   "punctuationMode": "spokenOnly",
   "dictateMode": "live",
+  "dictateCleanupEnabled": true,
   "openAiTranscriptionModel": "gpt-4o-mini-transcribe",
   "transcriptionLanguage": "de",
   "transcriptionTemperature": 0.5,

@@ -72,6 +72,11 @@ public static class ResultReport
             lines.Add("Modellausgabe vor der Bereinigung:");
             lines.Add(raw);
         }
+        if (e.PreCleanupText is { } before && before != e.Text)
+        {
+            lines.Add("Transkript vor der Bereinigung:");
+            lines.Add(before);
+        }
         return string.Join("\n", lines);
     }
 

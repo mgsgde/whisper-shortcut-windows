@@ -15,9 +15,32 @@
       },
       "requiresLog": "gemini-3.5-transcribe",
       "skipNote": "Build ohne Gemini 3.5 Transcribe (PR #103 fehlt)"
+    },
+    "gemini35-clean": {
+      "label": "Gemini 3.5 Transcribe, Diktat bereinigen",
+      "settings": {
+        "speechEngine": "gemini",
+        "transcriptionModel": "gemini-3.5-transcribe",
+        "dictateCleanupEnabled": true
+      }
+    },
+    "openai-clean": {
+      "label": "OpenAI GPT Transcribe, Diktat bereinigen",
+      "settings": {
+        "speechEngine": "openai",
+        "openAiTranscriptionModel": "gpt-transcribe",
+        "dictateCleanupEnabled": true
+      }
     }
   },
   "fallbackVoice": {
+    "c01": {
+      "file": "test-audio/bereinigen.wav",
+      "expect": [
+        "termin",
+        "befund"
+      ]
+    },
     "d01": {
       "file": "test-audio/satz-hedda.wav",
       "expect": [
@@ -258,6 +281,24 @@
       "voice": "n02",
       "mode": "dictate",
       "expect": "nothing"
+    },
+    {
+      "id": "gemini35-clean-c01",
+      "profile": "gemini35-clean",
+      "voice": "c01",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true,
+      "note": "Selbstkorrektur, Füllwort, gesprochenes Komma: Text im Bericht ansehen"
+    },
+    {
+      "id": "openai-clean-c01",
+      "profile": "openai-clean",
+      "voice": "c01",
+      "mode": "dictate",
+      "expect": "pasted",
+      "coverage": true,
+      "note": "Selbstkorrektur, Füllwort, gesprochenes Komma: Text im Bericht ansehen"
     }
   ]
 }

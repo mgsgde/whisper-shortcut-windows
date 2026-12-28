@@ -24,6 +24,12 @@ public sealed record TakeResult(string Text, IReadOnlyList<string> Unsupported, 
 {
     public bool HasUnsupported => Unsupported.Count > 0;
 
+    /// <summary>„Diktat bereinigen“: the text before the cleanup model rewrote it; null when the step did not clean.</summary>
+    public string? PreCleanupText { get; init; }
+
+    /// <summary>Outcome label of the cleanup step ("cleaned", "fellBack:timeout", "skipped:…"); null when it was not attempted.</summary>
+    public string? CleanupOutcome { get; init; }
+
     public static TakeResult Done(string text, IReadOnlyList<string>? unsupported = null, string? rawText = null) =>
         new(text, unsupported ?? Array.Empty<string>(), rawText);
 
@@ -78,6 +84,15 @@ public interface IPipelineHost
 
     /// <summary>An outcome signal the pipeline sees (no speech, refusals, compose turns). Content-free <paramref name="detail"/> only.</summary>
     void UsageSignal(OutcomeSignal kind, string mode, IReadOnlyDictionary<string, string>? detail = null);
+
+    /// <summary>„Diktat bereinigen“ (Mac #609) is switched on and applies (not in „Nur Diktat“).</summary>
+    bool DictationCleanupEnabled { get; }
+
+    /// <summary>Where a dictation is transcribed (Local in offline mode).</summary>
+    Engine DictationSpeechEngine { get; }
+
+    /// <summary>A text provider answering with <paramref name="model"/> of <paramref name="engine"/> at the lowest thinking level; null without that provider's key.</summary>
+    ITextProvider? CleanupProvider(Engine engine, string model);
 }
 
 /// <summary>An <see cref="IProgress{T}"/> that runs the callback on the calling thread, in order (Progress&lt;T&gt; posts).</summary>
@@ -154,7 +169,16 @@ public sealed class DictationPipeline(IPipelineHost host)
             Log.Info($"Dictate: {raw.Length} chars raw, {text.Length} chars after cleanup, punctuation {punctuation}");
             if (text.Length == 0) host.UsageSignal(OutcomeSignal.NoSpeechDetected, InteractionMode.Transcription,
                 NoSpeechDetail(raw.Length == 0 ? "emptyResult" : "discarded", "dictation", "DICTATION"));
-            return text.Length == 0 ? TakeResult.Stopped(NoSpeech().Stop!, raw) : Done(text, raw);
+            if (text.Length == 0) return TakeResult.Stopped(NoSpeech().Stop!, raw);
+            // Optional step 2, Dictate only (templates, Dictate Prompt, Live and meetings never get here). It runs on the
+            // locally cleaned text (TextCleanup.ForDictation already removed plain fillers), as on the Mac, and nothing
+            // runs after it, so no filler is removed twice. RawText stays the recognizer's raw text.
+            if (host.FakeGemini || !host.DictationCleanupEnabled) return Done(text, raw);
+            var engine = host.DictationSpeechEngine;
+            var outcome = await DictationCleanup.CleanAsync(text, engine, host.CurrentGlossary.Terms,
+                model => host.CleanupProvider(engine, model), () => progress.Report(UserCopy.CleaningUp), ct);
+            ct.ThrowIfCancellationRequested();
+            return Done(outcome.Text ?? text, raw) with { PreCleanupText = outcome.IsCleaned ? text : null, CleanupOutcome = outcome.Label };
         }
 
         public async Task<TakeResult> PromptAsync(CancellationToken ct)

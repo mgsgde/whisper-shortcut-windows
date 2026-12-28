@@ -47,6 +47,7 @@ public class SettingsGoldenTests
         s.Prompt = Different(ModelStep.Text, s.Prompt);
         s.PunctuationMode = PunctuationMode.SpokenOnly;
         s.DictateMode = DictateMode.Live;
+        s.DictateCleanupEnabled = true;
         s.TranscriptionLanguage = "de";
         s.TranscriptionTemperature = 0.5;
         s.TranscriptionThinking = "high";

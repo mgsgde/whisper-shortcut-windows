@@ -2,7 +2,8 @@ namespace WhisperShortcut.Core;
 
 /// <summary>One finished dictation, kept in memory for "Problem melden".</summary>
 public sealed record DictationResult(DateTime Ts, string Text, string Mode, string? Model, string? TemplateName,
-    double? AudioSeconds, string? RawOutput, string AppVersion, string? ConfigHash, IReadOnlyList<string>? GlossaryEchoRemoved);
+    double? AudioSeconds, string? RawOutput, string AppVersion, string? ConfigHash, IReadOnlyList<string>? GlossaryEchoRemoved,
+    string? PreCleanupText = null, string? CleanupOutcome = null);
 
 /// <summary>
 /// The last Dictate Prompt answer. FrontApp: process name (no .exe) of the window in front when the recording

@@ -27,11 +27,14 @@ public static class UserCopy
     public const string EditingText = "Denkt nach …";
     public const string LoadingLlm = "Sprachmodell wird geladen …";
     public const string Processing = "Wird verarbeitet …";
+    /// <summary>Mac "Cleaning up…" (pill while „Diktat bereinigen“ runs).</summary>
+    public const string CleaningUp = "Bereinige …";
 
     // Tray status line in the Mac's wording (AppState.statusText, German from Localizable.xcstrings); Windows adds the stop key.
     public const string ReadyStatus = "Bereit zur Aufnahme";
     public const string ProcessingDictationStatus = "⏳ Audio wird transkribiert …";
     public const string ProcessingPromptStatus = "⏳ Dictate Prompt wird verarbeitet …";
+    public const string ProcessingCleanupStatus = "⏳ Diktat wird bereinigt …";
 
     public static string RecordingStatus(string stopKey, bool prompt = false) =>
         (prompt ? "🔴 Dictate Prompt wird aufgenommen …" : "🔴 Diktat läuft …") + $" ({stopKey} beendet)";

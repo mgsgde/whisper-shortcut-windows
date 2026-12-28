@@ -29,6 +29,9 @@ public sealed class OpenAiClient : ISpeechProvider, ITextProvider
     /// <summary>Base of the exponential backoff between retries (1.5 s, doubling, capped at 15 s; tests set it to zero).</summary>
     public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(1.5);
 
+    /// <summary>Reasoning effort of the text-only CompleteTextAsync call; the dictation cleanup client sets "none" (the Mac's minimal).</summary>
+    public string TextReasoningEffort { get; init; } = "low";
+
     /// <summary>Creates a client reading key and models from <paramref name="settings"/> on every call.</summary>
     public OpenAiClient(Settings settings, HttpClient? http = null)
         : this(() => settings.OpenAiKey, () => settings.Dictate.OpenAi, () => settings.Prompt.OpenAi, http)
@@ -159,7 +162,7 @@ public sealed class OpenAiClient : ISpeechProvider, ITextProvider
     public async Task<string> CompleteTextAsync(string systemPrompt, string userText, ScreenshotImage? image, CancellationToken ct = default)
     {
         var model = _promptModel();
-        var json = BuildCompleteBody(model, systemPrompt, userText, image);
+        var json = BuildCompleteBody(model, systemPrompt, userText, image, TextReasoningEffort);
         var answer = await SendAsync("chat/completions", model,
             () => new StringContent(json, Encoding.UTF8, "application/json"), json.Length, ct).ConfigureAwait(false);
         return ExtractChatText(answer);
@@ -170,13 +173,14 @@ public sealed class OpenAiClient : ISpeechProvider, ITextProvider
         BuildChatRequest(model, DictatePromptText.SystemPrompt(customSystemPrompt), history,
             DictatePromptText.LocalUserTurn(selection, instruction), image);
 
-    internal static string BuildCompleteBody(string model, string systemPrompt, string userText, ScreenshotImage? image = null) =>
-        BuildChatRequest(model, systemPrompt, null, userText, image);
+    internal static string BuildCompleteBody(string model, string systemPrompt, string userText, ScreenshotImage? image = null,
+        string reasoningEffort = "low") =>
+        BuildChatRequest(model, systemPrompt, null, userText, image, reasoningEffort);
 
     // Shared by Dictate Prompt and templates so both keep the same reasoning effort and output limit.
     // Only the new user message carries the screenshot; earlier turns stay text.
     private static string BuildChatRequest(string model, string systemPrompt, IReadOnlyList<PromptTurn>? history, string userText,
-        ScreenshotImage? image = null)
+        ScreenshotImage? image = null, string reasoningEffort = "low")
     {
         var messages = new JsonArray
         {
@@ -205,7 +209,7 @@ public sealed class OpenAiClient : ISpeechProvider, ITextProvider
             ["messages"] = messages,
             // WHY: a rewritten long selection is as long as the selection; a cut-off reply must be detectable.
             ["max_completion_tokens"] = MaxCompletionTokens,
-            ["reasoning_effort"] = "low",
+            ["reasoning_effort"] = reasoningEffort,
         }.ToJsonString();
     }
 
