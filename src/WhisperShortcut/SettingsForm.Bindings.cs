@@ -195,6 +195,7 @@ internal sealed partial class SettingsForm
             (s, v) => s.Glossary = v.Split(LineBreaks, StringSplitOptions.None).Select(l => l.Trim()).Where(l => l.Length > 0).Distinct().ToList(),
             merge: MergeGlossary);
         Bind("dictateSystemPrompt", () => _dictatePrompt.Value, v => { _dictatePrompt.Show(v); _openedPrompts.Dictate = v; });
+        BindToggle(_dictateCleanup, "dictateCleanupEnabled");
         BindChoice<double>(_temperature, "transcriptionTemperature", s => Core.TranscriptionTuning.NormalizeTemperature(s.TranscriptionTemperature));
         BindChoice<string>(_thinking, "transcriptionThinking", s => Core.TranscriptionTuning.NormalizeThinking(s.TranscriptionThinking));
 

@@ -47,6 +47,12 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
     private readonly Control[] _languageOnly;
     // Diktieren → Erweitert (Genauigkeit): temperature and thinking exist only for Gemini (Mac tuningSection).
     private readonly (LinkLabel Toggle, Control[] Items) _dictateAdvanced;
+    // Diktieren → Erweitert → Diktat bereinigen (Mac cleanupSection): only with cloud speech, the model comes from the same provider.
+    private readonly ToggleSwitch _dictateCleanup;
+    private readonly Card _cleanupCard;
+    private readonly Control _cleanupModelRow;
+    private readonly ThemedLabel _cleanupModel;
+    private readonly Control[] _cleanupOnly, _tuningOnly;
     private readonly FluentCombo _mic;
     private readonly FluentButton _micTest;
     private readonly Bar _micMeter;
@@ -573,6 +579,21 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         _glossaryGroup = new Control[] { glossarySection, glossaryIntro, glossaryCard };
         _promptGroup = new Control[] { promptSection, _dictatePromptToggle, promptHint, dictatePromptCard, _dictatePromptIgnored };
 
+        // Mac Diktieren → Advanced → „Diktat bereinigen“ (cleanupSection), before „Genauigkeit“ like there.
+        _dictateCleanup = new ToggleSwitch { Checked = settings.DictateCleanupEnabled, AccessibleName = "Transkript vor dem Einfügen bereinigen" };
+        _cleanupCard = new Card();
+        _cleanupCard.AddRow(SettingRow("Transkript vor dem Einfügen bereinigen", "Ein zweites, schnelles Textmodell desselben Anbieters entfernt "
+            + "Füllwörter, behält bei Selbstkorrekturen nur die korrigierte Fassung und macht aus gesprochenen Satzzeichen wie „Komma“ Zeichen. "
+            + "Es fügt nichts Eigenes hinzu; schlägt es fehl oder dauert es zu lange, wird das unveränderte Transkript eingefügt. Kostet etwa eine "
+            + "Viertelsekunde, bei langen Diktaten bis zu einer Sekunde. Am besten mit Gemini 3.5 Transcribe.", _dictateCleanup, ToggleWidth, out _));
+        _cleanupModel = new ThemedLabel { AutoSize = true, Tone = Tone.Secondary, Font = Theme.Small, Margin = new Padding(RowPadding, 10, RowPadding, 10), UseMnemonic = false };
+        var cleanupModelRow = new TableLayoutPanel { ColumnCount = 1, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0) };
+        cleanupModelRow.Controls.Add(_cleanupModel);
+        _cleanupModelRow = cleanupModelRow;
+        _cleanupCard.AddRow(cleanupModelRow);
+        _cleanupOnly = new Control[] { Section("Diktat bereinigen", subtitle: "Standardmäßig aus.", first: true), _cleanupCard };
+        _dictateCleanup.CheckedChanged += (_, _) => { UpdateEngineSections(); FitHints(); };
+
         // Mac Diktieren → Advanced → „Genauigkeit“ (tuningSection): temperature and thinking for Gemini.
         _temperature = new FluentCombo { Width = ComboWidth, AccessibleName = "Temperatur" };
         foreach (var (value, label) in Core.TranscriptionTuning.Temperatures) _temperature.Items.Add(new ChoiceItem<double>(value, label));
@@ -596,9 +617,14 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
             "4. Der Text erscheint dort, wo der Cursor steht. Ist „Automatisch einfügen“ aus, liegt er in der Zwischenablage.",
         });
 
-        _dictateAdvanced = AddAdvanced(dictate,
+        _tuningOnly = new Control[]
+        {
             Section("Genauigkeit", subtitle: "Wie frei das Modell vom Gehörten abweichen darf und wie lange es vorher nachdenken darf. "
-                + "Gilt nur für Gemini; OpenAI und Parakeet nehmen diese Werte nicht.", first: true), tuningCard);
+                + "Gilt nur für Gemini; OpenAI und Parakeet nehmen diese Werte nicht."), tuningCard,
+        };
+        _dictateAdvanced = AddAdvanced(dictate, _cleanupOnly.Concat(_tuningOnly).ToArray());
+        // WHY: unfolding shows every item; OpenAI has no „Genauigkeit“.
+        _dictateAdvanced.Toggle.LinkClicked += (_, _) => { UpdateEngineSections(); FitHints(); };
 
         // ================= page: Dictate Prompt =================
         prompt.Controls.Add(Section("Modell", subtitle: "Das Modell, das deine gesprochene Anweisung hört und auf den markierten Text anwendet."));
@@ -1449,6 +1475,23 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         }
     }
 
+    internal (bool Cleanup, bool Tuning, bool ModelRow) DictateAdvancedForTests =>
+        (_cleanupCard.Visible, _tuningOnly[1].Visible, _cleanupModelRow.Visible);
+    internal void ScrollToDictateAdvancedEndForTests()
+    {
+        Control last = _tuningOnly[1].Visible ? _tuningOnly[1] : _cleanupCard;
+        for (var c = last.Parent; c != null; c = c.Parent)
+            if (c is ScrollableControl { AutoScroll: true } scroller) { scroller.ScrollControlIntoView(last); return; }
+    }
+    internal ToggleSwitch DictateCleanupForTests => _dictateCleanup;
+    internal string DictateCleanupModelForTests => _cleanupModel.Text;
+    /// <summary>A click on „Erweitert“ under Diktieren.</summary>
+    internal void ToggleDictateAdvancedForTests()
+    {
+        typeof(LinkLabel).GetMethod("OnLinkClicked", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(_dictateAdvanced.Toggle, new object[] { new LinkLabelLinkClickedEventArgs(_dictateAdvanced.Toggle.Links[0]) });
+        Application.DoEvents();
+    }
     internal bool UsageToggleEnabledForTests => _saveUsageData.Enabled;
     internal bool UsagePausedVisibleForTests => _usagePausedRow.Visible;
     internal bool UsageSectionVisibleForTests => _usageCard.Visible;
@@ -1764,7 +1807,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         ["Hilfe und Entwickler"] = "\uE897", ["Danksagungen"] = "\uEB51", ["Verbindung"] = "\uE71B", ["Was KI-Apps dürfen"] = "\uE72E",
         ["Mit Claude verbinden"] = "\uE8F2", ["Änderungen durch KI-Apps"] = "\uE81C",
         ["Google-API-Schlüssel"] = "\uE8D7", ["OpenAI-API-Schlüssel"] = "\uE8D7",
-        ["Nutzungsdaten"] = "\uE81C",
+        ["Nutzungsdaten"] = "\uE81C", ["Diktat bereinigen"] = "\uE945",
     };
 
     /// <summary>
@@ -1805,7 +1848,7 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         }
         toggle.LinkClicked += (_, _) =>
         {
-            bool open = !items[0].Visible;
+            bool open = !toggle.Text.StartsWith("▾", StringComparison.Ordinal);
             foreach (var item in items) item.Visible = open;
             toggle.Text = open ? "▾ Erweitert" : "▸ Erweitert";
             toggle.AccessibleName = open ? "Erweiterte Einstellungen verbergen" : "Erweiterte Einstellungen zeigen";
@@ -2418,7 +2461,8 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
 
     /// <summary>
     /// Diktieren sections that depend on the speech engine and on "Nur Diktat": Sprache only for OpenAI (Mac: hidden for Gemini),
-    /// Erweitert (Genauigkeit) only for Gemini (Mac tuningSection), neither in "Nur Diktat".
+    /// Erweitert only for cloud speech, in it „Diktat bereinigen“ for both providers (Mac cleanupSection) and „Genauigkeit“
+    /// only for Gemini (Mac tuningSection). None of it in "Nur Diktat".
     /// </summary>
     private void UpdateEngineSections()
     {
@@ -2426,10 +2470,14 @@ internal sealed partial class SettingsForm : FastShowForm, IHotkeyRecordingHost
         if (_onlineMode == null || _promptGroup == null) return;
         bool online = _onlineMode.Checked, full = !DictationOnlyOn;
         foreach (var c in _languageOnly) c.Visible = full && online && _dictateStep.SelectedEngine == Core.Engine.OpenAI;
+        var cleanupModel = full && online ? Core.DictationCleanup.ModelNameFor(_dictateStep.SelectedEngine) : null;
         bool tuning = full && online && _dictateStep.SelectedEngine == Core.Engine.Gemini;
-        _dictateAdvanced.Toggle.Visible = tuning;
+        _dictateAdvanced.Toggle.Visible = cleanupModel != null;
         bool advancedOpen = _dictateAdvanced.Toggle.Text.StartsWith("▾", StringComparison.Ordinal);
-        foreach (var c in _dictateAdvanced.Items) c.Visible = tuning && advancedOpen;
+        foreach (var c in _cleanupOnly) c.Visible = cleanupModel != null && advancedOpen;
+        foreach (var c in _tuningOnly) c.Visible = tuning && advancedOpen;
+        if (cleanupModel != null) _cleanupModel.Text = $"Textmodell: {cleanupModel}";
+        _cleanupCard.SetRowVisible(_cleanupModelRow, _dictateCleanup.Checked);
 
         // Only Gemini reads the Diktieren system prompt. For the others the Glossary is the only lever: it comes first,
         // the prompt folds away behind „System-Prompt – von X nicht genutzt“ with a note (Mac systemPromptIgnoredReason).
