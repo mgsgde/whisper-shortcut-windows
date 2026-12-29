@@ -116,7 +116,7 @@ public sealed class ChatWindowTests : IDisposable
             Find<TextBox>(form, "Nachricht an den Chat").Text = "Schreib einen Text";
             var send = Find<Button>(form, "Senden");
             send.PerformClick();
-            Assert.False(send.Enabled);
+            Assert.False(send.Enabled); // the answer is running
             PumpUntil(() => send.Enabled);
 
             Assert.Contains("Der erste Absatz …", Find<RichTextBox>(form, "Chatverlauf").Text);
@@ -151,12 +151,13 @@ public sealed class ChatWindowTests : IDisposable
     private sealed class DroppingStream(byte[] first) : MemoryStream
     {
         private bool _sent;
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
         {
+            await Task.Delay(50, ct); // like a network: never answers within the call that asks
             if (_sent) throw new IOException("connection reset");
             _sent = true;
             first.CopyTo(buffer);
-            return new ValueTask<int>(first.Length);
+            return first.Length;
         }
     }
 
