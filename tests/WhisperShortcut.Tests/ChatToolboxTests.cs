@@ -379,6 +379,29 @@ public class ChatToolboxTests
         Assert.Single(s.Host.Proposals);
     }
 
+    /// <summary>The card waits while a recording starts: „Erlauben“ must not change settings under a running take (same rule as the approval window).</summary>
+    [Theory]
+    [InlineData("remember_dictation_term", """{"term":"Zed"}""")]
+    [InlineData("update_app_instructions", """{"section":"whisper_glossary","action":"replace","text":"Alt\nZed"}""")]
+    public async Task Allowed_WhileARecordingRuns_ChangesNothing(string tool, string args)
+    {
+        using var s = new McpStack(McpAccessLevel.Read);
+        s.Settings.Glossary = new List<string> { "Alt" };
+        var cards = 0;
+        var box = new ChatToolbox(s.Settings, s.Host, s.Config, s.Changes, s.Applier, (_, _) =>
+        {
+            cards++;
+            s.Host.BlockedReason = "recording";
+            return Task.FromResult(true);
+        });
+        var r = await box.RunAsync(new ChatToolCall("c", tool, args), CancellationToken.None);
+        Assert.Equal(1, cards);
+        Assert.Equal(ChatToolOutcome.Failed, r.Outcome);
+        Assert.Contains("recording", r.Content);
+        Assert.Equal(new[] { "Alt" }, s.Settings.Glossary);
+        Assert.Empty(s.Changes.Changes);
+    }
+
     [Fact]
     public async Task Cancel_DeclinesTheProposal_AndRethrows()
     {

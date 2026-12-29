@@ -20,7 +20,7 @@ internal sealed partial class ChatWindow : FastShowForm
     private readonly Action _openSettings;
     private readonly Action _save;
     private readonly Func<IReadOnlyList<Core.Mcp.McpSetting>> _catalog;
-    private readonly Core.ChatSessionStore _store = new(Core.ChatSessionStore.DefaultRoot);
+    private readonly Core.ChatSessionStore _store;
 
     private readonly ListBox _sessions = new()
     {
@@ -67,11 +67,13 @@ internal sealed partial class ChatWindow : FastShowForm
     /// <param name="save">Writes the settings after /model, /gemini, /gpt.</param>
     /// <param name="toolboxFactory">Makes the chat's tools; they ask for the user's permission through the callback it is given.</param>
     /// <param name="catalog">The settings the MCP layer knows; /improve reviews them offline without a model.</param>
+    /// <param name="store">Where the chats are kept; null = the user's folder (the UI tests pass a throwaway one).</param>
     public ChatWindow(Core.Settings settings, Core.ChatClient client, OfflineEngine offline, Core.MeetingStore meetings,
         Action toggleMeeting, Func<bool> meetingActive, Action openSettings, Action save,
         Func<Func<Core.ChatApprovalRequest, CancellationToken, Task<bool>>, Core.IChatToolbox> toolboxFactory,
-        Func<IReadOnlyList<Core.Mcp.McpSetting>> catalog, Core.UsageLog? usage = null)
+        Func<IReadOnlyList<Core.Mcp.McpSetting>> catalog, Core.UsageLog? usage = null, Core.ChatSessionStore? store = null)
     {
+        _store = store ?? new Core.ChatSessionStore(Core.ChatSessionStore.DefaultRoot);
         _usage = usage;
         _settings = settings;
         _client = client;
