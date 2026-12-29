@@ -539,7 +539,11 @@ internal sealed class MeetingAudioCapture : IDisposable
         DeviceLost?.Invoke();
     }
 
-    private void OnMicData(byte[] buffer, int bytes)
+    /// <summary>What the loopback captured and no microphone buffer has taken yet. Internal for the UI tests.</summary>
+    internal SystemAudioBuffer QueuedSystemAudio => _system;
+
+    /// <summary>One microphone buffer: mixes the PC audio in and hands it on. Internal for the UI tests.</summary>
+    internal void OnMicData(byte[] buffer, int bytes)
     {
         var count = bytes / 2;
         if (count == 0) return;
