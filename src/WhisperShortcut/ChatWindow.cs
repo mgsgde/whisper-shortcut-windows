@@ -520,6 +520,16 @@ internal sealed partial class ChatWindow : FastShowForm
         AppendRun(modelName + "\n", Theme.Strong, Theme.Secondary);
         var partial = new System.Text.StringBuilder();
         Core.Log.Info($"Chat: send to {engine} {model}, {window.Count} messages");
+
+        // The answer ended early: what was already written stays, marked with „ …“. New chat keeps it too; a deleted chat must
+        // not be written back.
+        void KeepPartial()
+        {
+            if (_discarded.Contains(session.Id) || string.IsNullOrWhiteSpace(partial.ToString())) return;
+            session.Add(new Core.ChatMessage(Core.ChatRole.Model, partial.ToString().Trim() + " …", DateTimeOffset.Now, null, modelName));
+            Persist(session);
+        }
+
         try
         {
             Core.ChatReply reply;
@@ -540,12 +550,18 @@ internal sealed partial class ChatWindow : FastShowForm
                 }), _settings.ChatWebSearch, cts.Token, session.ThinkingLevel, useTools ? _tools : null, (modelTurn, toolTurn) => PostToUi(() =>
                 {
                     // A tool round is over: it becomes part of the chat, and the next round streams under a fresh header.
-                    if (_cts != cts || _session != session) return;
-                    bool follow = ShouldFollow();
+                    // Also when the user already moved to a new chat: what the tools changed stays in the chat it belongs to.
+                    if (_cts != cts) return;
                     session.Add(modelTurn with { Model = modelName });
                     session.Add(toolTurn);
-                    Persist(session);
                     partial.Clear();
+                    if (_session != session)
+                    {
+                        Persist(session);
+                        return;
+                    }
+                    bool follow = ShouldFollow();
+                    Persist(session);
                     Render(follow);
                     AppendRun(modelName + "\n", Theme.Strong, Theme.Secondary);
                 }));
@@ -567,12 +583,7 @@ internal sealed partial class ChatWindow : FastShowForm
             });
             Core.Log.Info("Chat: stopped by the user");
             if (IsDisposed) return;
-            // New chat keeps the partial answer. A deleted chat must not be written back by this cancel.
-            if (!_discarded.Contains(session.Id) && partial.Length > 0)
-            {
-                session.Add(new Core.ChatMessage(Core.ChatRole.Model, partial.ToString().Trim() + " …", DateTimeOffset.Now, null, modelName));
-                Persist(session);
-            }
+            KeepPartial();
             SetStatus("Abgebrochen.", Tone.Secondary);
         }
         catch (Exception e)
@@ -582,6 +593,7 @@ internal sealed partial class ChatWindow : FastShowForm
             if (e is Core.CloudException { Kind: Core.CloudErrorKind.Timeout })
                 _usage?.LogSignal(Core.OutcomeSignal.RequestTimedOut, Core.InteractionMode.Chat, new Dictionary<string, string> { ["phase"] = "chatting", ["model"] = model });
             if (IsDisposed) return;
+            KeepPartial(); // a dropped connection: the text the user was reading must not vanish (Mac commitPartialOrRemove)
             SetStatus(Core.RunOutcomes.ForFailure(e, audioKept: false, Core.FailureContext.Chat).Text, Tone.Bad);
         }
         finally
