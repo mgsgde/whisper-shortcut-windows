@@ -208,6 +208,16 @@ public sealed class SystemAudioBuffer
         }
     }
 
+    /// <summary>Takes up to <paramref name="mic"/>'s length from the queue and mixes it in; returns the number taken. An empty queue leaves the microphone as it is.</summary>
+    public int MixInto(Span<short> mic)
+    {
+        if (Count == 0) return 0;
+        var system = new float[mic.Length];
+        var taken = Take(system);
+        MeetingAudioMixer.MixInto(mic, system);
+        return taken;
+    }
+
     /// <summary>Samples currently queued.</summary>
     public int Count
     {

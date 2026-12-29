@@ -217,6 +217,7 @@ public class LiveMeetingSessionTests : IDisposable
         var result = await s.StopAsync(null, CancellationToken.None);
         Assert.Equal(0, calls);
         Assert.Equal(0, result.TranscribedChunks);
+        Assert.Equal(5, s.SilentChunks); // counted and logged: dropped audio must leave a trace
         Assert.Empty(_store.ReadChunks(s.Meeting.Id));
         Assert.False(Directory.Exists(Path.Combine(s.Meeting.Folder, "audio-pending")));
     }

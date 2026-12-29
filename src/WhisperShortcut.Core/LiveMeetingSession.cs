@@ -63,6 +63,7 @@ public sealed class LiveMeetingSession : IDisposable
     private int _transcribed;
     private int _pending;
     private int _queued;
+    private int _silent;
     private volatile Exception? _lastError;
     private int _unsaved;
 
@@ -101,6 +102,9 @@ public sealed class LiveMeetingSession : IDisposable
 
     /// <summary>Chunks that are complete but not yet through transcription.</summary>
     public int QueuedChunks => Volatile.Read(ref _queued);
+
+    /// <summary>Chunks dropped without a request because no part of them reached the silence threshold.</summary>
+    public int SilentChunks => Volatile.Read(ref _silent);
 
     /// <summary>The most recent chunk failure.</summary>
     public Exception? LastError => _lastError;
@@ -401,6 +405,10 @@ public sealed class LiveMeetingSession : IDisposable
         ClosePartial();
         if (chunk.Silent)
         {
+            // Dropped audio leaves a trace (Mac "Chunk N skipped (silent audio)"): the level tells quiet audio from no audio.
+            Interlocked.Increment(ref _silent);
+            Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"Meeting: chunk at {chunk.StartSeconds:0} s ({chunk.DurationSeconds:0.#} s audio) skipped as silent, loudest {chunk.LoudestWindowDb:0} dB"));
             SafeDeletePartial(id, chunk.StartSeconds);
             return false;
         }
