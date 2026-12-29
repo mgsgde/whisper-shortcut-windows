@@ -1,10 +1,10 @@
-Diese Version bringt den Export und Import von Einstellungen, eine übersichtlichere Diktieren-Seite sowie Verbesserungen für den Offline-Betrieb:
+Diese Version bringt eine optionale automatische Bereinigung für Diktate, präzisere KI-Antworten sowie Verbesserungen für die Meeting-Transkription:
 
-- **Einstellungen exportieren und importieren:** Unter „Allgemein → Daten & Zurücksetzen“ kannst du deine Vorlagen, das Glossar und ausgewählte Einstellungen sichern und auf andere PCs übertragen. Eine deutsche Vorschau zeigt vor dem Import genau an, was übernommen wird, während private API-Schlüssel geschützt auf deinem Gerät bleiben.
-- **Aufgeräumte Diktier-Einstellungen:** Die Mikrofon-Auswahl inklusive Pegeltest befindet sich nun direkt im Bereich „Diktieren“. Zudem werden Einstellungen für Sprache, Genauigkeit oder System-Prompts nur noch dann angezeigt, wenn das aktuell gewählte Diktatmodell sie auch tatsächlich unterstützt.
-- **Zuverlässigerer Offline-Betrieb:** Lokale Modelle brechen bei längeren Texten nicht mehr vorzeitig ab und laufen stabiler auf schwächeren Systemen oder integrierter Grafik. Sollte der Grafikspeicher nicht ausreichen, schaltet die App automatisch und nahtlos auf den Prozessor um.
-- **Bequemere Einführung:** Im Schritt „Jetzt ausprobieren“ kannst du die Aufnahme nun auch direkt per Mausklick testen, falls dein Tastenkürzel blockiert ist. Zudem bleibt die Statusanzeige beim Abbrechen mit der Esc-Taste nicht mehr hängen.
-- **Optimiertes Taskleisten-Menü:** Der Eintrag für die Meeting-Transkription ist nun direkt bei den übrigen Aufnahme-Aktionen im Menü des Benachrichtigungsbereichs zu finden.
-- **Fehlerbehebung im Chat:** Ein Fehler wurde behoben, durch den das Chatfenster beim automatischen Beibehalten der Scrollposition unerwartet abstürzen konnte.
+- **Diktat bereinigen:** Unter „Diktieren → Erweitert“ steht für OpenAI und Gemini eine neue Option bereit, die Füllwörter sowie Selbstkorrekturen automatisch entfernt und gesprochene Satzzeichen umwandelt. Schlägt die Bereinigung fehl oder dauert zu lange, wird zuverlässig der unbereinigte Originaltext eingefügt.
+- **Präzisere Textausgabe:** Interne Denk- und Planungsschritte von KI-Modellen werden zuverlässiger herausgefiltert. Echte Antworten, Vorlagen oder Notizen, die Wörter wie „Plan:“ oder „Details:“ enthalten, werden dabei nicht mehr versehentlich abgeschnitten.
+- **Zuverlässigere Meeting-Transkription:** Die App erkennt nun sofort, wenn ein Mikrofon während der Aufnahme ausgesteckt wird oder keine Audiodaten mehr liefert. Zudem versucht die Meeting-Transkription bei Problemen mit dem PC-Ton nun länger und robuster, die Audioverbindung im Hintergrund wiederherzustellen.
+- **Schnellerer Mikrofon-Test:** Der Gerätetest in den Einstellungen reagiert beim Start ohne Verzögerung, da die Sprachaktivierungserkennung erst bei der tatsächlichen Nutzung geladen wird.
 
-Alle Änderungen: https://github.com/mgsgde/whisper-shortcut-windows/compare/v0.7.23...v0.7.24
+Alle Änderungen: https://github.com/mgsgde/whisper-shortcut-windows/compare/v0.7.24...v0.7.25
+
+Alle Änderungen: https://github.com/mgsgde/whisper-shortcut-windows/compare/v0.7.24...v0.7.25
