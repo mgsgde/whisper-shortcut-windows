@@ -35,7 +35,7 @@ index 9ce7f4da..5978cad1 100644
 +  static let livePieceGapDelay: TimeInterval = 0.4
  
    // MARK: - Support Contact
-   static let whatsappSupportNumber = "+4917641952181"
+   static let whatsappSupportNumber = "<removed>"
 diff --git a/WhisperShortcut/ChunkedDictateRecorder.swift b/WhisperShortcut/ChunkedDictateRecorder.swift
 index 1b3b4d08..c178d203 100644
 --- a/WhisperShortcut/ChunkedDictateRecorder.swift

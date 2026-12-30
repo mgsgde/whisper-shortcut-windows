@@ -32,7 +32,7 @@ index 5bdf3a87..9ce7f4da 100644
 +  static let clipboardRestoreDelay: TimeInterval = 3.0
 +
    // MARK: - Support Contact
-   static let whatsappSupportNumber = "+4917641952181"
+   static let whatsappSupportNumber = "<removed>"
    static let githubRepositoryURL = "https://github.com/mgsgde/whisper-shortcut"
 diff --git a/WhisperShortcut/ClipboardManager.swift b/WhisperShortcut/ClipboardManager.swift
 index 16c7ab3f..e3d0decc 100644
