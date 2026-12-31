@@ -31,6 +31,15 @@ public class PromptsTests
         Assert.EndsWith("Start directly with the transcribed words.", Prompts.DefaultTranscriptionSystemPrompt);
     }
 
+    [Fact]
+    public void OutputRuleKeepsSelectionMarkdownAndAddsNone()
+    {
+        var rule = Prompts.PromptModeOutputRule;
+        Assert.Contains("keep the markdown the SELECTED TEXT already uses", rule);
+        Assert.Contains("Never add decorative markdown", rule);
+        Assert.DoesNotContain("No decorative markdown", rule);
+    }
+
     [SwiftSourceFact]
     public void GlossaryHintEqualsSwiftSource()
     {
