@@ -354,6 +354,13 @@ public sealed class ChatToolbox : IChatToolbox
             _ctx.Proposals.Decline(proposal.Id);
             return new ChatToolResult(call.Id, call.Name, Error($"The user denied this {call.Name} call."), ChatToolOutcome.Denied, label);
         }
+        // Checked again: a recording may have started while the card was open (the approval window asks the same on „Übernehmen“).
+        if (_ctx.Host.WriteBlockedReason() is { } blocked)
+        {
+            _ctx.Proposals.Decline(proposal.Id);
+            Log.Info($"Chat tool {call.Name}: allowed, but a recording is running");
+            return Failed(call, Error(blocked), label);
+        }
         try
         {
             var changeId = _ctx.Proposals.Accept(proposal.Id);

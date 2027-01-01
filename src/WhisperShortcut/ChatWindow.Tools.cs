@@ -110,7 +110,8 @@ internal sealed partial class ChatWindow
     {
         ct.ThrowIfCancellationRequested();
         // A card nobody can see would block the turn for ever (the window can be hidden by Esc or by the tray row).
-        if (!Visible || WindowState == FormWindowState.Minimized) ShowInFront();
+        bool surfaced = !Visible || WindowState == FormWindowState.Minimized;
+        if (surfaced) ShowInFront();
 
         _approval?.TrySetResult(false); // defensive: calls run one after another, so this is never expected
         var done = _approval = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -125,7 +126,9 @@ internal sealed partial class ChatWindow
         _cardPreviewTitle.Visible = _cardPreview.Visible = request.Preview != null;
         _card.Visible = true;
         SetStatus("Wartet auf deine Erlaubnis …", Tone.Caution);
-        _cardAllow.Focus(); // Enter = Erlauben (Mac default button)
+        // Enter = Erlauben (Mac default button), but only for someone who is looking at the chat and not typing: a focused button
+        // also takes the space bar, so the next word of a message, or of the app the window just came in front of, would approve.
+        if (!surfaced && _input.TextLength == 0) _cardAllow.Focus();
 
         using var registration = ct.Register(() => PostToUi(() => done.TrySetCanceled(ct)));
         try

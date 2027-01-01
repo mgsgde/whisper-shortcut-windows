@@ -640,6 +640,44 @@ public class ChatClientTests
             }),
         }.ToJsonString() + "\n\n";
 
+    /// <summary>
+    /// Two changes in one round: the first is applied, on the second card the user stops the answer. The applied one has to
+    /// reach the chat history (Mac commitPartialOrRemove), and every call needs a result or OpenAI refuses the next request.
+    /// </summary>
+    [Fact]
+    public async Task Cancel_on_the_second_call_still_hands_over_the_round_with_the_first_result()
+    {
+        using var cts = new CancellationTokenSource();
+        var h = new Handler((_, _, _, _) => Sse(GeminiPartsChunk(CallPart("get_time", "c-1"), CallPart("get_time", "c-2"), CallPart("get_time", "c-3"))));
+        var box = new FakeToolbox(call =>
+        {
+            if (call.Id == "c-1") return new ChatToolResult(call.Id, call.Name, "{\"status\":\"applied\"}", Label: "Einstellungen geändert");
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        });
+        var rounds = new List<(ChatMessage Model, ChatMessage Tool)>();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Client(h).SendAsync(Engine.Gemini, "gemini-3.8-flash", "S",
+            Conversation, null, false, cts.Token, null, box, (m, t) => rounds.Add((m, t))));
+
+        var (model, tool) = Assert.Single(rounds);
+        Assert.Equal(new[] { "c-1", "c-2", "c-3" }, model.ToolCalls!.Select(c => c.Id));
+        Assert.Equal(new[] { "c-1", "c-2", "c-3" }, tool.ToolResults!.Select(r => r.CallId));
+        Assert.Equal(new[] { ChatToolOutcome.Ok, ChatToolOutcome.Denied, ChatToolOutcome.Denied }, tool.ToolResults!.Select(r => r.Outcome));
+        Assert.Equal(new[] { "c-1", "c-2" }, box.Calls.Select(c => c.Id)); // nothing runs after the stop
+    }
+
+    [Fact]
+    public async Task Cancel_on_the_first_call_hands_over_no_round()
+    {
+        using var cts = new CancellationTokenSource();
+        var h = new Handler((_, _, _, _) => Sse(GeminiPartsChunk(CallPart("get_time", "c-1"), CallPart("get_time", "c-2"))));
+        var box = new FakeToolbox(_ => { cts.Cancel(); throw new OperationCanceledException(cts.Token); });
+        var rounds = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Client(h).SendAsync(Engine.Gemini, "gemini-3.8-flash", "S",
+            Conversation, null, false, cts.Token, null, box, (_, _) => rounds++));
+        Assert.Equal(0, rounds);
+    }
+
     [Fact]
     public void Gemini_body_with_tools_has_search_declarations_and_tool_config()
     {

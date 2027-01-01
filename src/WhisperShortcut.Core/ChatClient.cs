@@ -52,7 +52,7 @@ public sealed class ChatClient
     /// (on the HTTP thread). <paramref name="webSearch"/> turns on Google Search grounding (Gemini only).
     /// With <paramref name="tools"/> the model may call functions: every call is run through the toolbox and the answers go back
     /// in the next request, up to <see cref="MaxToolRounds"/> times; <paramref name="onToolRound"/> gets the model turn and the
-    /// tool turn after every completed round. The returned text is the text of the last round only; the sources are those of all rounds.
+    /// tool turn after every completed round, and after a cancelled one in which at least one call had already run. The returned text is the text of the last round only; the sources are those of all rounds.
     /// Throws <see cref="CloudException"/> for key, HTTP, network and empty-answer problems,
     /// <see cref="OperationCanceledException"/> on cancel, and <see cref="ArgumentException"/> for <see cref="Engine.Local"/>.
     /// </summary>
@@ -105,11 +105,24 @@ public sealed class ChatClient
 
             Log.Info($"Chat tools: round {round}, calls {string.Join(",", result.Calls.Select(c => c.Name))}");
             var results = new List<ChatToolResult>();
-            foreach (var call in result.Calls)
-                results.Add(await RunToolAsync(tools, declarations!, call, ct).ConfigureAwait(false));
-
             var modelTurn = new ChatMessage(ChatRole.Model, result.Text.Trim(), DateTimeOffset.Now, Sources: null, Model: null,
                 ToolCalls: result.Calls, GeminiParts: result.GeminiParts);
+            try
+            {
+                foreach (var call in result.Calls)
+                    results.Add(await RunToolAsync(tools, declarations!, call, ct).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (results.Count > 0)
+            {
+                // Stopped between two calls: what already ran (a changed setting) has to stay in the chat, or the next turn does
+                // not know about it (Mac commitPartialOrRemove). OpenAI wants a result for every call, so the rest get one too.
+                results.AddRange(result.Calls.Skip(results.Count).Select(c => new ChatToolResult(c.Id, c.Name,
+                    new JsonObject { ["error"] = "Not run: the user stopped the answer." }.ToJsonString(Compact),
+                    ChatToolOutcome.Denied, "nicht ausgeführt, Antwort abgebrochen")));
+                onToolRound?.Invoke(modelTurn, new ChatMessage(ChatRole.Tool, "", DateTimeOffset.Now, ToolResults: results));
+                throw;
+            }
+
             var toolTurn = new ChatMessage(ChatRole.Tool, "", DateTimeOffset.Now, ToolResults: results);
             onToolRound?.Invoke(modelTurn, toolTurn);
             working.Add(modelTurn);
