@@ -275,7 +275,7 @@ internal sealed class MeetingAudioCapture : IDisposable
                 Log.Info($"Meeting: rebuilding PC audio capture (attempt {attempt})");
             var previous = ExchangeLoopback(null);
             DisposeLoopback(previous);
-            _system.Clear();
+            // The queue is kept: it holds the last words from the old device, the microphone buffers take them (Mac: never cleared).
 
             var started = false;
             try
@@ -539,19 +539,19 @@ internal sealed class MeetingAudioCapture : IDisposable
         DeviceLost?.Invoke();
     }
 
-    private void OnMicData(byte[] buffer, int bytes)
+    /// <summary>What the loopback captured and no microphone buffer has taken yet. Internal for the UI tests.</summary>
+    internal SystemAudioBuffer QueuedSystemAudio => _system;
+
+    /// <summary>One microphone buffer: mixes the PC audio in and hands it on. Internal for the UI tests.</summary>
+    internal void OnMicData(byte[] buffer, int bytes)
     {
         var count = bytes / 2;
         if (count == 0) return;
         var samples = new short[count];
         Buffer.BlockCopy(buffer, 0, samples, 0, count * 2);
 
-        if (_systemActive)
-        {
-            var system = new float[count];
-            _system.Take(system);
-            MeetingAudioMixer.MixInto(samples, system);
-        }
+        // Not only while the loopback runs: when its device disappears, up to a second it already captured is still queued.
+        _system.MixInto(samples);
 
         _level = Pcm16.Peak(samples) / 32768f;
         _onSamples(samples);

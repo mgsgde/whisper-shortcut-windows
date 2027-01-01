@@ -347,6 +347,21 @@ public class MeetingAudioTests
     }
 
     [Fact]
+    public void SystemAudioBuffer_mixes_what_is_queued_and_leaves_the_microphone_alone_when_empty()
+    {
+        var b = new SystemAudioBuffer();
+        var mic = new short[] { 1000, 1000, 1000 };
+        Assert.Equal(0, b.MixInto(mic));
+        Assert.Equal(new short[] { 1000, 1000, 1000 }, mic);
+        b.Push(new[] { 0.5f, 0.5f });
+        Assert.Equal(2, b.MixInto(mic));
+        Assert.InRange(mic[0], (short)17380, (short)17384);
+        Assert.InRange(mic[1], (short)17380, (short)17384);
+        Assert.InRange(mic[2], (short)998, (short)1000);
+        Assert.Equal(0, b.Count);
+    }
+
+    [Fact]
     public async Task SystemAudioBuffer_survives_concurrent_push_and_take()
     {
         var b = new SystemAudioBuffer(1600);
